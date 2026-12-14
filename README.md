@@ -1,8 +1,24 @@
 # KernAid
 
-KernAid is an evidence-first machine diagnosis and repair platform. This repository implements the Rescue, Desk and Enterprise vertical slices described in the [masterplan](docs/MASTERPLAN.md) under the active [seven-day RC execution plan](docs/RC_EXECUTION_PLAN.md). For the concise, date-stamped distinction between what works now and what remains unqualified, start with [Current status](docs/CURRENT_STATUS.md). For a compact map of the product, repository, build host and release flow, see the [Project map](docs/PROJECT_MAP.md). Fleet operators and integrators should use the [Enterprise engineering guide](docs/ENTERPRISE.md).
+**KernAid is a Rust diagnostics platform for desktop, bootable rescue and fleet environments.** The stable engineering preview is diagnosis-only. It collects a read-only snapshot, runs offline checks, validates an R0 plan and exports a hashed JSON report.
 
-The current Phase 0 engineering vertical slice is deliberately safe: start a session, collect a normalized read-only host snapshot, run deterministic offline diagnostic rules, validate an R0 plan through Core, and produce a hashed JSON report. Resident Desk exposes that machine-readable JSON as the authoritative session artifact: it is a signed envelope when secure audit is active and an explicitly unsigned JSON artifact otherwise. Desk also derives a human-readable Markdown copy, always labeled unsigned; it is for reading and does not replace the JSON artifact or prove authenticity. In Rescue, when the encrypted Vault is unlocked before Desk starts, the JSON report and its audit sequence are persisted as a signed envelope and can be exported later from the native TTY companion. The default/stable product has no production mutation handler. Current source contains separate private, feature-gated `fstab`, `crypttab`, ext4 and resolver-link candidates, but none is promoted or supported on customer data. See [Current status](docs/CURRENT_STATUS.md) for the exact latest workflow evidence. On Linux, a separate opt-in `fixture-repair-lab` Desk build sends one complete, explicitly approved repair and separately approved rollback through the standard SessionDriver, Agent Gateway, Core transaction states and typed broker against an internally created disposable fixture. It is absent from normal builds and Rescue and cannot select a host path, disk or production target.
+| Where you work | Start here |
+|---|---|
+| The operating system starts | Use Desk to inspect the running machine and export a session report. |
+| The machine cannot start its installed operating system | Check [current image qualification](docs/CURRENT_STATUS.md) before testing Rescue on non-customer hardware. |
+| You manage a fleet or integrate reports | Start with the [Enterprise engineering guide](docs/ENTERPRISE.md). |
+
+### Which report should I keep?
+
+Keep the **JSON report** as the authoritative session record. Resident Desk signs the envelope when secure audit is active and labels the JSON unsigned otherwise. Its Markdown copy is always unsigned. In Rescue, unlocking the encrypted Vault before starting Desk preserves the signed report and audit sequence for later export through the native TTY companion.
+
+### What about repairs?
+
+Default builds have no production mutation handler. Private repair candidates for `fstab`, `crypttab`, ext4 and resolver links remain outside the stable preview and unsupported on customer data. Check [current status](docs/CURRENT_STATUS.md) for the scope of each build.
+
+On Linux, the optional `fixture-repair-lab` Desk build exercises a repair and a separately approved rollback through SessionDriver, Agent Gateway, Core transaction states and the typed broker. Both steps use an internally created disposable fixture. The lab cannot select a host path, disk or production target and is absent from normal Desk and Rescue builds.
+
+[Project map](docs/PROJECT_MAP.md) · [Masterplan](docs/MASTERPLAN.md) · [RC execution plan](docs/RC_EXECUTION_PLAN.md)
 
 ## Quick start
 
@@ -33,7 +49,7 @@ physical block-device path.
 
 The CI workflows produce engineering-preview desktop installers for Windows,
 Linux, Intel macOS and Apple-silicon macOS, plus separate amd64 hybrid BIOS/UEFI
-diagnosis and repair Rescue images. Current diagnosis source commit
+diagnosis and repair Rescue images. The earlier diagnosis source commit
 `6e9742e5b0c4397728dde80e9a0a91a09214f7cd` passed [CI run
 33486399168](https://github.com/0xfunboy/KernAid/actions/runs/33486399168)
 and the complete four-platform [Desktop run
