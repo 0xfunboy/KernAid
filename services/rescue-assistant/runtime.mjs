@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { execFile } from "node:child_process";
+import childProcess from "node:child_process";
 import {
   createAgentSession,
   ModelRuntime,
@@ -80,51 +80,46 @@ export function parseSearchRequest(text) {
   return undefined;
 }
 
-async function nmcli(args, input) {
-  const child = execFile(
-    "/usr/bin/nmcli",
-    ["--colors", "no", "--wait", "25", ...args],
-    {
-      timeout: 30_000,
-      maxBuffer: 128 * 1024,
-      env: {
-        PATH: "/usr/bin:/bin",
-        LC_ALL: "C",
-        HOME: process.env.HOME || "/nonexistent",
+function nmcli(args, { input = "", discovery = false } = {}) {
+  return new Promise((resolve, reject) => {
+    let timer;
+    const child = childProcess.execFile(
+      "/usr/bin/nmcli",
+      ["--colors", "no", "--wait", discovery ? "4" : "25", ...args],
+      {
+        maxBuffer: 128 * 1024,
+        env: {
+          PATH: "/usr/bin:/bin",
+          LC_ALL: "C",
+          HOME: process.env.HOME || "/nonexistent",
+        },
       },
-    },
-  );
-  const result = new Promise((resolve, reject) => {
-    let output = "";
-    child.stdout.on("data", (data) => {
-      output += data;
-    });
-    child.on("error", () =>
-      reject(new Error("NetworkManager is unavailable.")),
+      (error, output) => {
+        clearTimeout(timer);
+        // Never forward stderr, command arguments or environment to the UI.
+        if (error) reject(new Error("Network operation failed."));
+        else resolve(output);
+      },
     );
-    child.on("close", (code) =>
-      code === 0
-        ? resolve(output)
-        : reject(
-            new Error(
-              "Network operation failed. Check the adapter, Wi-Fi password and signal, then retry.",
-            ),
-          ),
+    // execFile's own timeout waits for the child's close event. Release the
+    // request even if a driver or inherited pipe delays that event forever.
+    timer = setTimeout(
+      () => {
+        reject(new Error("Network operation timed out."));
+        child.kill("SIGKILL");
+      },
+      discovery ? 5_000 : 30_000,
     );
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
   });
-  child.stdin.on("error", () => {});
-  child.stdin.end(input || "");
-  return result;
 }
 
 export async function networks() {
-  const output = await nmcli([
-    "-t",
-    "-f",
-    "DEVICE,TYPE,STATE,CONNECTION",
-    "device",
-    "status",
-  ]);
+  const output = await nmcli(
+    ["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status"],
+    { discovery: true },
+  );
   return {
     adapters: output
       .trim()
@@ -204,7 +199,7 @@ export async function connectNetwork({ adapter, ssid, password = "" }) {
         "private",
         "no",
       ],
-      password + "\n",
+      { input: password + "\n" },
     );
   } else await nmcli(["device", "connect", adapter]);
   return networks();
@@ -299,6 +294,50 @@ export class AssistantRuntime {
         models: this.discovery?.models || [],
       },
     };
+  }
+  async dispatch(request) {
+    // These are read-only snapshots. Share only concurrent discovery calls,
+    // never a cached list for authorizing a connection or a later retry.
+    if (request.action === "status") return this.status();
+    if (request.action === "networks") {
+      this.pendingNetworks ??= networks().finally(() => {
+        this.pendingNetworks = undefined;
+      });
+      return this.pendingNetworks;
+    }
+    if (this.operationBusy)
+      throw new Error(
+        "Another connection operation is in progress. Retry shortly.",
+      );
+    this.operationBusy = true;
+    try {
+      switch (request.action) {
+        case "wifi":
+          return await wifi(request.adapter);
+        case "connect": {
+          const result = await connectNetwork(request);
+          this.startDiscovery();
+          return result;
+        }
+        case "configure":
+          await this.configure(request);
+          this.startDiscovery();
+          return this.status();
+        case "models":
+          return await this.models({ refresh: true });
+        case "chat":
+          return await this.chat(
+            request.message,
+            request.context,
+            request.expectedProvider,
+            request.conversationId,
+          );
+        default:
+          throw new Error("Unknown assistant operation.");
+      }
+    } finally {
+      this.operationBusy = false;
+    }
   }
   async configure(input) {
     if (this.busy)

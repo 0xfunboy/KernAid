@@ -15,6 +15,18 @@
     "Filename": "pool/main/e/e2fsprogs/e2fsprogs_1.47.2-3+b12_amd64.deb",
     "SHA256": "e9e638eb3e22b5f14d01ce0b28aa512a5a22fcc0e70d1c733444579b67ea236b"
   },
+  "firmware-bnx2": {
+    "Filename": "pool/non-free-firmware/f/firmware-nonfree/firmware-bnx2_20250410-2_all.deb",
+    "SHA256": "58a34a89a3eebeecf5dbf284865ef450b5ea505ec09fa7cad3719a97af908a7c"
+  },
+  "firmware-misc-nonfree": {
+    "Filename": "pool/non-free-firmware/f/firmware-nonfree/firmware-misc-nonfree_20250410-2_all.deb",
+    "SHA256": "351924ccf5fe3ec5c3e68ae1b283baf6b1674cedca07b0ebf0014c74faba43df"
+  },
+  "firmware-realtek": {
+    "Filename": "pool/non-free-firmware/f/firmware-nonfree/firmware-realtek_20250410-2_all.deb",
+    "SHA256": "925755a9b0891c7dc39bbb73d28ab8f7193d37303b5022e8bc9d458b9b4aaa4e"
+  },
   "libblkid1": {
     "Filename": "pool/main/u/util-linux/libblkid1_2.41.5-0+deb13u1_amd64.deb",
     "SHA256": "81535f3c2c0efc732965907c8749103a0a26377c761622c9ce39b4c92dcde52f"

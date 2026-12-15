@@ -2,37 +2,128 @@
 # One manager owns the route and resolver. A second invocation requests
 # a new lease without spawning another background client.
 bb=/usr/bin/busybox
+task= client= last=
 umask 077
+[ ! -e /run/net-disabled ] || exit 0
 if ! $bb mkdir /run/net-manager 2>/dev/null; then
     : >/run/net-refresh
     exit 0
 fi
-$bb ip link set lo up
 
-linked() {
-    [ "$($bb cat "$port/carrier" 2>/dev/null)" = 1 ]
+state() {
+    [ "$last" != "$1" ] || return 0
+    printf '%s\n' "$1" >/run/net-state.new
+    $bb mv -f /run/net-state.new /run/net-state
+    last=$1
 }
 
+# Each command runs in its own session, including udhcpc's lease hooks.
+# Never wait on a driver stuck in the kernel. Remember its process group so
+# subsequent passes skip this port until the old request actually disappears.
+cancel() {
+    [ -n "$1" ] || return 0
+    if $bb kill -KILL "-$1" 2>/dev/null || kill -KILL "$1" 2>/dev/null; then
+        printf '%s\n' "$1" >>"$pending"
+    fi
+}
+
+available() {
+    [ -s "$pending" ] || return 0
+    while read -r group; do
+        $bb kill -0 "-$group" 2>/dev/null && return 1
+    done <"$pending"
+    $bb rm -f "$pending"
+}
+
+bounded() {
+    $bb setsid "$bb" "$@" &
+    task=$!
+    ticks=0
+    while kill -0 "$task" 2>/dev/null; do
+        if [ "$ticks" -ge 20 ]; then
+            cancel "$task"
+            task=
+            timed_out=1
+            return 1
+        fi
+        $bb sleep 0.1
+        ticks=$((ticks + 1))
+    done
+    wait "$task"
+    status=$?
+    task=
+    return "$status"
+}
+
+release_client() {
+    cancel "$client"
+    client=
+    $bb rm -f /run/net-ready /etc/resolv.conf
+    state scanning
+    interface="$nic" bounded sh /dhcp deconfig
+}
+
+shutdown() {
+    cancel "$task"
+    [ -z "$client" ] || release_client
+    $bb rmdir /run/net-manager
+}
+trap shutdown EXIT
+trap 'exit 0' HUP TERM INT
+
+linked() {
+    bounded grep -qx 1 "$port/carrier" 2>/dev/null
+}
+
+state scanning
+pending=/run/net-lo.pending
+bounded ip link set lo up
 while :; do
+    result=no-device
+    timed_out=0
     for port in /sys/class/net/eth* /sys/class/net/en* /sys/class/net/usb*; do
         [ -d "$port" ] && [ ! -d "$port/wireless" ] || continue
         nic=${port##*/}
-        $bb ip link set "$nic" up || continue
+        case "$nic" in *[!A-Za-z0-9_.-]*) continue ;; esac
+        case "$nic" in eth[0-9]*|en[0-9a-z]*|usb[0-9]*) ;; *) continue ;; esac
+        [ "$result" != no-device ] || result=no-link
+        pending="/run/net-$nic.pending"
+        available || { timed_out=1; continue; }
+        bounded ip link set "$nic" up || continue
         linked || continue
-        $bb rm -f /run/net-refresh
-        # Keep the client in the foreground for renewals. Request only the
-        # IPv4 mask, routers, name servers and lease duration.
-        $bb udhcpc -f -n -t 3 -T 2 -i "$nic" -s /dhcp -o -O 1 -O 3 -O 6 -O 51 &
+        result=no-lease
+        state dhcp
+        $bb rm -f /run/net-refresh /run/net-rejected
+        # A single foreground client owns renewals. Limit every unconfigured
+        # interval, including a stalled renewal after a successful lease.
+        $bb setsid "$bb" udhcpc -f -n -t 3 -T 2 -i "$nic" -s /dhcp -o -O 1 -O 3 -O 6 -O 51 &
         client=$!
         elapsed=0
-        while kill -0 "$client" 2>/dev/null && linked && [ ! -e /run/net-refresh ]; do
-            [ -f /run/net-ready ] || [ "$elapsed" -lt 10 ] || break
+        while kill -0 "$client" 2>/dev/null && [ ! -e /run/net-refresh ]; do
+            [ ! -e /run/net-rejected ] || break
+            linked || { result=no-link; break; }
+            if [ -f /run/net-ready ]; then
+                state ready
+                timed_out=0
+                elapsed=0
+            elif [ "$elapsed" -ge 10 ]; then
+                timed_out=1
+                break
+            else
+                state dhcp
+                elapsed=$((elapsed + 1))
+            fi
             $bb sleep 1
-            elapsed=$((elapsed + 1))
         done
-        kill "$client" 2>/dev/null
-        wait "$client" 2>/dev/null
-        interface="$nic" $bb sh /dhcp deconfig
+        release_client
     done
-    $bb sleep 2
+    if [ "$timed_out" = 1 ]; then state timeout; else state "$result"; fi
+    # Manual refresh rotates to the next port immediately, even across a wrap.
+    if [ -e /run/net-refresh ]; then
+        $bb rm -f /run/net-refresh
+    elif [ "$result" = no-lease ]; then
+        $bb sleep 4
+    else
+        $bb sleep 2
+    fi
 done

@@ -1,3 +1,7 @@
-af_packet virtio_net e1000 e1000e igb igc vmxnet3 hv_netvsc
-realtek r8169 tg3 alx atl1c
-r8152 asix ax88179_178a cdc_ether cdc_ncm
+af_packet virtio_net e1000 e1000e igb igc vmxnet3
+realtek broadcom marvell marvell10g aquantia
+r8169 r8152 asix ax88179_178a cdc_ncm cdc_ether r8153_ecm
+tg3 bnx2 alx atl1c atl1 atl2 atlantic
+8139cp 8139too pcnet32 via_rhine via_velocity forcedeth
+lan78xx smsc95xx cdc_eem rndis_host
+ixgbe i40e hv_netvsc xen_netfront

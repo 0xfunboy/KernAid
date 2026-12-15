@@ -8,23 +8,44 @@ $bb mount -t proc -o nosuid,nodev,noexec proc /proc
 $bb mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
 $bb stty sane
 echo "KernAid Rescue AI   |   Avvio in RAM"
-echo "Caricamento dei driver per tastiera, USB, rete e archiviazione..."
-while read -r driver; do
-    $bb insmod "$driver" >>/run/modules.log 2>&1 || echo "$driver" >>/run/skipped
-done </modules/order
-# DHCP and link monitoring never hold up the local console.
-$bb sh /net-up </dev/null >/dev/null 2>&1 &
-if [ -d /sys/firmware/efi/efivars ]; then
-    $bb mount -t efivarfs -o ro,nosuid,nodev,noexec efivarfs /sys/firmware/efi/efivars 2>/dev/null || :
-fi
-if $bb grep -qw kernaid.wait /proc/cmdline; then
+echo "Inizializzazione separata di tastiera, dischi e rete..."
+core=/usr/bin/kernaid-rescue-core
+umask 077
+(
+    "$core" --drivers input
+    if [ -d /sys/firmware/efi/efivars ]; then
+        $bb mount -t efivarfs -o ro,nosuid,nodev,noexec efivarfs /sys/firmware/efi/efivars || :
+    fi
+) </dev/null >/run/input.log 2>&1 &
+"$core" --drivers storage </dev/null >/run/storage.log 2>&1 &
+# Neither inserting NIC modules nor listing interfaces is a boot prerequisite.
+case " $($bb cat /proc/cmdline) " in
+    *" kernaid.nonet "*)
+        : >/run/net-disabled
+        echo disabled >/run/net-state
+        echo "Emergenza: driver di rete disattivati."
+        ;;
+    *)
+        "$core" --drivers net </dev/null >/run/net.log 2>&1 &
+        (while :; do /net-up; $bb sleep 3; done) </dev/null >/dev/null 2>&1 &
+        ;;
+esac
+# A short, finite settling window for slow USB controllers. Never wait for
+# a network event or an insmod child, even one in uninterruptible sleep.
+if $bb grep -qw 'kernaid[.]wait' /proc/cmdline; then
+    echo "Attesa supplementare per le periferiche USB (8 s)..."
     $bb sleep 8
 else
+    i=0
+    while [ "$i" -lt 3 ] && [ ! -f /run/storage.done ]; do
+        $bb sleep 1
+        i=$((i + 1))
+    done
     $bb sleep 2
 fi
 # No getty or shell on application failure. Reap children and allow a fresh scan.
 while :; do
-    /usr/bin/kernaid-rescue-core
+    "$core"
     case $? in
         20) $bb poweroff -f ;;
         21) $bb reboot -f ;;

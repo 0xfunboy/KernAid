@@ -1,13 +1,7 @@
 import net from "node:net";
 import fs from "node:fs/promises";
 import path from "node:path";
-import {
-  AssistantRuntime,
-  networks,
-  hasConnectedNetwork,
-  wifi,
-  connectNetwork,
-} from "./runtime.mjs";
+import { AssistantRuntime, hasConnectedNetwork } from "./runtime.mjs";
 
 process.umask(0o077);
 const socketPath =
@@ -30,47 +24,6 @@ const runtime = new AssistantRuntime({
   searchUrl: process.env.KERNAID_SEARCH_URL || "http://127.0.0.1:8888/search",
 });
 await runtime.initialize();
-let operationBusy = false;
-async function dispatch(request) {
-  if (operationBusy)
-    throw new Error(
-      "Another connection operation is in progress. Retry shortly.",
-    );
-  operationBusy = true;
-  try {
-    switch (request.action) {
-      case "status":
-        return runtime.status();
-      case "networks":
-        return await networks();
-      case "wifi":
-        return await wifi(request.adapter);
-      case "connect": {
-        const result = await connectNetwork(request);
-        runtime.startDiscovery();
-        return result;
-      }
-      case "configure": {
-        await runtime.configure(request);
-        runtime.startDiscovery();
-        return runtime.status();
-      }
-      case "models":
-        return await runtime.models({ refresh: true });
-      case "chat":
-        return await runtime.chat(
-          request.message,
-          request.context,
-          request.expectedProvider,
-          request.conversationId,
-        );
-      default:
-        throw new Error("Unknown assistant operation.");
-    }
-  } finally {
-    operationBusy = false;
-  }
-}
 // Unix socket shared only with the local UI service; never a public listener.
 await fs.mkdir(path.dirname(socketPath), { recursive: true, mode: 0o750 });
 try {
@@ -100,7 +53,8 @@ const server = net.createServer((socket) => {
         if (!request || typeof request !== "object" || Array.isArray(request))
           throw new Error("Invalid request.");
         socket.end(
-          JSON.stringify({ ok: true, ...(await dispatch(request)) }) + "\n",
+          JSON.stringify({ ok: true, ...(await runtime.dispatch(request)) }) +
+            "\n",
         );
       } catch (e) {
         socket.end(
@@ -121,7 +75,8 @@ server.listen(socketPath, async () => {
   // network. Keep the local status/diagnosis path immediately available and
   // discover only when NetworkManager reports a usable adapter. Successful
   // wizard connect/configure operations trigger the same cached discovery.
-  void networks()
+  void runtime
+    .dispatch({ action: "networks" })
     .then((state) => {
       if (hasConnectedNetwork(state)) runtime.startDiscovery();
     })

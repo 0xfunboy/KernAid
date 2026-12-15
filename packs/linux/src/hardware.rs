@@ -616,6 +616,16 @@ pub fn collect_current_machine() -> HardwareInventory {
     collect(&HardwareRoots::current())
 }
 
+/// The boot console displays only these two values. Avoid walking PCI, DMI
+/// and USB sysfs attributes while devices are still being probed.
+pub fn collect_cpu_and_memory() -> (CpuInventory, MemoryInventory) {
+    let roots = HardwareRoots::current();
+    (
+        cpu_inventory(&roots.proc_cpuinfo),
+        memory_inventory(&roots.proc_meminfo),
+    )
+}
+
 fn valid_architecture(value: &str) -> bool {
     let bytes = value.as_bytes();
     (1..=32).contains(&bytes.len())

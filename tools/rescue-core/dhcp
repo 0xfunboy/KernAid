@@ -11,7 +11,8 @@ esac
 case "$interface" in *[!A-Za-z0-9_.-]*) exit 1 ;; esac
 
 clear_lease() {
-    $bb rm -f /run/net-ready /etc/resolv.conf /etc/resolv.new
+    $bb rm -f /run/net-ready /run/net-ready.new /etc/resolv.conf /etc/resolv.new
+    $bb ip route del default dev "$interface" 2>/dev/null || :
     $bb ip -4 addr flush dev "$interface" || :
 }
 
@@ -31,7 +32,11 @@ ipv4() {
     done
 }
 
-trap clear_lease EXIT
+# An invalid offer need not consume the full timeout for a hung DHCP client.
+trap ': >/run/net-rejected; clear_lease' EXIT
+# Withdraw readiness before a potentially blocking renewal. The manager
+# supervises this process group and will move on if the hook stalls.
+$bb rm -f /run/net-ready
 ipv4 "${ip:-}"
 case "${mask:-}" in [1-9]|[12][0-9]|3[0-2]) ;; *) exit 1 ;; esac
 [ -n "${router:-}" ] && [ -n "${dns:-}" ] || exit 1
@@ -51,5 +56,6 @@ fi
 $bb ip route replace default via "$gateway" dev "$interface"
 $bb chmod 0644 /etc/resolv.new
 $bb mv -f /etc/resolv.new /etc/resolv.conf
-printf '%s\n' "$interface" >/run/net-ready
+printf '%s\n' "$interface" >/run/net-ready.new
+$bb mv -f /run/net-ready.new /run/net-ready
 trap - EXIT

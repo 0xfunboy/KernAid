@@ -40,6 +40,7 @@ main.rescue-workspace {
 }
 .connection-heading {
   justify-content: space-between;
+  flex-wrap: wrap;
 }
 .connection-heading h2 {
   margin: 0;

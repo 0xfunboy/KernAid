@@ -67,7 +67,8 @@ export function assistantQuestion(
 const errors = {
   status:
     "Assistente locale non disponibile. Riprova o continua con i controlli locali.",
-  networks: "Non riesco a leggere le schede di rete. Aggiorna l’elenco.",
+  networks:
+    "Elenco delle schede non disponibile. La diagnosi locale resta attiva.",
   wifi: "Ricerca Wi-Fi non riuscita. Controlla la scheda e riprova.",
   connect: "Connessione non riuscita. Controlla il cavo o la password Wi-Fi.",
   configure: "Controlla il modello e l’indirizzo HTTPS del servizio AI.",
@@ -79,17 +80,100 @@ const errors = {
 async function call<T>(
   action: keyof typeof errors,
   fields: Record<string, unknown> = {},
+  signal = AbortSignal.timeout(140_000),
 ): Promise<T> {
   const response = await fetch("/api/rescue/assistant", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action, ...fields }),
     cache: "no-store",
-    signal: AbortSignal.timeout(action === "status" ? 8000 : 140_000),
+    signal,
   });
   const data = await response.json();
   if (!response.ok || !data.ok) throw new Error(errors[action]);
+  if ((action === "status" || action === "configure") && !validStatus(data))
+    throw new Error(errors[action]);
+  if (
+    (action === "networks" || action === "connect") &&
+    (!Array.isArray(data.adapters) ||
+      data.adapters.some(
+        (item: Adapter) =>
+          typeof item?.name !== "string" ||
+          !["wifi", "ethernet"].includes(item.type) ||
+          typeof item.state !== "string",
+      ))
+  )
+    throw new Error(errors[action]);
   return data as T;
+}
+
+// A malformed local reply must not take down the independent disk UI.
+function validStatus(status: AssistantStatus) {
+  const surfaces = status.defaults?.surfaces;
+  const models = status.modelDiscovery?.models ?? [];
+  return (
+    typeof status.config?.surface === "string" &&
+    typeof status.config.baseUrl === "string" &&
+    typeof status.config.model === "string" &&
+    typeof status.credentialPresent === "boolean" &&
+    typeof status.verified === "boolean" &&
+    surfaces &&
+    Object.hasOwn(surfaces, status.config.surface) &&
+    Object.values(surfaces).every(
+      (item) =>
+        typeof item?.label === "string" &&
+        typeof item.baseUrl === "string" &&
+        typeof item.model === "string",
+    ) &&
+    Array.isArray(models) &&
+    models.every((model) => typeof model === "string")
+  );
+}
+
+// Restore the provider first so AI remains usable during a slow adapter scan.
+// Both local calls share one deadline, including stalled response bodies.
+export function startConnectionProbe({
+  restore,
+  ready,
+  failed,
+}: {
+  restore?: (status: AssistantStatus) => void;
+  ready: (adapters: Adapter[]) => void;
+  failed: (message: string) => void;
+}) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  let stage: "status" | "networks" = restore ? "status" : "networks";
+  const timer = setTimeout(() => {
+    controller.abort();
+    failed(errors[stage]);
+  }, 8_000);
+  async function run() {
+    try {
+      if (restore) {
+        const status = await call<AssistantStatus>("status", {}, signal);
+        if (signal.aborted) return;
+        restore(status);
+        stage = "networks";
+      }
+      const { adapters } = await call<{ adapters: Adapter[] }>(
+        "networks",
+        {},
+        signal,
+      );
+      if (signal.aborted) return;
+      ready(adapters);
+    } catch {
+      if (!signal.aborted) failed(errors[stage]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  void run();
+  return () => {
+    clearTimeout(timer);
+    controller.abort();
+  };
 }
 
 export function RescueConnectionWizard({ context, contextKey }: Inspection) {
@@ -111,6 +195,9 @@ export function RescueConnectionWizard({ context, contextKey }: Inspection) {
   const [sending, setSending] = useState(false);
   const [busy, setBusy] = useState("");
   const inFlight = useRef(false);
+  const cancelProbe = useRef<() => void>(undefined);
+  const [probing, setProbing] = useState(true);
+  const [probeError, setProbeError] = useState("");
   const [error, setError] = useState("");
   const [contextConsent, setContextConsent] = useState<string>();
   const inspection = { context, contextKey };
@@ -171,20 +258,40 @@ export function RescueConnectionWizard({ context, contextKey }: Inspection) {
     setSsid("");
     setWifiPassword("");
   }
-  async function refresh() {
-    if (!status) restore(await call<AssistantStatus>("status"));
-    const result = await call<{ adapters: Adapter[] }>("networks");
-    setAdapters(result.adapters);
-    if (!result.adapters.some((item) => item.name === adapter))
-      selectAdapter(
-        result.adapters.find((item) => item.state === "connected")?.name ||
-          result.adapters[0]?.name ||
-          "",
-      );
+  function refresh() {
+    if (inFlight.current) return;
+    cancelProbe.current?.();
+    setProbing(true);
+    setProbeError("");
+    setError("");
+    setAdapters([]);
+    selectAdapter("");
+    cancelProbe.current = startConnectionProbe({
+      restore: status ? undefined : restore,
+      ready: (items) => {
+        setAdapters(items);
+        selectAdapter(
+          items.find((item) => item.name === adapter)?.name ||
+            items.find((item) => item.state === "connected")?.name ||
+            items[0]?.name ||
+            "",
+        );
+        setProbing(false);
+      },
+      failed: (reason) => {
+        setProbeError(reason);
+        setProbing(false);
+      },
+    });
+  }
+  function stopProbe() {
+    cancelProbe.current?.();
+    setProbing(false);
+    setProbeError("Ricerca interrotta. La diagnosi locale resta attiva.");
   }
   useEffect(() => {
-    // Only local status probes on mount. Disk discovery runs independently.
-    void work("Verifica della rete e del servizio AI…", refresh);
+    refresh();
+    return () => cancelProbe.current?.();
   }, []);
 
   function invalidate(keepModels = false) {
@@ -279,6 +386,7 @@ export function RescueConnectionWizard({ context, contextKey }: Inspection) {
     >
       <div className="connection-heading">
         <h2>Diagnosi con l’AI</h2>
+        <a href="#kernaid-inspect">Vai alla diagnosi locale</a>
         <button aria-expanded={expanded} onClick={togglePanel}>
           {expanded ? "Riduci pannello" : "Apri assistente AI"}
         </button>
@@ -333,7 +441,7 @@ export function RescueConnectionWizard({ context, contextKey }: Inspection) {
                       <input
                         type="checkbox"
                         checked={shareContext}
-                        disabled={Boolean(busy)}
+                        disabled={!status || Boolean(busy)}
                         onChange={(e) =>
                           setContextConsent(
                             e.target.checked ? contextBinding : undefined,
@@ -391,14 +499,17 @@ export function RescueConnectionWizard({ context, contextKey }: Inspection) {
                 <div className="connection-row">
                   <select
                     aria-label="Scheda di rete"
+                    disabled={!adapters.length}
                     value={adapter}
                     onChange={(e) => selectAdapter(e.target.value)}
                   >
                     {!adapters.length && (
                       <option value="">
-                        {busy
+                        {probing
                           ? "Verifica in corso…"
-                          : "Nessuna scheda rilevata"}
+                          : probeError
+                            ? "Elenco non disponibile"
+                            : "Nessuna scheda rilevata"}
                       </option>
                     )}
                     {adapters.map((item) => (
@@ -408,14 +519,24 @@ export function RescueConnectionWizard({ context, contextKey }: Inspection) {
                       </option>
                     ))}
                   </select>
-                  <button
-                    onClick={() =>
-                      void work("Aggiornamento delle schede di rete…", refresh)
-                    }
-                  >
-                    Aggiorna
+                  <button onClick={probing ? stopProbe : refresh}>
+                    {probing
+                      ? "Interrompi"
+                      : probeError
+                        ? "Riprova"
+                        : "Aggiorna"}
                   </button>
                 </div>
+                {probing && (
+                  <p role="status" className="connection-progress">
+                    Ricerca delle schede in corso, massimo 8 secondi.
+                  </p>
+                )}
+                {probeError && (
+                  <p role="alert" className="connection-error">
+                    {probeError}
+                  </p>
+                )}
                 {selectedAdapter?.type === "wifi" && (
                   <>
                     <div className="connection-row">
@@ -592,14 +713,6 @@ export function RescueConnectionWizard({ context, contextKey }: Inspection) {
           {error && (
             <p role="alert" className="connection-error">
               {error}
-              {!status && (
-                <button
-                  disabled={!!busy}
-                  onClick={() => void work("Nuovo tentativo…", refresh)}
-                >
-                  Riprova
-                </button>
-              )}
             </p>
           )}
         </>

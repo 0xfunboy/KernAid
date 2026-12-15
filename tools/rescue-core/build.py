@@ -22,7 +22,7 @@ REPO = HERE.parents[1]
 LOCK = json.loads((HERE / "debian.lock.json").read_text())
 TARGET = "x86_64-unknown-linux-musl"
 APP = "kernaid-rescue-core"
-RELEASE = "0.1.0-rc.1"
+RELEASE = "0.1.0-rc.2"
 BASE = "https://deb.debian.org/debian/"
 PROGRAMS = {
     "usr/bin/busybox", "usr/bin/lsblk", "usr/sbin/smartctl", "usr/sbin/nvme",
@@ -30,15 +30,22 @@ PROGRAMS = {
 }
 # No disk filesystem drivers, swap activation, array assembly or automounters.
 # Kernel-built-in modules need no explicit insmod.
-DRIVERS = """
-efivarfs virtio_pci virtio_blk virtio_scsi virtio_input
+INPUT = """
+efivarfs virtio_pci virtio_input
 xhci_pci ehci_pci ohci_pci uhci_hcd hid_generic usbhid hid_apple hid_microsoft
-hid_logitech_hidpp hid_logitech_dj i2c_hid_acpi i2c_designware_platform
-vmd ahci ata_piix ata_generic pata_acpi sata_sil sata_sil24 sata_nv sata_via
-pata_via nvme sdhci_pci sdhci_acpi mmc_block rtsx_pci_sdmmc
-megaraid_sas mpt3sas hpsa smartpqi aacraid vmw_pvscsi hv_storvsc
-usb_storage uas sd_mod
+hid_logitech_hidpp hid_logitech_dj hid_logitech hid_lenovo hid_cherry hid_asus
+hid_chicony hid_ite hid_corsair intel_lpss_pci intel_lpss_acpi
+i2c_hid_acpi i2c_designware_platform hyperv_keyboard hid_hyperv
 """.split()
+STORAGE = """
+sd_mod virtio_blk virtio_scsi vmd nvme ahci ata_piix usb_storage uas
+ata_generic pata_amd pata_jmicron pata_marvell pata_sis sata_sil sata_sil24 sata_nv sata_via
+pata_via sdhci_pci sdhci_acpi mmc_block rtsx_pci_sdmmc
+megaraid_sas mpt3sas hpsa smartpqi aacraid vmw_pvscsi hv_storvsc
+mptsas mptspi sym53c8xx megaraid_mbox xen_blkfront
+""".split()
+NETWORK = (HERE / "net-drivers").read_text().split()
+GROUPS = {"input": INPUT, "storage": STORAGE, "net": NETWORK}
 
 
 def digest(data):
@@ -80,6 +87,7 @@ def dependencies(binary):
 
 def collect(inputs):
     files, libs, modules, links = {}, {}, {}, {}
+    builtins, firmware = set(), {}
     for package, archive in inputs.items():
         if package == "mini.iso":
             continue
@@ -91,16 +99,24 @@ def collect(inputs):
                     files[path] = tar.extractfile(item).read()
                 elif path.endswith(".ko.xz"):
                     modules[name[:-6].replace("-", "_")] = tar.extractfile(item).read()
+                elif name == "modules.builtin" and item.isfile():
+                    builtins.update(Path(p).stem.replace("-", "_") for p in
+                                    tar.extractfile(item).read().decode().splitlines())
+                elif package.startswith("firmware-") and item.isfile():
+                    if path.startswith("usr/lib/firmware/"):
+                        firmware[path.removeprefix("usr/lib/firmware/")] = tar.extractfile(item).read()
+                    elif path == f"usr/share/doc/{package}/copyright":
+                        files[path] = tar.extractfile(item).read()
                 elif path.startswith("usr/lib/") and ".so" in name:
                     if item.issym():
                         links[name] = Path(item.linkname).name
                     elif item.isfile():
                         libs[name] = tar.extractfile(item).read()
-    if PROGRAMS != set(files):
+    if not PROGRAMS.issubset(files):
         raise ValueError(f"missing tools: {PROGRAMS - set(files)}")
     todo = ["ld-linux-x86-64.so.2"]
-    for data in files.values():
-        todo.extend(dependencies(data))
+    for program in sorted(PROGRAMS):
+        todo.extend(dependencies(files[program]))
     while todo:
         name = todo.pop()
         dest = "lib64/" + name if name.startswith("ld-linux") else "lib/" + name
@@ -109,30 +125,39 @@ def collect(inputs):
             files[dest] = data
             todo.extend(dependencies(data))
 
-    order = []
-
-    def driver(name):
+    def driver(name, order):
         name = name.replace("-", "_")
         dest = "modules/" + name + ".ko"
-        if dest in files:
+        if name in builtins or "/" + dest in order:
             return
-        data = lzma.decompress(modules[name])
-        files[dest] = data
-        info = ELFFile(BytesIO(data)).get_section_by_name(".modinfo").data()
+        if name not in modules:
+            raise ValueError(f"driver is neither built in nor packaged: {name}")
+        if dest not in files:
+            files[dest] = lzma.decompress(modules[name])
+        info = ELFFile(BytesIO(files[dest])).get_section_by_name(".modinfo").data()
         for attr in info.split(b"\0"):
             if attr.startswith(b"depends="):
                 for dep in attr[8:].decode().split(","):
                     if dep:
-                        driver(dep)
+                        driver(dep, order)
+            if attr.startswith((b"firmware=rtl_nic/", b"firmware=tigon/", b"firmware=bnx2/")):
+                blob = attr[9:].decode("ascii")
+                if blob not in firmware:
+                    raise ValueError(f"{name}: missing firmware {blob}")
+                files["lib/firmware/" + blob] = firmware[blob]
         order.append("/" + dest)
 
-    for name in DRIVERS + (HERE / "net-drivers").read_text().split():
-        if name in modules:
-            driver(name)
-    for name in "vmd nvme ahci usb_storage sd_mod xhci_pci usbhid virtio_blk virtio_net e1000".split():
-        if f"modules/{name}.ko" not in files:
-            raise ValueError("missing critical driver: " + name)
-    files["modules/order"] = ("\n".join(order) + "\n").encode()
+    # Each worker gets its own dependency closure. Shared modules occur once
+    # in the archive and can be requested by either worker without a barrier.
+    for group, names in GROUPS.items():
+        order = []
+        for name in names:
+            driver(name, order)
+        files["modules/" + group] = ("\n".join(order) + "\n").encode()
+    for name in NETWORK:
+        if any(f"/modules/{name}.ko\n".encode() in files["modules/" + group]
+               for group in ("input", "storage")):
+            raise ValueError(f"network module on the nonet boot path: {name}")
     return files
 
 
@@ -180,6 +205,7 @@ def remaster(template, initrd, lab=False):
     efi = "set timeout=4\nset default=0\nset color_highlight=black/cyan\n"
     for entry, title, extra in [
         ("start", "Diagnosi assistita", ""),
+        ("nonet", "Emergenza - salta i driver di rete", "kernaid.nonet"),
         ("safe", "Video compatibile e attesa USB", "nomodeset kernaid.wait"),
         ("trace", "Avvio dettagliato", "ignore_loglevel"),
     ]:

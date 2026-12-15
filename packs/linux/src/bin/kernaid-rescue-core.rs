@@ -10,11 +10,22 @@ use serde::Deserialize;
 use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
+    os::unix::fs::OpenOptionsExt,
     process::{Command, ExitCode},
+    sync::{OnceLock, mpsc},
+    time::Duration,
 };
 
 #[path = "core/assistant.rs"]
 mod assistant;
+#[path = "core/drivers.rs"]
+mod drivers;
+#[path = "core/network.rs"]
+mod network;
+#[path = "core/probes.rs"]
+mod probes;
+
+const SCAN_LIMIT: Duration = Duration::from_secs(8);
 const PAGE: usize = 8;
 const MAX_DISKS: usize = 32;
 
@@ -128,10 +139,25 @@ fn locked(disks: &[Device]) -> bool {
 }
 
 fn mark(line: &str) {
-    // Only public, closed values reach the serial diagnostic channel.
-    if let Ok(mut uart) = OpenOptions::new().write(true).open("/dev/ttyS0") {
-        let _ = writeln!(uart, "{line}");
-    }
+    // A disconnected UART can stall on carrier or drain. Diagnostics are
+    // best effort and must never exert backpressure on keyboard input.
+    static EVENTS: OnceLock<mpsc::SyncSender<String>> = OnceLock::new();
+    let sender = EVENTS.get_or_init(|| {
+        let (send, receive) = mpsc::sync_channel::<String>(32);
+        let _ = std::thread::Builder::new().spawn(move || {
+            if let Ok(mut uart) = OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
+                .open("/dev/ttyS0")
+            {
+                for event in receive {
+                    let _ = writeln!(uart, "{event}");
+                }
+            }
+        });
+        send
+    });
+    let _ = sender.try_send(line.to_owned());
 }
 
 fn boot() -> (&'static str, &'static str) {
@@ -194,6 +220,7 @@ fn verdict(state: FilesystemHealthState) -> (&'static str, &'static str) {
     }
 }
 
+#[derive(Clone)]
 struct Selection {
     reference: String,
     fs: &'static str,
@@ -307,6 +334,10 @@ fn is_esp(v: &Device) -> bool {
 fn read_choice() -> String {
     print!("\n> ");
     let _ = io::stdout().flush();
+    input_line()
+}
+
+fn input_line() -> String {
     let mut line = String::new();
     if io::stdin().read_line(&mut line).unwrap_or_default() == 0 {
         std::thread::sleep(std::time::Duration::from_secs(1));
@@ -314,11 +345,28 @@ fn read_choice() -> String {
     line.trim().to_ascii_lowercase()
 }
 
+fn scan() -> Option<(Vec<Device>, storage_health::StorageHealthSnapshot)> {
+    let disks = inventory()
+        .filter(|ds| protect(ds))
+        .and_then(|_| inventory())
+        .filter(|ds| locked(ds))?;
+    let health = storage_health::collect_current_machine();
+    (inventory()? == disks).then_some((disks, health))
+}
+
 fn main() -> ExitCode {
-    let (mode, secure) = boot();
-    let hw = hardware::collect_current_machine();
-    let cpu = hw
-        .cpu
+    let mut args = std::env::args().skip(1);
+    if let Some(action) = args.next() {
+        return match (action.as_str(), args.next(), args.next()) {
+            ("--drivers", Some(group), None) => drivers::run(&group),
+            _ => ExitCode::FAILURE,
+        };
+    }
+    let (mode, secure) = probes::Probes::default()
+        .run(Duration::from_secs(1), boot)
+        .unwrap_or(("n.d.", "?"));
+    let (processor, memory) = hardware::collect_cpu_and_memory();
+    let cpu = processor
         .models
         .first()
         .map_or("n.d.", String::as_str)
@@ -326,25 +374,29 @@ fn main() -> ExitCode {
         .filter(|c| c.is_ascii_graphic() || *c == ' ')
         .take(56)
         .collect::<String>();
-    let ram = hw
-        .memory
+    let ram = memory
         .total_bytes
         .map(|n| format!("{} MiB", n / 1048576))
         .unwrap_or_else(|| "n.d.".into());
+    let mut probes = probes::Probes::default();
     loop {
-        println!("\nInventario e verifica SMART in corso...");
-        let disks = inventory()
-            .filter(|ds| protect(ds))
-            .and_then(|_| inventory())
-            .filter(|ds| locked(ds));
-        let health = disks
-            .as_ref()
-            .map(|_| storage_health::collect_current_machine());
-        let stable = disks.filter(|ds| inventory().as_ref() == Some(ds));
-        let (lines, choices) = match (&stable, &health) {
-            (Some(ds), Some(snapshot)) => rows(ds, snapshot),
-            _ => (
+        println!("\nInventario e verifica SMART in corso (attesa massima 8 s)...");
+        let (stable, lines, choices) = match probes.run(SCAN_LIMIT, scan) {
+            Some(Some((disks, health))) => {
+                let (lines, choices) = rows(&disks, &health);
+                (Some(disks), lines, choices)
+            }
+            Some(None) => (
+                None,
                 vec!["Inventario instabile o protezione non verificata. Ripeti con R.".into()],
+                vec![],
+            ),
+            None => (
+                None,
+                vec![
+                    "Dischi senza risposta. Diagnosi AI disponibile senza dati disco.".into(),
+                    "Controlli sospesi. R riprova dopo la fine della richiesta in corso.".into(),
+                ],
                 vec![],
             ),
         };
@@ -356,16 +408,11 @@ fn main() -> ExitCode {
             "Nessun volume montato. Per i dati importanti lavora su una copia.".to_owned();
         loop {
             print!(
-                "\x1b[2J\x1b[H\x1b[1;36m  KernAid   /   Rescue AI   0.1.0-rc.1\x1b[0m      SOLA LETTURA\n\n"
+                "\x1b[2J\x1b[H\x1b[1;36m  KernAid   /   Rescue AI   0.1.0-rc.2\x1b[0m      SOLA LETTURA\n\n"
             );
-            println!(
-                "  \x1b[1;36m[Invio] Diagnosi AI\x1b[0m   Gemrouter   |   Ethernet {}",
-                if assistant::ready() {
-                    "connessa"
-                } else {
-                    "in attesa di DHCP"
-                }
-            );
+            let net = network::current();
+            network::show(net);
+            println!();
             println!("  {cpu}\n  RAM {ram}   |   {mode}   |   Secure Boot {secure}\n");
             for line in lines.iter().skip(page * PAGE).take(PAGE) {
                 println!("  {line}");
@@ -377,7 +424,7 @@ fn main() -> ExitCode {
                 page + 1,
                 pages
             );
-            println!("  S  Spegni                   B  Riavvia        Invio per confermare");
+            println!("  C  Rinnova rete    D  Driver     S  Spegni    B  Riavvia    + Invio");
             #[cfg(feature = "fixture-repair-lab")]
             println!("  L  Laboratorio fstab in RAM (solo dati di esempio)");
             if stable.is_some() {
@@ -388,10 +435,18 @@ fn main() -> ExitCode {
             } else {
                 mark("KERNAID_CORE_INVENTORY_UNAVAILABLE");
             }
-            let input = read_choice();
+            let input = network::read_choice(net);
             match input.as_str() {
                 "" | "ai" => {
-                    if inventory() != stable {
+                    if !assistant::ready() {
+                        message = if network::current().0 == "disabled" {
+                            "Per usare l'AI riavvia con Diagnosi assistita.".into()
+                        } else {
+                            "AI in attesa di rete. Collega il cavo o premi C e Invio.".into()
+                        };
+                        continue;
+                    }
+                    if stable.is_some() && probes.run(SCAN_LIMIT, inventory).flatten() != stable {
                         break;
                     }
                     let mut summary =
@@ -434,6 +489,11 @@ fn main() -> ExitCode {
                 "s" => return ExitCode::from(20),
                 "b" => return ExitCode::from(21),
                 "r" => break,
+                "c" => message = network::refresh().into(),
+                "d" => {
+                    drivers::display();
+                    read_choice();
+                }
                 "n" => page = (page + 1) % pages,
                 _ => {
                     if input.starts_with('0')
@@ -452,17 +512,25 @@ fn main() -> ExitCode {
                         message = "Selezione non disponibile.".into();
                         continue;
                     };
-                    if inventory() != stable {
+                    if probes.run(SCAN_LIMIT, inventory).flatten() != stable {
                         break;
                     }
-                    println!("  Controllo {} in corso (massimo 30 s)...", choice.fs);
-                    let state = filesystem_health::collect_selected(
-                        &choice.reference,
-                        choice.fs,
-                        &choice.identity,
-                    )
-                    .map_or(FilesystemHealthState::Unsupported, |s| s.state);
-                    if inventory() != stable {
+                    println!(
+                        "  Controllo {} in corso (30 s piu' verifica del disco)...",
+                        choice.fs
+                    );
+                    let selected = choice.clone();
+                    let Some(state) = probes.run(Duration::from_secs(35), move || {
+                        filesystem_health::collect_selected(
+                            &selected.reference,
+                            selected.fs,
+                            &selected.identity,
+                        )
+                        .map_or(FilesystemHealthState::Unsupported, |s| s.state)
+                    }) else {
+                        break;
+                    };
+                    if probes.run(SCAN_LIMIT, inventory).flatten() != stable {
                         break;
                     }
                     let (code, advice) = verdict(state);

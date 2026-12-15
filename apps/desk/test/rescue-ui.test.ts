@@ -146,6 +146,10 @@ test("AI, network and model controls appear at boot alongside independent local 
   assert.match(panel, /id="kernaid-ai"/);
   assert.match(panel, /<textarea/);
   assert.match(panel, /Scheda di rete/);
+  assert.match(panel, /Interrompi/);
+  assert.match(panel, /massimo 8 secondi/);
+  assert.match(panel, /href="#kernaid-inspect">Vai alla diagnosi locale/);
+  assert.doesNotMatch(panel, /Nessuna scheda rilevata/);
   assert.match(panel, /Fornitore AI/);
   assert.match(panel, /Chiedi all’AI/);
   assert.match(panel, /href="#kernaid-inspect"/);

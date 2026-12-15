@@ -2,10 +2,10 @@
 
 Last updated: 15 December 2026
 
-See [Rescue AI RC1](RESCUE_AI_RC1.md) for the current RAM console, live
-provider results, separate desktop work, test matrix and open gates.
-Earlier reports below refer to different images. Their coverage and
-checksums do not apply to RC1.
+See [Rescue AI RC2](RESCUE_AI_RC2.md) for the current RAM console, boot
+tests, Ethernet recovery and pending physical checks. [RC1](RESCUE_AI_RC1.md)
+records the earlier live provider test. Earlier reports below refer to
+different images. Their coverage and checksums do not apply to RC2.
 
 ## Historical reports through 20 September 2026
 

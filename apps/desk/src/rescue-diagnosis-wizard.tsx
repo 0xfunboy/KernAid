@@ -308,6 +308,7 @@ export function RescueDiagnosisWizard({
   return (
     <div
       id="kernaid-inspect"
+      tabIndex={-1}
       className="rescue-wizard"
       aria-label="Diagnosi guidata Rescue"
     >
