@@ -4,11 +4,15 @@ use crate::{
     rescue_crypttab_candidate::BrokerOwnedCrypttabObservation,
     target_physical_parent::RescueTargetPhysicalParentGuard,
 };
-use kernaid_protocol::rescue_repair_vault::RepairFileMetadataV1;
+use kernaid_protocol::{
+    rescue_crypttab_repair::RescueCrypttabPreparedDescriptor,
+    rescue_repair_vault::RepairFileMetadataV1,
+};
 use rustix::{
     fd::{AsFd, BorrowedFd},
     fs::{self as rfs, AtFlags, FileType, Mode, OFlags, ResolveFlags},
 };
+use sha2::{Digest, Sha256};
 use std::{fmt, fs::File, io::Read};
 use zeroize::Zeroizing;
 
@@ -71,6 +75,31 @@ pub fn observe_rescue_crypttab(
     )
 }
 
+/// The crypttab transaction owns only one file. Its safety depends on a
+/// second file that the shared replacement engine does not otherwise read.
+pub(crate) fn revalidate_fstab(
+    mount: BorrowedFd<'_>,
+    descriptor: &RescueCrypttabPreparedDescriptor,
+) -> Result<(), RescueCrypttabObservationError> {
+    let (fstab, _) = read_exact_regular(mount, FSTAB_RESOURCE, true, false)?;
+    check_fstab_evidence(&fstab, descriptor)
+}
+
+pub(super) fn check_fstab_evidence(
+    bytes: &[u8],
+    descriptor: &RescueCrypttabPreparedDescriptor,
+) -> Result<(), RescueCrypttabObservationError> {
+    let digest = format!("sha256:{:x}", Sha256::digest(bytes));
+    if !descriptor
+        .evidence()
+        .iter()
+        .any(|entry| entry.evidence_id() == "E-LINUX-FSTAB" && entry.sha256() == digest)
+    {
+        return Err(RescueCrypttabObservationError::TargetChanged);
+    }
+    Ok(())
+}
+
 fn read_exact_regular(
     mount: BorrowedFd<'_>,
     resource: &str,
@@ -80,7 +109,7 @@ fn read_exact_regular(
     let descriptor = rfs::openat2(
         mount,
         resource,
-        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOATIME,
         Mode::empty(),
         ResolveFlags::BENEATH | ResolveFlags::NO_MAGICLINKS | ResolveFlags::NO_SYMLINKS,
     )

@@ -1924,7 +1924,10 @@ def _validate_helper_error(value: object) -> dict[str, object]:
 
 
 def _privileged_helper_call(
-    operation: str, request: dict[str, object] | None = None
+    operation: str,
+    request: dict[str, object] | None = None,
+    *,
+    deadline: float | None = None,
 ) -> object:
     if operation not in {
         "inspect",
@@ -1942,18 +1945,22 @@ def _privileged_helper_call(
     ).encode("utf-8") + b"\n"
     if len(encoded) > MAX_REQUEST_BYTES:
         raise BrokerError("Richiesta all'ispettore privilegiato oltre il limite.")
+    timeout = (
+        FILESYSTEM_HEALTH_HELPER_TIMEOUT_SECONDS
+        if operation == "filesystem-health"
+        else OFFLINE_HELPER_TIMEOUT_SECONDS
+    )
+    expires = time.monotonic() + _bounded_timeout(timeout, deadline)
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-            connection.settimeout(
-                FILESYSTEM_HEALTH_HELPER_TIMEOUT_SECONDS
-                if operation == "filesystem-health"
-                else OFFLINE_HELPER_TIMEOUT_SECONDS
-            )
+            connection.settimeout(_remaining_seconds(expires))
             connection.connect(OFFLINE_HELPER_SOCKET)
+            connection.settimeout(_remaining_seconds(expires))
             connection.sendall(encoded)
             connection.shutdown(socket.SHUT_WR)
             payload = bytearray()
             while len(payload) <= MAX_OFFLINE_HELPER_RESPONSE_BYTES:
+                connection.settimeout(_remaining_seconds(expires))
                 chunk = connection.recv(
                     min(
                         8 * 1024,
@@ -1980,8 +1987,8 @@ def _privileged_helper_call(
     ):
         raise BrokerError("Frame dell'ispettore privilegiato non valido.")
     try:
-        response = json.loads(payload[:-1].decode("utf-8", errors="strict"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        response = _strict_json_object(payload[:-1], MAX_OFFLINE_HELPER_RESPONSE_BYTES)
+    except (ValueError, RecursionError) as error:
         raise BrokerError("JSON dell'ispettore privilegiato non valido.") from error
     if not isinstance(response, dict) or not isinstance(response.get("ok"), bool):
         raise BrokerError("Risposta dell'ispettore privilegiato non valida.")
@@ -2218,47 +2225,52 @@ def observe_storage_health(deadline: float | None = None) -> dict[str, object]:
         "findings": [],
     }
 
-    def unavailable_observation() -> dict[str, object]:
-        return {
-            "collector": "linux.storage.health.v1",
-            "trust": "observed-untrusted",
-            "output": json.dumps(
-                unavailable, ensure_ascii=True, separators=(",", ":")
-            ),
-            "success": True,
-            "truncated": False,
-        }
-
     try:
         _check_deadline(deadline)
         if OFFLINE_HELPER_ENABLED:
-            result = _privileged_helper_call("storage-health")
-            encoded = json.dumps(result, ensure_ascii=True, separators=(",", ":"))
-            if len(encoded.encode("utf-8")) > MAX_OUTPUT_BYTES:
-                raise ValueError("storage health response too large")
-            return {
-                "collector": "linux.storage.health.v1",
-                "trust": "observed-untrusted",
-                "output": encoded,
-                "success": True,
-                "truncated": False,
-            }
-        if deadline is None:
-            observation = observe(
-                "linux.storage.health.v1", (STORAGE_HEALTH_BINARY,)
-            )
+            result = _privileged_helper_call("storage-health", deadline=deadline)
         else:
+            budget = () if deadline is None else (deadline,)
             observation = observe(
-                "linux.storage.health.v1", (STORAGE_HEALTH_BINARY,), deadline
+                "linux.storage.health.v1", (STORAGE_HEALTH_BINARY,), *budget
             )
-        return observation if observation["success"] is True else unavailable_observation()
+            output = observation["output"]
+            if observation["success"] is not True or not isinstance(output, str):
+                raise ValueError("storage health collection unavailable")
+            result = _strict_json_object(output.encode("utf-8"), MAX_OUTPUT_BYTES)
+        # A successful lsblk with no physical disks is possible in a VM. It
+        # provides no evidence of drive health, regardless of collector path.
+        if (
+            not isinstance(result, dict)
+            or result.keys() != unavailable.keys()
+            or result.get("schemaVersion") != unavailable["schemaVersion"]
+            or result.get("kind") != unavailable["kind"]
+            or result.get("scope") != unavailable["scope"]
+            or result.get("enumerationStatus") != "complete"
+            or not isinstance(result.get("findings"), list)
+            or not isinstance(result.get("disks"), list)
+            or not result["disks"]
+        ):
+            raise ValueError("no complete storage health evidence")
+        encoded = json.dumps(
+            result, ensure_ascii=True, separators=(",", ":"), allow_nan=False
+        )
+        if len(encoded) > MAX_OUTPUT_BYTES:
+            raise ValueError("storage health response too large")
     except TimeoutError:
         raise
-    except (OSError, ValueError, PrivilegedHelperError):
+    except (OSError, ValueError, RecursionError, PrivilegedHelperError, BrokerError):
         # SMART/NVMe telemetry is additive. Preserve a truthful unsupported
         # result so a missing or transiently unavailable tool cannot prevent
         # the rest of the read-only diagnosis from opening.
-        return unavailable_observation()
+        encoded = json.dumps(unavailable, ensure_ascii=True, separators=(",", ":"))
+    return {
+        "collector": "linux.storage.health.v1",
+        "trust": "observed-untrusted",
+        "output": encoded,
+        "success": True,
+        "truncated": False,
+    }
 
 
 def observe_boot_critical_path(deadline: float | None = None) -> dict[str, object]:
@@ -2270,27 +2282,24 @@ def observe_boot_critical_path(deadline: float | None = None) -> dict[str, objec
     )
 
 
-def inventory(deadline: float | None = None) -> list[dict[str, object]]:
+def inventory(
+    deadline: float | None = None, *, identity_only: bool = False
+) -> list[dict[str, object]]:
     _check_deadline(deadline)
     if not INVENTORY_LOCK.acquire(blocking=False):
         raise InventoryBusy("Inventario locale già in corso; riprovare.")
     try:
         _check_deadline(deadline)
+        budget = () if deadline is None else (deadline,)
         with ThreadPoolExecutor(max_workers=len(COMMANDS) + 2) as executor:
-            if deadline is None:
-                futures = [
-                    executor.submit(observe, collector, command)
-                    for collector, command in COMMANDS
-                ]
-                futures.append(executor.submit(observe_storage_health))
-                futures.append(executor.submit(observe_boot_critical_path))
-            else:
-                futures = [
-                    executor.submit(observe, collector, command, deadline)
-                    for collector, command in COMMANDS
-                ]
-                futures.append(executor.submit(observe_storage_health, deadline))
-                futures.append(executor.submit(observe_boot_critical_path, deadline))
+            futures = [
+                executor.submit(observe, collector, command, *budget)
+                for collector, command in COMMANDS
+                if not identity_only or is_identity_observation(collector)
+            ]
+            if not identity_only:
+                futures.append(executor.submit(observe_storage_health, *budget))
+                futures.append(executor.submit(observe_boot_critical_path, *budget))
             observations = [
                 future.result(timeout=_remaining_seconds(deadline))
                 if deadline is not None
@@ -2848,8 +2857,8 @@ def _normalize_installed_targets_with_resolutions(
     output: str,
 ) -> tuple[dict[str, object], dict[str, dict[str, object]]]:
     try:
-        decoded = json.loads(output)
-    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        decoded = json.loads(output, object_pairs_hook=_reject_json_duplicates)
+    except (ValueError, RecursionError) as error:
         raise TargetScanError("Output della scansione dei target non valido.") from error
     if not isinstance(decoded, dict) or set(decoded) != {"blockdevices"}:
         raise TargetScanError("Schema della scansione dei target non valido.")
@@ -2869,8 +2878,17 @@ def _normalize_installed_targets_with_resolutions(
     public_disks: list[dict[str, object]] = []
     public_candidates: list[dict[str, object]] = []
     resolutions: dict[str, dict[str, object]] = {}
+    recovery_counts: dict[str, int] = {}
     seen_target_ids: set[str] = set()
     for disk_index, disk in enumerate(disks, start=1):
+        # A mounted or otherwise excluded clone still makes a stable recovery
+        # identity ambiguous. Count direct nodes before applying UI filters.
+        recovery_ids: dict[int, str] = {}
+        for node in (disk, *disk["children"]):
+            fingerprint = _recovery_target_fingerprint(disk, node)
+            if fingerprint is not None:
+                recovery_ids[id(node)] = fingerprint
+                recovery_counts[fingerprint] = recovery_counts.get(fingerprint, 0) + 1
         disk_ref = f"disk-{disk_index}"
         canonical_disk = _canonical_target_device(disk)
         disk_id = _ephemeral_target_id("disk", canonical_disk)
@@ -2940,10 +2958,7 @@ def _normalize_installed_targets_with_resolutions(
                 raise TargetScanError("Topologia normalizzata non valida.")
             direct_child = any(child is candidate for child in disk_children)
             recovery_fingerprint = (
-                _recovery_target_fingerprint(disk, candidate)
-                if not candidate_children
-                and (candidate is disk or direct_child)
-                else None
+                recovery_ids.get(id(candidate)) if not candidate_children else None
             )
             topology_kinds = sorted(
                 {
@@ -2993,13 +3008,6 @@ def _normalize_installed_targets_with_resolutions(
                 ),
             }
 
-    recovery_counts: dict[str, int] = {}
-    for resolution in resolutions.values():
-        recovery_fingerprint = resolution.get("recoveryFingerprint")
-        if isinstance(recovery_fingerprint, str):
-            recovery_counts[recovery_fingerprint] = (
-                recovery_counts.get(recovery_fingerprint, 0) + 1
-            )
     for resolution in resolutions.values():
         recovery_fingerprint = resolution.get("recoveryFingerprint")
         resolution["recoveryUnique"] = (
@@ -3059,7 +3067,7 @@ def _target_scan_output(deadline: float | None = None) -> str:
 def installed_targets(deadline: float | None = None) -> dict[str, object]:
     if OFFLINE_HELPER_ENABLED:
         _check_deadline(deadline)
-        result = _privileged_helper_call("scan")
+        result = _privileged_helper_call("scan", deadline=deadline)
         if not isinstance(result, dict):
             raise TargetScanError("Risposta privilegiata dei target non valida.")
         return result
@@ -3073,28 +3081,25 @@ def installed_targets(deadline: float | None = None) -> dict[str, object]:
         TARGET_SCAN_LOCK.release()
 
 
-def resolve_installed_target(
-    request: dict[str, object], deadline: float | None = None
-) -> tuple[dict[str, object], dict[str, object]]:
-    """Resolve an opaque selection to one internal identity in this process.
+def _selection_ids(request: dict[str, object]) -> tuple[str, str]:
+    fingerprint = request.get("scanFingerprint")
+    target = request.get("targetId")
+    if (
+        set(request) != RESCUE_TARGET_REFERENCE_FIELDS
+        or not isinstance(fingerprint, str)
+        or not isinstance(target, str)
+        or not _valid_ephemeral_id(fingerprint, "scan")
+        or not _valid_ephemeral_id(target, "target")
+    ):
+        raise TargetSelectionError(
+            "Richiesta di selezione del target non valida.", status=400
+        )
+    return fingerprint, target
 
-    The internal resolution is for the privileged offline inspector only. It
-    must never be serialized by the HTTP bridge because it contains raw kernel
-    identity and storage metadata.
-    """
-    _check_deadline(deadline)
-    if set(request) != {"scanFingerprint", "targetId"}:
-        raise TargetSelectionError(
-            "Richiesta di selezione del target non valida.", status=400
-        )
-    requested_fingerprint = request["scanFingerprint"]
-    requested_target = request["targetId"]
-    if not _valid_ephemeral_id(
-        requested_fingerprint, "scan"
-    ) or not _valid_ephemeral_id(requested_target, "target"):
-        raise TargetSelectionError(
-            "Richiesta di selezione del target non valida.", status=400
-        )
+
+def _fresh_target_resolutions(
+    deadline: float | None,
+) -> tuple[dict[str, object], dict[str, dict[str, object]]]:
     if not TARGET_SCAN_LOCK.acquire(blocking=False):
         raise TargetScanBusy("Scansione dei target già in corso; riprovare.")
     try:
@@ -3104,22 +3109,15 @@ def resolve_installed_target(
     finally:
         TARGET_SCAN_LOCK.release()
     _check_deadline(deadline)
-    if snapshot["scanFingerprint"] != requested_fingerprint:
-        raise TargetSelectionError(
-            "La topologia dei dischi è cambiata; ripetere la selezione."
-        )
-    if not isinstance(requested_target, str):
-        raise TargetSelectionError(
-            "Richiesta di selezione del target non valida.", status=400
-        )
-    resolution = resolutions.get(requested_target)
-    if resolution is None:
-        raise TargetSelectionError(
-            "Il target non è più disponibile in modalità Observe; ripetere la selezione."
-        )
-    candidate = resolution.get("candidate")
+    return snapshot, resolutions
+
+
+def _public_selection(
+    snapshot: dict[str, object], candidate: object
+) -> dict[str, object]:
+    """The only projection shared by normal selection and recovery."""
     canonical_target_candidate(candidate)
-    selection = {
+    return {
         "apiVersion": TARGET_SCAN_API_VERSION,
         "status": "observe-target-validated",
         "scanFingerprint": snapshot["scanFingerprint"],
@@ -3131,7 +3129,31 @@ def resolve_installed_target(
             "mutationPerformed": False,
         },
     }
-    return selection, resolution
+
+
+def resolve_installed_target(
+    request: dict[str, object], deadline: float | None = None
+) -> tuple[dict[str, object], dict[str, object]]:
+    """Resolve an opaque selection to one internal identity in this process.
+
+    The internal resolution is for the privileged offline inspector only. It
+    must never be serialized by the HTTP bridge because it contains raw kernel
+    identity and storage metadata.
+    """
+    _check_deadline(deadline)
+    requested_fingerprint, requested_target = _selection_ids(request)
+    snapshot, resolutions = _fresh_target_resolutions(deadline)
+    if snapshot["scanFingerprint"] != requested_fingerprint:
+        raise TargetSelectionError(
+            "La topologia dei dischi è cambiata; ripetere la selezione."
+        )
+    resolution = resolutions.get(requested_target)
+    if resolution is None:
+        raise TargetSelectionError(
+            "Il target non è più disponibile in modalità Observe; ripetere la selezione."
+        )
+    candidate = resolution.get("candidate")
+    return _public_selection(snapshot, candidate), resolution
 
 
 def valid_recovery_target_fingerprint(value: object) -> bool:
@@ -3160,15 +3182,7 @@ def resolve_recovery_target(
             "Richiesta di recupero del target non valida.", status=400
         )
     requested = request["recoveryFingerprint"]
-    if not TARGET_SCAN_LOCK.acquire(blocking=False):
-        raise TargetScanBusy("Scansione dei target già in corso; riprovare.")
-    try:
-        snapshot, resolutions = _normalize_installed_targets_with_resolutions(
-            _target_scan_output(deadline)
-        )
-    finally:
-        TARGET_SCAN_LOCK.release()
-    _check_deadline(deadline)
+    snapshot, resolutions = _fresh_target_resolutions(deadline)
     matches = [
         resolution
         for resolution in resolutions.values()
@@ -3181,20 +3195,7 @@ def resolve_recovery_target(
         )
     resolution = matches[0]
     candidate = resolution.get("candidate")
-    canonical_target_candidate(candidate)
-    selection = {
-        "apiVersion": TARGET_SCAN_API_VERSION,
-        "status": "observe-target-validated",
-        "scanFingerprint": snapshot["scanFingerprint"],
-        "target": candidate,
-        "claims": {
-            "installedOsConfirmed": False,
-            "filesystemContentInspected": False,
-            "mountOperationPerformed": False,
-            "mutationPerformed": False,
-        },
-    }
-    return selection, resolution
+    return _public_selection(snapshot, candidate), resolution
 
 
 def _valid_ephemeral_id(value: object, prefix: str) -> bool:
@@ -3209,29 +3210,18 @@ def _valid_ephemeral_id(value: object, prefix: str) -> bool:
 def select_installed_target(
     request: dict[str, object], deadline: float | None = None
 ) -> dict[str, object]:
+    _check_deadline(deadline)
+    requested_fingerprint, requested_target = _selection_ids(request)
     if OFFLINE_HELPER_ENABLED:
-        _check_deadline(deadline)
-        result = _privileged_helper_call("select", request)
+        result = _privileged_helper_call("select", request, deadline=deadline)
         if not isinstance(result, dict):
             raise TargetSelectionError(
                 "Risposta privilegiata di selezione non valida.", status=503
             )
+        validate_target_selection(
+            result, {"scanFingerprint": requested_fingerprint, "targetId": requested_target}
+        )
         return result
-    _check_deadline(deadline)
-    if set(request) != {"scanFingerprint", "targetId"}:
-        raise TargetSelectionError(
-            "Richiesta di selezione del target non valida.", status=400
-        )
-    requested_fingerprint = request["scanFingerprint"]
-    requested_target = request["targetId"]
-    if not _valid_ephemeral_id(
-        requested_fingerprint, "scan"
-    ) or not _valid_ephemeral_id(requested_target, "target"):
-        raise TargetSelectionError(
-            "Richiesta di selezione del target non valida.", status=400
-        )
-
-    _check_deadline(deadline)
     snapshot = (
         installed_targets()
         if deadline is None
@@ -3259,38 +3249,16 @@ def select_installed_target(
         raise TargetSelectionError(
             "Il target non è più disponibile in modalità Observe; ripetere la selezione."
         )
-    selection = {
-        "apiVersion": TARGET_SCAN_API_VERSION,
-        "status": "observe-target-validated",
-        "scanFingerprint": snapshot["scanFingerprint"],
-        "target": selected,
-        "claims": {
-            "installedOsConfirmed": False,
-            "filesystemContentInspected": False,
-            "mountOperationPerformed": False,
-            "mutationPerformed": False,
-        },
-    }
     _check_deadline(deadline)
-    return selection
+    return _public_selection(snapshot, selected)
 
 
 def inspect_installed_target(request: dict[str, object]) -> dict[str, object]:
-    if set(request) != {"scanFingerprint", "targetId"}:
-        raise PrivilegedHelperError(
-            {
-                "code": "invalid-inspection-request",
-                "message": "Richiesta di ispezione del target non valida.",
-                "retryable": False,
-                "claims": {
-                    field: False for field in OFFLINE_INSPECTION_CLAIM_FIELDS
-                },
-            },
-            400,
-        )
-    if not _valid_ephemeral_id(
-        request.get("scanFingerprint"), "scan"
-    ) or not _valid_ephemeral_id(request.get("targetId"), "target"):
+    if (
+        set(request) != RESCUE_TARGET_REFERENCE_FIELDS
+        or not _valid_ephemeral_id(request.get("scanFingerprint"), "scan")
+        or not _valid_ephemeral_id(request.get("targetId"), "target")
+    ):
         raise PrivilegedHelperError(
             {
                 "code": "invalid-inspection-request",
@@ -3521,7 +3489,10 @@ def authorize_observe(
     _check_deadline(deadline)
     candidate_before = validate_target_selection(selection_before, rescue_target)
     _check_deadline(deadline)
-    observations = inventory(deadline=deadline)
+    # Recollect every identity input, in the same order, between two fresh
+    # selections. Re-running optional SMART here used the single inspector
+    # socket and could exhaust the authorization budget on a failing drive.
+    observations = inventory(deadline=deadline, identity_only=True)
     _check_deadline(deadline)
     selection_after = select_installed_target(rescue_target, deadline=deadline)
     _check_deadline(deadline)
@@ -4301,15 +4272,27 @@ class RescueHandler(SimpleHTTPRequestHandler):
             size = int(lengths[0])
             if not 0 < size <= 16 * 1024:
                 raise ValueError()
-            request = json.loads(self.rfile.read(size))
-            if not isinstance(request, dict) or request.get("action") not in {
+            payload = self.rfile.read(size)
+            if len(payload) != size:
+                raise ValueError()
+            request = _strict_json_object(payload, 16 * 1024)
+            action = request.get("action")
+            if not isinstance(action, str) or action not in {
                 "status", "networks", "wifi", "connect", "configure", "models", "chat"
             }:
                 raise ValueError()
+            # Node bounds the whole frame, including the newline. Escaping all
+            # Unicode as ASCII could triple an otherwise valid UTF-8 message.
+            frame = json.dumps(
+                request, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+            ).encode("utf-8") + b"\n"
+            if len(frame) > 16 * 1024:
+                self.send_error(413)
+                return
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
                 peer.settimeout(130)
                 peer.connect("/run/kernaid-assistant/assistant.sock")
-                peer.sendall(json.dumps(request).encode() + b"\n")
+                peer.sendall(frame)
                 chunks = bytearray()
                 while b"\n" not in chunks:
                     chunk = peer.recv(4096)
@@ -4318,7 +4301,7 @@ class RescueHandler(SimpleHTTPRequestHandler):
                     chunks.extend(chunk)
                 response = json.loads(chunks)
             self._send_application_json(200, response)
-        except (ValueError, OSError):
+        except (ValueError, OSError, RecursionError):
             self._send_application_json(503, {"ok": False, "error": "Connection assistant unavailable. Retry or continue offline."})
 
     def do_GET(self) -> None:

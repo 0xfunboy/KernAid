@@ -1143,6 +1143,72 @@ class BoundaryTests(unittest.TestCase):
         ):
             service.engine.filesystem_health(REQUEST, time.monotonic() + 2)
 
+    def test_selected_filesystem_cannot_report_healthy_while_mounted(self) -> None:
+        fixture = ROOT / "tests/fixtures/linux-filesystem-health/healthy-ext4.v1.json"
+        snapshot = json.loads(fixture.read_bytes())
+        snapshot.update(targetRef="disk-1/volume-1", mountedAtCheck=True)
+        completed = offline_inspector.subprocess.CompletedProcess(
+            [], 0, json.dumps(snapshot, separators=(",", ":")).encode(), b""
+        )
+        service = offline_inspector.OfflineInspectorService(FakeTargets())
+        with patch.object(offline_inspector.subprocess, "run", return_value=completed):
+            response = service.handle({"operation": "filesystem-health", "request": REQUEST})
+        self.assertFalse(response["ok"])
+        self.assertEqual(response["error"]["code"], "filesystem-health-invalid")
+
+    def test_health_findings_survive_the_inspector_wire_byte_for_byte(self) -> None:
+        fixture = ROOT / "tests/fixtures/linux-filesystem-health/repair-required-ntfs.v1.json"
+        filesystem = json.loads(fixture.read_bytes())
+        filesystem["targetRef"] = "disk-1/volume-1"
+        storage = {
+            "schemaVersion": "1.0", "kind": "linux-storage-health",
+            "scope": "local-physical-disks", "enumerationStatus": "complete",
+            "disks": [{
+                "diskRef": "disk-1", "state": "unsupported",
+                "overallPassed": None, "criticalWarning": None, "mediaErrors": None,
+                "temperatureCelsius": None, "availableSparePercent": None,
+                "percentageUsed": None,
+            }],
+            "findings": [{
+                "ruleId": "KA-LNX-STORAGE-004", "ruleVersion": 1,
+                "severity": "low", "diskRef": "disk-1",
+                "summary": "Drive health telemetry is unsupported or unavailable.",
+                "nextAction": "Use the drive vendor's read-only diagnostic and keep a current backup; no health conclusion was made.",
+            }],
+        }
+        for request, snapshot in (
+            ({"operation": "filesystem-health", "request": REQUEST}, filesystem),
+            ({"operation": "storage-health"}, storage),
+        ):
+            with self.subTest(operation=request["operation"]):
+                targets = FakeTargets(resolution("ntfs", family="windows"))
+                service = offline_inspector.OfflineInspectorService(targets)
+                expected = json.dumps(snapshot, separators=(",", ":")).encode()
+                completed = offline_inspector.subprocess.CompletedProcess([], 0, expected, b"")
+                worker, client = socket.socketpair()
+                with (
+                    client,
+                    patch.object(offline_inspector, "make_mount_namespace_private"),
+                    patch.object(offline_inspector.subprocess, "run", return_value=completed),
+                ):
+                    client.settimeout(2)
+                    client.sendall(json.dumps(request).encode() + b"\n")
+                    client.shutdown(socket.SHUT_WR)
+                    offline_inspector.serve_connection(worker, service)
+                    with client.makefile("rb") as stream:
+                        response = json.loads(stream.readline())
+                self.assertTrue(response["ok"], response)
+                with (
+                    patch.object(rescue_server, "OFFLINE_HELPER_ENABLED", True),
+                    patch.object(rescue_server, "_privileged_helper_call", return_value=response["result"]),
+                ):
+                    if request["operation"] == "filesystem-health":
+                        result = rescue_server.inspect_filesystem_health(REQUEST)
+                        actual = json.dumps(result, separators=(",", ":")).encode()
+                    else:
+                        actual = rescue_server.observe_storage_health()["output"].encode()
+                self.assertEqual(actual, expected)
+
     def test_server_internal_resolution_never_enters_public_scan(self) -> None:
         fixture = {
             "blockdevices": [

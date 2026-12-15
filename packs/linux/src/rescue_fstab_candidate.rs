@@ -3,6 +3,7 @@
 //! This module accepts already-collected bytes and UUID inventory only. It
 //! performs no filesystem access and cannot execute a repair.
 
+use crate::fstab_policy;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, fmt};
 
@@ -336,6 +337,36 @@ fn is_network_filesystem(filesystem: &str) -> bool {
     )
 }
 
+// A second mount at or below the selected directory, or a bind source
+// within it, makes commenting only the parent unsafe. Never resolve a
+// target path against the Rescue host's own filesystem.
+fn check_mount_dependents(
+    parsed: &[ParsedLine],
+    selected: &ParsedLine,
+    mountpoint: &str,
+) -> Result<(), PreviewError> {
+    for line in parsed {
+        let Some(fields) = line.fields.as_deref() else {
+            continue;
+        };
+        if line.start == selected.start {
+            continue;
+        }
+        for field in &fields[..2] {
+            if !field.starts_with(b"/") {
+                continue;
+            }
+            let path = std::str::from_utf8(field).map_err(|_| PreviewError::MalformedFstab)?;
+            if path.split('/').any(|part| part == "..")
+                || std::path::Path::new(path).starts_with(mountpoint)
+            {
+                return Err(PreviewError::AmbiguousTarget);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Build a deterministic candidate edit from immutable evidence bytes.
 ///
 /// Only one active, mandatory, absent UUID entry below `/mnt`, `/media`, or
@@ -362,10 +393,7 @@ pub fn preview_disable_missing_uuid(
         }
 
         let entry_options = options(fields)?;
-        if entry_options
-            .iter()
-            .any(|option| matches!(*option, "nofail" | "noauto"))
-        {
+        if fstab_policy::optional_at_boot(&entry_options) {
             continue;
         }
 
@@ -376,9 +404,10 @@ pub fn preview_disable_missing_uuid(
         if is_critical_mount(mountpoint, filesystem) {
             return Err(PreviewError::CriticalMountMissing);
         }
-        if entry_options
-            .iter()
-            .any(|option| matches!(*option, "bind" | "rbind" | "_netdev"))
+        if fstab_policy::explicit_dependency(&entry_options)
+            || entry_options
+                .iter()
+                .any(|option| matches!(*option, "bind" | "rbind" | "_netdev"))
             || is_network_filesystem(filesystem)
         {
             return Err(PreviewError::UnsupportedEntryKind);
@@ -397,6 +426,7 @@ pub fn preview_disable_missing_uuid(
         [candidate] => candidate,
         _ => return Err(PreviewError::AmbiguousTarget),
     };
+    check_mount_dependents(&parsed, target, mountpoint)?;
 
     let mut proposed = Vec::with_capacity(fstab.len() + COMMENT_PREFIX.len());
     proposed.extend_from_slice(&fstab[..target.start]);
@@ -491,11 +521,46 @@ mod tests {
             b"UUID=AAAA-BBBB /srv/data ext4 defaults 0 2\n".as_slice(),
             b"UUID=DEAD-BEEF /srv/data ext4 defaults,nofail 0 2\n".as_slice(),
             b"UUID=DEAD-BEEF /media/disk ext4 noauto 0 2\n".as_slice(),
+            b"UUID=DEAD-BEEF /media/disk ext4 x-systemd.automount 0 2\n".as_slice(),
         ] {
             let inventory = observed(&["aaaa-bbbb"]);
             assert_eq!(
                 preview_disable_missing_uuid(fstab, &inventory),
                 Err(PreviewError::RepairNotApplicable)
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_shadowed_mounts_and_dependent_paths() {
+        for dependent in [
+            "LABEL=other /mnt//data ext4 defaults 0 2",
+            "UUID=AAAA /mnt/data/child ext4 defaults 0 2",
+            "/mnt/data/subdir /var/www none bind 0 0",
+        ] {
+            let fstab = format!("UUID=DEAD /mnt/data ext4 defaults 0 2\n{dependent}\n");
+            assert_eq!(
+                preview_disable_missing_uuid(fstab.as_bytes(), &observed(&["AAAA"])),
+                Err(PreviewError::AmbiguousTarget)
+            );
+        }
+        assert!(preview_disable_missing_uuid(
+            b"UUID=DEAD /mnt/data ext4 defaults 0 2\nLABEL=other /mnt/data2 ext4 defaults 0 2\n",
+            &BTreeSet::new()
+        ).is_ok());
+    }
+
+    #[test]
+    fn refuses_explicit_boot_dependencies_and_conflicting_flags() {
+        for options in [
+            "x-initrd.mount",
+            "x-systemd.required-by=local-fs.target",
+            "auto,noauto",
+        ] {
+            let fstab = format!("UUID=DEAD /mnt/data ext4 {options} 0 2\n");
+            assert_eq!(
+                preview_disable_missing_uuid(fstab.as_bytes(), &BTreeSet::new()),
+                Err(PreviewError::UnsupportedEntryKind)
             );
         }
     }

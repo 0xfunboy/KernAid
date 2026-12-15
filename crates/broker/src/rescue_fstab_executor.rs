@@ -703,11 +703,13 @@ pub(crate) fn execute_approved_rescue_fstab_with_qualification_fault(
             return Err(error);
         }
     };
-    if target_guard.inner().revalidate().is_err() {
+    if let Err(error) =
+        target_guard.revalidate_selection(RepairResourceV1::Fstab, operation_deadline)
+    {
         reservation
             .cancel(deadline)
             .map_err(|_| RescueFstabExecutionError::VaultReconciliationRequired)?;
-        return Err(RescueFstabExecutionError::TargetChanged);
+        return Err(map_capability_error(error));
     }
 
     let (mut vault_client, reserved) = reservation.into_parts();
@@ -888,11 +890,21 @@ pub fn execute_approved_rescue_crypttab(
             return Err(error);
         }
     };
-    if target_guard.inner().revalidate().is_err() {
+    let selection = target_guard
+        .revalidate_selection(RepairResourceV1::Crypttab, operation_deadline)
+        .map_err(map_capability_error)
+        .and_then(|()| {
+            crate::rescue_crypttab_observer::revalidate_fstab(
+                target_guard.inner().target_detached_mount_descriptor(),
+                &descriptor,
+            )
+            .map_err(|_| RescueFstabExecutionError::TargetChanged)
+        });
+    if let Err(error) = selection {
         reservation
             .cancel(deadline)
             .map_err(|_| RescueFstabExecutionError::VaultReconciliationRequired)?;
-        return Err(RescueFstabExecutionError::TargetChanged);
+        return Err(error);
     }
     let (mut vault_client, reserved) = reservation.into_parts();
     let durable = persist_pending(
@@ -909,6 +921,10 @@ pub fn execute_approved_rescue_crypttab(
     let write_mount = acquire_pending_target_write_mount(&pending, operation_deadline)
         .map_err(map_write_capability_error)?;
     refresh_pending_after_write_lease(&mut vault_client, &pending, operation_deadline)?;
+    // Recheck the second file on the actual write mount as well. If the
+    // handoff raced a change, leave Pending for normal reconciliation.
+    crate::rescue_crypttab_observer::revalidate_fstab(write_mount.mount().as_fd(), &descriptor)
+        .map_err(|_| RescueFstabExecutionError::RecoveryRequired)?;
     let target_closure = execute_same_boot_target(
         write_mount,
         &backup_bytes,

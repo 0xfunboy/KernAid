@@ -439,6 +439,66 @@ class ObserveBrokerTests(unittest.TestCase):
             },
         )
 
+    def test_telemetry_never_claims_an_empty_enumeration_is_healthy(self) -> None:
+        empty = {
+            "schemaVersion": "1.0", "kind": "linux-storage-health",
+            "scope": "local-physical-disks", "enumerationStatus": "complete",
+            "disks": [], "findings": [],
+        }
+        with (
+            patch.object(rescue_server, "OFFLINE_HELPER_ENABLED", True),
+            patch.object(
+                rescue_server, "_privileged_helper_call",
+                side_effect=[empty, rescue_server.BrokerError("bad frame")],
+            ) as helper,
+        ):
+            for _ in range(2):
+                result = rescue_server.observe_storage_health()
+                self.assertEqual(json.loads(result["output"])["enumerationStatus"], "unsupported")
+            self.assertEqual(helper.call_count, 2)
+        with (
+            patch.object(rescue_server, "OFFLINE_HELPER_ENABLED", False),
+            patch.object(
+                rescue_server, "observe",
+                return_value={"output": json.dumps(empty), "success": True},
+            ),
+        ):
+            result = rescue_server.observe_storage_health()
+            self.assertEqual(json.loads(result["output"])["enumerationStatus"], "unsupported")
+
+    def test_identity_refresh_keeps_the_digest_without_repeating_smart(self) -> None:
+        def fake(collector, command, deadline):
+            return {"collector": collector, "output": command[0], "success": True}
+
+        with (
+            patch.object(rescue_server, "observe", side_effect=fake),
+            patch.object(rescue_server, "observe_storage_health", return_value={}) as smart,
+            patch.object(rescue_server, "observe_boot_critical_path", return_value={}) as boot,
+        ):
+            deadline = time.monotonic() + 3
+            complete = rescue_server.inventory(deadline)
+            fresh = rescue_server.inventory(deadline, identity_only=True)
+        self.assertEqual(
+            [item["collector"] for item in fresh],
+            ["system.hostname", "linux.block.inventory"],
+        )
+        self.assertEqual(
+            rescue_server.inventory_fingerprint(complete),
+            rescue_server.inventory_fingerprint(fresh),
+        )
+        smart.assert_called_once_with(deadline)
+        boot.assert_called_once_with(deadline)
+
+    def test_eligible_selection_must_match_the_requested_target(self) -> None:
+        _, other, request, _ = self.authorization_case()
+        other["target"]["targetId"] = "target:" + "f" * 64
+        with (
+            patch.object(rescue_server, "OFFLINE_HELPER_ENABLED", True),
+            patch.object(rescue_server, "_privileged_helper_call", return_value=other),
+            self.assertRaises(rescue_server.BrokerError),
+        ):
+            rescue_server.select_installed_target(request["rescueTarget"])
+
     def test_inventory_uses_minimized_fixed_collectors(self) -> None:
         commands = dict(rescue_server.COMMANDS)
         self.assertNotIn("linux.fstab", commands)
@@ -636,7 +696,8 @@ class ObserveBrokerTests(unittest.TestCase):
             events.append("selection")
             return selection
 
-        def collect(*, deadline: float) -> list[dict[str, object]]:
+        def collect(*, deadline: float, identity_only: bool) -> list[dict[str, object]]:
+            self.assertTrue(identity_only)
             self.assertGreater(deadline, time.monotonic())
             deadlines.append(deadline)
             events.append("inventory")
@@ -2378,6 +2439,20 @@ class InstalledTargetTests(unittest.TestCase):
                 {"recoveryFingerprint": recovery}, deadline=time.monotonic() + 1
             )
 
+        # A mounted clone disappears from the UI candidates, not from the
+        # ambiguity check for a reboot-stable recovery selection.
+        pair = json.loads(fixture(duplicate=True))
+        pair["blockdevices"][1]["children"][0]["mountpoints"] = ["/mnt/clone"]
+        mounted = json.dumps(pair)
+        snapshot, resolutions = rescue_server._normalize_installed_targets_with_resolutions(mounted)
+        self.assertEqual(len(snapshot["candidates"]), 1)
+        self.assertFalse(resolutions[candidate["targetId"]]["recoveryUnique"])
+        with (
+            patch.object(rescue_server, "_target_scan_output", return_value=mounted),
+            self.assertRaises(rescue_server.TargetSelectionError),
+        ):
+            rescue_server.resolve_recovery_target({"recoveryFingerprint": recovery})
+
         malformed_snapshot, malformed_resolutions = (
             rescue_server._normalize_installed_targets_with_resolutions(
                 fixture(serial="serial with spaces")
@@ -2479,6 +2554,8 @@ class InstalledTargetTests(unittest.TestCase):
         self.assertNotIn("SHARED-BTRFS-FILESYSTEM-UUID", serialized)
 
     def test_target_parser_fails_closed_on_schema_and_response_limits(self) -> None:
+        with self.assertRaises(rescue_server.TargetScanError):
+            rescue_server.normalize_installed_targets('{"blockdevices":[],"blockdevices":[]}')
         malformed = json.loads(target_scan_fixture())
         malformed["blockdevices"][0]["label"] = "private-label"
         with self.assertRaises(rescue_server.TargetScanError):

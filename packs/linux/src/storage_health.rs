@@ -474,6 +474,11 @@ fn disk_ref_number(value: &str) -> Option<usize> {
 
 #[derive(Default)]
 struct Indicators {
+    spare_unreported: bool,
+    // Only the normalized verdict crosses the collector boundary. ATA raw
+    // attribute counts are vendor-specific and are not NVMe media errors.
+    ata_sector_warning: bool,
+    prefail_threshold: bool,
     overall_passed: Option<bool>,
     critical_warning: Option<u8>,
     media_errors: Option<u64>,
@@ -483,15 +488,22 @@ struct Indicators {
 }
 
 impl Indicators {
-    fn merge_missing(&mut self, other: Self) {
-        self.overall_passed = self.overall_passed.or(other.overall_passed);
-        self.critical_warning = self.critical_warning.or(other.critical_warning);
-        self.media_errors = self.media_errors.or(other.media_errors);
-        self.temperature_celsius = self.temperature_celsius.or(other.temperature_celsius);
-        self.available_spare_percent = self
-            .available_spare_percent
-            .or(other.available_spare_percent);
-        self.percentage_used = self.percentage_used.or(other.percentage_used);
+    fn merge_nvme(&mut self, other: Self) {
+        self.spare_unreported |= other.spare_unreported;
+        // A second reading can add an alarm. Preserve the worst reading
+        // regardless of which tool saw it and never add duplicate counters.
+        if let Some(flags) = other.critical_warning {
+            self.critical_warning = Some(self.critical_warning.unwrap_or(0) | flags);
+        }
+        self.media_errors = self.media_errors.max(other.media_errors);
+        self.temperature_celsius = self.temperature_celsius.max(other.temperature_celsius);
+        if let Some(spare) = other.available_spare_percent {
+            self.available_spare_percent = Some(
+                self.available_spare_percent
+                    .map_or(spare, |prior| prior.min(spare)),
+            );
+        }
+        self.percentage_used = self.percentage_used.max(other.percentage_used);
     }
 
     fn present(&self) -> bool {
@@ -512,28 +524,17 @@ fn collect_disk(runner: &impl ToolRunner, name: String, disk_ref: String) -> Sto
     let permission_unavailable =
         permission_denied(&smart) || nvme.as_ref().is_some_and(permission_denied);
     let mut indicators = parse_smartctl(&smart).unwrap_or_default();
-    if let Some(nvme) = &nvme {
-        if let Some(nvme_indicators) = parse_nvme(nvme) {
-            indicators.merge_missing(nvme_indicators);
-        }
-    }
-    if !indicators.present() {
-        return StorageDiskHealth {
-            disk_ref,
-            state: if permission_unavailable {
-                StorageHealthState::PermissionUnavailable
-            } else {
-                StorageHealthState::Unsupported
-            },
-            overall_passed: None,
-            critical_warning: None,
-            media_errors: None,
-            temperature_celsius: None,
-            available_spare_percent: None,
-            percentage_used: None,
-        };
+    if let Some(nvme_indicators) = nvme.as_ref().and_then(parse_nvme) {
+        indicators.merge_nvme(nvme_indicators);
     }
     let state = classify(&indicators);
+    if !indicators.present() || state == StorageHealthState::Unsupported {
+        let mut disk = unsupported_disk(&disk_ref);
+        if permission_unavailable {
+            disk.state = StorageHealthState::PermissionUnavailable;
+        }
+        return disk;
+    }
     StorageDiskHealth {
         disk_ref,
         state,
@@ -559,12 +560,44 @@ fn unsupported_disk(disk_ref: &str) -> StorageDiskHealth {
     }
 }
 
+fn ata_sector_warning(value: &Value) -> bool {
+    let Some(table) = value
+        .pointer("/ata_smart_attributes/table")
+        .and_then(Value::as_array)
+    else {
+        return false;
+    };
+    table.iter().any(|entry| {
+        let id = entry.get("id").and_then(Value::as_u64);
+        let name = entry.get("name").and_then(Value::as_str);
+        matches!(
+            (id, name),
+            (Some(5), Some("Reallocated_Sector_Ct"))
+                | (Some(197), Some("Current_Pending_Sector"))
+                | (Some(198), Some("Offline_Uncorrectable"))
+        ) && entry
+            .pointer("/raw/value")
+            .and_then(Value::as_u64)
+            .is_some_and(|count| count > 0)
+    })
+}
+
 fn parse_smartctl(output: &RunOutput) -> Option<Indicators> {
     if output.disposition != RunDisposition::Completed {
         return None;
     }
+    // smartctl returns a bit mask. Command-line/open failures (0, 1)
+    // leave no reliable reading. A failed command/checksum (2) cannot
+    // establish good health, but must not hide a disk failure (3, 4).
+    let status = u8::try_from(output.exit_code?).ok()?;
+    if status & 0b11 != 0 {
+        return None;
+    }
     let value: Value = serde_json::from_slice(&output.stdout).ok()?;
     let mut indicators = Indicators {
+        spare_unreported: false,
+        ata_sector_warning: ata_sector_warning(&value),
+        prefail_threshold: status & (1 << 4) != 0,
         overall_passed: value
             .pointer("/smart_status/passed")
             .and_then(Value::as_bool),
@@ -586,16 +619,25 @@ fn parse_smartctl(output: &RunOutput) -> Option<Indicators> {
         indicators.temperature_celsius =
             i16_at(&value, "/nvme_smart_health_information_log/temperature");
     }
+    indicators.check_spare(u8_at(
+        &value,
+        "/nvme_smart_health_information_log/available_spare_threshold",
+    ));
+    if status & (1 << 3) != 0 {
+        indicators.overall_passed = Some(false);
+    }
+    if status & (1 << 2) != 0 && classify(&indicators) == StorageHealthState::Healthy {
+        return None;
+    }
     Some(indicators)
 }
 
 fn parse_nvme(output: &RunOutput) -> Option<Indicators> {
-    if output.disposition != RunDisposition::Completed {
+    if output.disposition != RunDisposition::Completed || output.exit_code != Some(0) {
         return None;
     }
     let value: Value = serde_json::from_slice(&output.stdout).ok()?;
-    Some(Indicators {
-        overall_passed: None,
+    let mut indicators = Indicators {
         critical_warning: u8_at(&value, "/critical_warning"),
         media_errors: value.pointer("/media_errors").and_then(Value::as_u64),
         temperature_celsius: value
@@ -604,7 +646,25 @@ fn parse_nvme(output: &RunOutput) -> Option<Indicators> {
             .and_then(normalize_nvme_temperature),
         available_spare_percent: u8_at(&value, "/avail_spare"),
         percentage_used: u8_at(&value, "/percent_used"),
-    })
+        ..Indicators::default()
+    };
+    indicators.check_spare(u8_at(&value, "/spare_thresh"));
+    Some(indicators)
+}
+
+impl Indicators {
+    fn check_spare(&mut self, threshold: Option<u8>) {
+        // A zero reserve AND zero threshold with no warning is ambiguous
+        // (observed on emulated NVMe). Preserve real alarms and never infer
+        // a pass from this combination. A missing threshold is not zero.
+        if self.available_spare_percent == Some(0)
+            && threshold == Some(0)
+            && self.critical_warning == Some(0)
+        {
+            self.spare_unreported = true;
+            self.available_spare_percent = None;
+        }
+    }
 }
 
 fn u8_at(value: &Value, pointer: &str) -> Option<u8> {
@@ -643,6 +703,7 @@ fn permission_denied(output: &RunOutput) -> bool {
 
 fn classify(indicators: &Indicators) -> StorageHealthState {
     if indicators.overall_passed == Some(false)
+        || indicators.prefail_threshold
         || indicators.media_errors.is_some_and(|errors| errors > 0)
         || indicators
             .critical_warning
@@ -653,9 +714,10 @@ fn classify(indicators: &Indicators) -> StorageHealthState {
             .is_some_and(|spare| spare == 0)
     {
         StorageHealthState::Failing
-    } else if indicators
-        .critical_warning
-        .is_some_and(|warning| warning != 0)
+    } else if indicators.ata_sector_warning
+        || indicators
+            .critical_warning
+            .is_some_and(|warning| warning != 0)
         || indicators
             .temperature_celsius
             .is_some_and(|temperature| temperature >= 70)
@@ -665,8 +727,13 @@ fn classify(indicators: &Indicators) -> StorageHealthState {
         || indicators.percentage_used.is_some_and(|used| used >= 90)
     {
         StorageHealthState::Degraded
-    } else {
+    } else if indicators.spare_unreported {
+        StorageHealthState::Unsupported
+    } else if indicators.overall_passed == Some(true) || indicators.critical_warning == Some(0) {
         StorageHealthState::Healthy
+    } else {
+        // A temperature alone (e.g. behind a USB bridge) proves no health status.
+        StorageHealthState::Unsupported
     }
 }
 
@@ -773,6 +840,37 @@ mod tests {
     }
 
     #[test]
+    fn zero_reserve_with_zero_threshold_and_no_alarm_is_inconclusive() {
+        let smart = br#"{"smart_status":{"passed":true},"nvme_smart_health_information_log":{"available_spare":0,"available_spare_threshold":0,"critical_warning":0}}"#;
+        for (nvme, expected) in [
+            (
+                r#"{"avail_spare":0,"spare_thresh":0,"critical_warning":0}"#,
+                StorageHealthState::Unsupported,
+            ),
+            (
+                r#"{"avail_spare":0,"spare_thresh":0,"critical_warning":1}"#,
+                StorageHealthState::Failing,
+            ),
+            (
+                r#"{"avail_spare":0,"spare_thresh":5,"critical_warning":0}"#,
+                StorageHealthState::Failing,
+            ),
+            (
+                r#"{"avail_spare":0,"critical_warning":0}"#,
+                StorageHealthState::Failing,
+            ),
+            (
+                r#"{"media_errors":1,"critical_warning":0}"#,
+                StorageHealthState::Failing,
+            ),
+        ] {
+            let result = collect_with_runner(&runner(&[("nvme0n1", smart, Some(nvme.as_bytes()))]));
+            assert!(result.validate());
+            assert_eq!(result.disks[0].state, expected);
+        }
+    }
+
+    #[test]
     fn healthy_sata_and_nvme_are_minimized_and_never_leak_identity() {
         let snapshot = collect_with_runner(&runner(&[
             ("sda", HEALTHY_SMART, None),
@@ -815,6 +913,90 @@ mod tests {
                 .expect("serialize failing health")
                 .contains("SECRET")
         );
+    }
+
+    #[test]
+    fn ata_sector_warnings_override_pass_without_exporting_raw_attributes() {
+        for (id, name, count, state) in [
+            (5, "Reallocated_Sector_Ct", 3, StorageHealthState::Degraded),
+            (
+                197,
+                "Current_Pending_Sector",
+                1,
+                StorageHealthState::Degraded,
+            ),
+            (
+                198,
+                "Offline_Uncorrectable",
+                1,
+                StorageHealthState::Degraded,
+            ),
+            (198, "Vendor_Specific", 1, StorageHealthState::Healthy),
+            (
+                197,
+                "Current_Pending_Sector",
+                0,
+                StorageHealthState::Healthy,
+            ),
+        ] {
+            let smart = serde_json::json!({
+                "smart_status": {"passed": true},
+                "ata_smart_attributes": {"table": [
+                    {"id": id, "name": name, "raw": {"value": count}}
+                ]}
+            })
+            .to_string();
+            let snapshot = collect_with_runner(&runner(&[("sda", smart.as_bytes(), None)]));
+            assert_eq!(snapshot.disks[0].state, state, "{name}");
+            assert_eq!(snapshot.disks[0].overall_passed, Some(true));
+            assert_eq!(snapshot.disks[0].media_errors, None);
+            assert!(
+                !to_bounded_json(&snapshot)
+                    .expect("normalized")
+                    .contains(name)
+            );
+        }
+    }
+
+    #[test]
+    fn temperature_alone_and_failed_commands_do_not_imply_good_health() {
+        let temperature = br#"{"temperature":{"current":29}}"#;
+        let snapshot = collect_with_runner(&runner(&[("sda", temperature, None)]));
+        assert_eq!(snapshot.disks[0].state, StorageHealthState::Unsupported);
+        assert!(snapshot.validate());
+        for (exit, state) in [
+            (2, StorageHealthState::Unsupported),
+            (4, StorageHealthState::Unsupported),
+            (8, StorageHealthState::Failing),
+            (12, StorageHealthState::Failing),
+            (16, StorageHealthState::Failing),
+        ] {
+            let mut fixtures = runner(&[("sda", HEALTHY_SMART, None)]);
+            fixtures.0.insert(
+                Invocation::Smartctl("sda".to_owned()),
+                completed(HEALTHY_SMART, exit),
+            );
+            let snapshot = collect_with_runner(&fixtures);
+            assert!(snapshot.validate());
+            assert_eq!(snapshot.disks[0].state, state, "smartctl exit {exit}");
+        }
+        assert!(parse_nvme(&completed(HEALTHY_NVME, 1)).is_none());
+    }
+
+    #[test]
+    fn nvme_conflicts_preserve_both_alarms_and_worst_measurements() {
+        let smart = br#"{"smart_status":{"passed":true},"temperature":{"current":38},
+            "nvme_smart_health_information_log":{"critical_warning":2,"media_errors":0,
+            "available_spare":80,"percentage_used":2}}"#;
+        let snapshot = collect_with_runner(&runner(&[("nvme0n1", smart, Some(FAILING_NVME))]));
+        assert!(snapshot.validate());
+        let disk = &snapshot.disks[0];
+        assert_eq!(disk.state, StorageHealthState::Failing);
+        assert_eq!(disk.critical_warning, Some(6));
+        assert_eq!(disk.media_errors, Some(12));
+        assert_eq!(disk.available_spare_percent, Some(4));
+        assert_eq!(disk.percentage_used, Some(96));
+        assert_eq!(disk.temperature_celsius, Some(56));
     }
 
     #[test]

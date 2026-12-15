@@ -557,19 +557,28 @@ export function hasLocalCollector(): boolean {
  */
 export async function verifyRescueTauriIpcIsolation(
   nativeInvoke: NativeInvoke = invoke,
+  timeoutMs = 6_000,
 ): Promise<void> {
   if (!hasTauriBridge() || !isRescueHttpOrigin()) return;
-  let residentCommandExposed = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await nativeInvoke("secure_runtime_status");
-    residentCommandExposed = true;
-  } catch {
-    // Expected: Tauri rejects the remote origin before command dispatch.
+    // Silence is not a denial. A stalled shell must surface a blocked state.
+    const denied = await Promise.race([
+      nativeInvoke("secure_runtime_status").then(
+        () => false,
+        () => true,
+      ),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), timeoutMs);
+      }),
+    ]);
+    if (!denied)
+      throw new Error(
+        "Il confine IPC Rescue non e sicuro; il runtime resta bloccato.",
+      );
+  } finally {
+    clearTimeout(timer);
   }
-  if (residentCommandExposed)
-    throw new Error(
-      "Il confine IPC Rescue non e sicuro; il runtime resta bloccato.",
-    );
 }
 
 export async function getRescueNativePromptStatus(

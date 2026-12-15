@@ -188,6 +188,7 @@ pub struct SystemdStateSnapshot {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FstabUuidReference {
     pub uuid: String,
+    /// Also true for manual and on-demand mounts in normalized P0 evidence.
     pub nofail: bool,
 }
 
@@ -825,9 +826,16 @@ pub fn parse_fstab(input: EvidenceInput<'_>) -> Result<FstabSnapshot, Diagnostic
             })?;
         }
         if let Some(uuid) = fields[0].strip_prefix("UUID=") {
+            let options: Vec<_> = fields[3].split(',').collect();
+            if options.contains(&"") {
+                return Err(diagnostic_error(
+                    evidence.source,
+                    DiagnosticErrorKind::MalformedInput,
+                ));
+            }
             references.push(FstabUuidReference {
                 uuid: normalized_uuid(evidence.source, uuid)?,
-                nofail: fields[3].split(',').any(|option| option == "nofail"),
+                nofail: crate::fstab_policy::optional_at_boot(&options),
             });
         }
         if references.len() > MAX_RECORDS {
@@ -1528,6 +1536,32 @@ mod tests {
             proposal.requested_evidence,
             ["linux.systemd.failed-unit-detail.v1".to_owned()]
         );
+    }
+
+    #[test]
+    fn manual_and_automounted_disks_are_not_missing_boot_dependencies() {
+        for (options, required) in [
+            ("defaults", true),
+            ("defaults,noauto", false),
+            ("x-systemd.automount", false),
+            ("auto,noauto", true),
+            ("nofail,x-systemd.required-by=local-fs.target", true),
+        ] {
+            let source = format!(
+                "UUID=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee /mnt/archive ext4 {options} 0 2\n"
+            );
+            let normalized = normalize_fstab_for_diagnostics(source.as_bytes()).expect("normalize");
+            for fstab in [source, normalized] {
+                let mut inputs = healthy_inputs();
+                inputs.fstab = evidence("E-LINUX-FSTAB", fstab.as_bytes());
+                let report = diagnose_linux_p0(inputs).expect("diagnose");
+                assert_eq!(
+                    contains_rule(&report, "KA-LNX-P0-003"),
+                    required,
+                    "{options}"
+                );
+            }
+        }
     }
 
     #[test]

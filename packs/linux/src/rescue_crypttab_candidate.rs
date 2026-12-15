@@ -4,6 +4,7 @@
 //! It opens no path, spawns no process and performs no mutation. Raw mapper
 //! names, UUIDs, key fields and configuration bytes never appear in `Debug`.
 
+use crate::fstab_policy;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, fmt};
 
@@ -197,6 +198,7 @@ fn normalize_observed(values: &BTreeSet<String>) -> Result<BTreeSet<String>, Cry
 
 fn valid_mapper_name(value: &[u8]) -> bool {
     !value.is_empty()
+        && !matches!(value, b"." | b".." | b"control")
         && value.len() <= MAX_NAME_BYTES
         && value.first() != Some(&b'-')
         && value
@@ -265,15 +267,17 @@ fn decode_fstab_field(field: &[u8]) -> Result<Vec<u8>, CrypttabPreviewError> {
     Ok(decoded)
 }
 
-fn mapper_source_matches(source: &[u8], name: &[u8]) -> bool {
-    let mut direct = b"/dev/mapper/".to_vec();
-    direct.extend_from_slice(name);
-    if source == direct {
-        return true;
+fn mapper_source_matches(source: &[u8], name: &[u8]) -> Result<bool, CrypttabPreviewError> {
+    let source = std::str::from_utf8(source).map_err(|_| CrypttabPreviewError::MalformedFstab)?;
+    let name = std::str::from_utf8(name).map_err(|_| CrypttabPreviewError::MalformedCrypttab)?;
+    // Compare components without following links or consulting the live OS.
+    // Never guess what a parent reference would resolve to on the target.
+    if source.split('/').any(|component| component == "..") {
+        return Err(CrypttabPreviewError::MalformedFstab);
     }
-    let mut by_id = b"/dev/disk/by-id/dm-name-".to_vec();
-    by_id.extend_from_slice(name);
-    source == by_id
+    let path = std::path::Path::new(source);
+    Ok(path == std::path::Path::new("/dev/mapper").join(name)
+        || path == std::path::Path::new("/dev/disk/by-id").join(format!("dm-name-{name}")))
 }
 
 fn fstab_has_mandatory_consumer(fstab: &[u8], name: &[u8]) -> Result<bool, CrypttabPreviewError> {
@@ -303,9 +307,6 @@ fn fstab_has_mandatory_consumer(fstab: &[u8], name: &[u8]) -> Result<bool, Crypt
                 return Err(CrypttabPreviewError::MalformedFstab);
             }
         }
-        if !mapper_source_matches(&fields[0], name) {
-            continue;
-        }
         let options = std::str::from_utf8(&fields[3])
             .map_err(|_| CrypttabPreviewError::MalformedFstab)?
             .split(',')
@@ -313,9 +314,19 @@ fn fstab_has_mandatory_consumer(fstab: &[u8], name: &[u8]) -> Result<bool, Crypt
         if options.iter().any(|option| option.is_empty()) {
             return Err(CrypttabPreviewError::MalformedFstab);
         }
-        if !options
+        for dependency in options
             .iter()
-            .any(|option| matches!(*option, "nofail" | "noauto"))
+            .filter_map(|option| option.strip_prefix("x-systemd.requires="))
+        {
+            if mapper_source_matches(dependency.as_bytes(), name)? {
+                return Ok(true);
+            }
+        }
+        if mapper_source_matches(&fields[0], name)?
+            && (!fstab_policy::optional_at_boot(&options)
+                || fstab_policy::automount(&options)
+                || fields[1] == b"/"
+                || fields[2] == b"swap")
         {
             return Ok(true);
         }
@@ -381,7 +392,8 @@ pub fn preview_disable_missing_crypttab_uuid(
         CrypttabPreviewError::MalformedCrypttab,
         CrypttabPreviewError::InvalidCrypttabSize,
     )?;
-    let mut candidates: Vec<(&ParsedLine, Vec<u8>)> = Vec::new();
+    let mut candidate = None;
+    let mut names = BTreeSet::new();
     for line in &lines {
         let Some(fields) = line.fields.as_deref() else {
             continue;
@@ -391,6 +403,11 @@ pub fn preview_disable_missing_crypttab_uuid(
         }
         if !valid_mapper_name(&fields[0]) {
             return Err(CrypttabPreviewError::MalformedCrypttab);
+        }
+        // Check before filtering present or optional devices. They can alias
+        // the same name as a missing mapping.
+        if !names.insert(&fields[0]) {
+            return Err(CrypttabPreviewError::AmbiguousTarget);
         }
         let Some(raw_uuid) = fields[1].strip_prefix(b"UUID=") else {
             continue;
@@ -414,25 +431,21 @@ pub fn preview_disable_missing_crypttab_uuid(
         if critical_name(&fields[0]) || has_critical_option(&options) {
             return Err(CrypttabPreviewError::CriticalMapping);
         }
-        if options.iter().any(|option| {
-            option.starts_with("keyfile-")
-                || option.starts_with("header=")
-                || option.starts_with("pkcs11-uri=")
-                || option.starts_with("fido2-device=")
-                || option.starts_with("tpm2-device=")
-        }) {
+        // Only a simple local mapping is covered by this one-file repair.
+        if options
+            .iter()
+            .any(|option| !matches!(*option, "luks" | "discard" | "readonly" | "read-only"))
+        {
             return Err(CrypttabPreviewError::UnsupportedMapping);
         }
-        if fstab_has_mandatory_consumer(fstab, &fields[0])? {
-            return Err(CrypttabPreviewError::MandatoryFstabConsumer);
+        if candidate.replace((line, fields[0].as_slice())).is_some() {
+            return Err(CrypttabPreviewError::AmbiguousTarget);
         }
-        candidates.push((line, fields[0].clone()));
     }
-    let (target, name) = match candidates.as_slice() {
-        [] => return Err(CrypttabPreviewError::RepairNotApplicable),
-        [candidate] => candidate,
-        _ => return Err(CrypttabPreviewError::AmbiguousTarget),
-    };
+    let (target, name) = candidate.ok_or(CrypttabPreviewError::RepairNotApplicable)?;
+    if fstab_has_mandatory_consumer(fstab, name)? {
+        return Err(CrypttabPreviewError::MandatoryFstabConsumer);
+    }
     let mut proposed = Vec::with_capacity(crypttab.len() + COMMENT_PREFIX.len());
     proposed.extend_from_slice(&crypttab[..target.start]);
     proposed.extend_from_slice(COMMENT_PREFIX);
@@ -506,6 +519,55 @@ mod tests {
             preview_disable_missing_crypttab_uuid(CRYPTTAB, mandatory, &observed(&["aaaa-bbbb"])),
             Err(CrypttabPreviewError::MandatoryFstabConsumer)
         );
+    }
+
+    #[test]
+    fn refuses_ambiguous_names_and_unrecognized_mapping_semantics() {
+        for duplicate in [
+            "archive UUID=AAAA none luks",
+            "archive /dev/other none luks,noauto",
+        ] {
+            let crypttab = format!("{duplicate}\narchive UUID=DEAD none luks\n");
+            assert_eq!(
+                preview_disable_missing_crypttab_uuid(
+                    crypttab.as_bytes(),
+                    FSTAB,
+                    &observed(&["aaaa"])
+                ),
+                Err(CrypttabPreviewError::AmbiguousTarget)
+            );
+        }
+        for option in ["unknown", "header=/mnt/header", "tpm2-device=auto"] {
+            let crypttab = format!("archive UUID=DEAD none luks,{option}\n");
+            assert_eq!(
+                preview_disable_missing_crypttab_uuid(crypttab.as_bytes(), FSTAB, &BTreeSet::new()),
+                Err(CrypttabPreviewError::UnsupportedMapping)
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_aliases_and_indirect_dependencies_even_with_optional_flags() {
+        for fstab in [
+            "/dev/mapper//archive /srv/data ext4 defaults 0 2",
+            "/dev/disk/by-id/dm-name-archive /srv/data ext4 defaults 0 2",
+            r"/dev/mapper/\141rchive /srv/data ext4 defaults 0 2",
+            "/dev/mapper/archive /srv/data ext4 noauto,x-systemd.automount 0 2",
+            "/dev/mapper/archive / ext4 nofail 0 1",
+            "/dev/mapper/archive none swap noauto 0 0",
+            "/dev/mapper/archive /srv/data ext4 nofail,fail 0 2",
+            "LABEL=other /srv/data ext4 x-systemd.requires=/dev/mapper/archive 0 2",
+        ] {
+            assert_eq!(
+                preview_disable_missing_crypttab_uuid(
+                    CRYPTTAB,
+                    fstab.as_bytes(),
+                    &observed(&["aaaa-bbbb"])
+                ),
+                Err(CrypttabPreviewError::MandatoryFstabConsumer),
+                "{fstab}"
+            );
+        }
     }
 
     #[test]

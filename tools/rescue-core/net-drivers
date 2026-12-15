@@ -1,0 +1,3 @@
+af_packet virtio_net e1000 e1000e igb igc vmxnet3 hv_netvsc
+realtek r8169 tg3 alx atl1c
+r8152 asix ax88179_178a cdc_ether cdc_ncm

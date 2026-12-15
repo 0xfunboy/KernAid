@@ -110,6 +110,36 @@ impl ProductionRescueFstabTargetGuard {
     pub(crate) const fn inner(&self) -> &RescueTargetPhysicalParentGuard {
         &self.target
     }
+
+    /// The retained sealed UUID inventory cannot reveal a disk reconnected
+    /// during the approval dialog. Ask the same authenticated read-only helper
+    /// for a fresh observation, without transferring authority to a new target.
+    pub(crate) fn revalidate_selection(
+        &self,
+        resource: RepairResourceV1,
+        deadline: Instant,
+    ) -> Result<(), RescueFstabCapabilityResolutionError> {
+        let claims = self.target.target_claims();
+        let fresh = acquire_target_guard_for_resource(
+            fresh_request_id()?.as_str(),
+            claims.scan_fingerprint(),
+            claims.target_fingerprint(),
+            claims.target_id(),
+            resource,
+            deadline,
+        )?;
+        if self.lock_identity != fresh.lock_identity
+            || self.target.claims() != fresh.target.claims()
+            || self.target.target_observed_uuids() != fresh.target.target_observed_uuids()
+            || claims.recovery_fingerprint() != fresh.target.target_claims().recovery_fingerprint()
+        {
+            return Err(RescueFstabCapabilityResolutionError::IdentityChanged);
+        }
+        self.target
+            .revalidate()
+            .map_err(map_physical_parent_error)?;
+        ensure_deadline(deadline)
+    }
 }
 
 impl fmt::Debug for ProductionRescueFstabTargetGuard {
@@ -207,13 +237,8 @@ pub(crate) fn acquire_crypttab_target_guard(
     )
 }
 
-/// Acquires the existing closed target bundle while selecting only a compiled
-/// repair lock domain. This is shared by crypttab and ext4; callers cannot
+/// All selection checks share the same closed target bundle. Callers cannot
 /// supply a resource string or device pathname.
-#[cfg(any(
-    feature = "rescue-crypttab-production-candidate",
-    feature = "rescue-ext4-fsck-production-candidate"
-))]
 pub(crate) fn acquire_target_guard_for_resource(
     request_id: &str,
     scan_fingerprint: &str,
@@ -239,6 +264,7 @@ pub(crate) fn acquire_target_guard_for_resource(
     ensure_deadline(deadline)?;
     let claims = target.target_claims();
     target.revalidate().map_err(map_physical_parent_error)?;
+    ensure_deadline(deadline)?;
     if claims.scan_fingerprint() != scan_fingerprint
         || claims.target_fingerprint() != target_fingerprint
         || claims.target_id() != target_id
@@ -397,29 +423,14 @@ impl RescueFstabPreflightCapabilityResolver for ProductionRescueFstabPreflightRe
         request: &RescueFstabPrepareRequest,
         deadline: Instant,
     ) -> Result<Self::TargetGuard, RescueFstabCapabilityResolutionError> {
-        ensure_deadline(deadline)?;
-        let request_id = RequestId::parse(request.request_id())
-            .map_err(|_| RescueFstabCapabilityResolutionError::Unavailable)?;
-        let capability = acquire_rescue_target_capability(
-            &request_id,
+        acquire_target_guard_for_resource(
+            request.request_id(),
             request.scan_fingerprint(),
             request.target_fingerprint(),
             request.target_id(),
+            RepairResourceV1::Fstab,
             deadline,
         )
-        .map_err(map_target_client_error)?;
-        let target = capability
-            .bind_physical_parent()
-            .map_err(map_physical_parent_error)?;
-        ensure_deadline(deadline)?;
-        validate_target_selection(request, target.target_claims())?;
-        target.revalidate().map_err(map_physical_parent_error)?;
-        ensure_deadline(deadline)?;
-        let lock_identity = lock_identity(target.target_claims());
-        Ok(ProductionRescueFstabTargetGuard {
-            target,
-            lock_identity,
-        })
     }
 
     fn observe_under_target_guard(
@@ -621,13 +632,6 @@ fn parse_prefixed_sha256(value: &str) -> Result<Sha256, RescueFstabCapabilityRes
         .and_then(|digest| {
             Sha256::parse(digest).map_err(|_| RescueFstabCapabilityResolutionError::IdentityChanged)
         })
-}
-
-fn lock_identity(claims: &RescueTargetCapabilityClaims) -> String {
-    canonical_repair_lock_identity_for_resource(
-        claims.recovery_fingerprint(),
-        RepairResourceV1::Fstab,
-    )
 }
 
 #[cfg(test)]

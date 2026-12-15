@@ -9,6 +9,8 @@ plymouth
 plymouth-themes
 matchbox-window-manager
 xserver-xorg
+xserver-xorg-video-all
+libgl1-mesa-dri
 lightdm
 xauth
 network-manager
@@ -17,6 +19,10 @@ firmware-iwlwifi
 firmware-realtek
 firmware-atheros
 firmware-brcm80211
+firmware-mediatek
+firmware-amd-graphics
+firmware-intel-graphics
+firmware-nvidia-graphics
 polkitd
 python3-venv
 git
@@ -30,8 +36,6 @@ util-linux
 kbd
 parted
 gdisk
-lvm2
-mdadm
 btrfs-progs
 xfsprogs
 e2fsprogs

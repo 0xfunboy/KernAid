@@ -1,10 +1,12 @@
 """Small HTTP boundary check: browsers cannot cross-site configure credentials."""
 import importlib.util
+from email.message import Message
+from io import BytesIO
 import json
 from pathlib import Path
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from http.client import HTTPConnection
 
 spec = importlib.util.spec_from_file_location("assistant_relay_server", Path(__file__).parents[2] / "rescue/live-build/config/includes.chroot/usr/lib/kernaid/rescue_server.py")
@@ -17,6 +19,35 @@ probe_spec.loader.exec_module(probe_module)
 
 
 class AssistantRelayTests(unittest.TestCase):
+    def test_chat_uses_utf8_and_counts_the_newline_in_the_socket_limit(self):
+        handler = MagicMock()
+        handler.headers = Message()
+        handler.headers["Host"] = "127.0.0.1:4173"
+        handler.headers["Origin"] = "http://127.0.0.1:4173"
+        handler.headers["Content-Type"] = "application/json"
+
+        def send(body):
+            del handler.headers["Content-Length"]
+            handler.headers["Content-Length"] = str(len(body))
+            handler.rfile = BytesIO(body)
+            server_module.RescueHandler._handle_assistant(handler)
+
+        with patch.object(server_module.socket, "socket") as connect:
+            peer = connect.return_value.__enter__.return_value
+            peer.recv.return_value = b'{"ok":true}\n'
+            payload = json.dumps(
+                {"action": "chat", "message": "è" * 3000},
+                ensure_ascii=False, separators=(",", ":"),
+            ).encode()
+            send(payload)
+            peer.sendall.assert_called_once_with(payload + b"\n")
+            handler._send_application_json.assert_called_once_with(200, {"ok": True})
+
+            body = b'{"action":"chat","message":""}'
+            send(body[:-2] + b"x" * (16 * 1024 - len(body)) + body[-2:])
+            handler.send_error.assert_called_once_with(413)
+            self.assertEqual(connect.call_count, 1)
+
     def test_readiness_uses_only_local_status_enumeration_and_health(self):
         with patch.object(probe_module, "local_request", side_effect=[
             b'{"ok":true,"harness":"Pi","searchEnabled":true}',

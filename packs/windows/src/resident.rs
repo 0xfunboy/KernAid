@@ -361,12 +361,22 @@ try {
   $driveTypes=@{}
   foreach ($disk in $logical) { $driveTypes[[string]$disk.DeviceID]=[uint32]$disk.DriveType }
   $items=@(Get-CimInstance -Namespace 'root/CIMV2/Security/MicrosoftVolumeEncryption' -ClassName Win32_EncryptableVolume -ErrorAction Stop | Where-Object {-not [string]::IsNullOrWhiteSpace([string]$_.DriveLetter)})
-  if ($items.Count -gt 4096) { throw 'bounded BitLocker inventory exceeded' }
+  if ($items.Count -gt 4096 -or @($items | Where-Object { $_.DriveLetter -ieq $systemDrive }).Count -ne 1) {
+    throw 'incomplete BitLocker inventory'
+  }
   $volumes=@($items | Sort-Object DriveLetter | ForEach-Object {
+    $lockResult=Invoke-CimMethod -InputObject $_ -MethodName GetLockStatus -ErrorAction Stop
     $conversion=Invoke-CimMethod -InputObject $_ -MethodName GetConversionStatus -Arguments @{PrecisionFactor=[uint32]0} -ErrorAction Stop
+    # A failed CIM method can return a nonzero result without throwing.
+    # Casting missing values to uint32 would report unlocked, off or decrypted.
+    if ($lockResult.ReturnValue -ne 0 -or $conversion.ReturnValue -ne 0 -or
+        $null -eq $lockResult.LockStatus -or $null -eq $_.ProtectionStatus -or
+        $null -eq $conversion.ConversionStatus -or $null -eq $conversion.EncryptionPercentage) {
+      throw 'incomplete BitLocker status'
+    }
     $conversionState=switch ([uint32]$conversion.ConversionStatus) {0 {'fully-decrypted'} 1 {'fully-encrypted'} 2 {'encryption-in-progress'} 3 {'decryption-in-progress'} 4 {'encryption-paused'} 5 {'decryption-paused'} default {'unknown'}}
     $protection=switch ([uint32]$_.ProtectionStatus) {0 {'Off'} 1 {'On'} default {'Unknown'}}
-    $lock=switch ([uint32]$_.LockStatus) {0 {'Unlocked'} 1 {'Locked'} default {'Unknown'}}
+    $lock=switch ([uint32]$lockResult.LockStatus) {0 {'Unlocked'} 1 {'Locked'} default {'Unknown'}}
     $letter=[string]$_.DriveLetter
     $type=if ($letter -ieq $systemDrive) {'OperatingSystem'} elseif ($driveTypes[$letter] -eq 2) {'RemovableData'} else {'FixedData'}
     [ordered]@{mountPoint=$letter;volumeType=$type;protectionStatus=$protection;lockStatus=$lock;conversionStatus=$conversionState;encryptionPercentage=[uint32]$conversion.EncryptionPercentage}

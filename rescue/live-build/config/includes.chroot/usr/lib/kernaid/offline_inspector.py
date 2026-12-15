@@ -1719,13 +1719,6 @@ class OfflineInspectionEngine:
                 "summary": "The fixed read-only filesystem check reports errors that require repair.",
                 "nextAction": "Back up recoverable data, then use the operating system's native repair workflow with explicit write authorization; KernAid did not modify this filesystem.",
             },
-            "degraded": {
-                "ruleId": "KA-LNX-FS-002",
-                "ruleVersion": 1,
-                "severity": "high",
-                "summary": "The filesystem was checked while mounted, so a clean result cannot be qualified.",
-                "nextAction": "Boot KernAid Rescue and repeat the fixed read-only check on the unmounted selected target.",
-            },
             "unsupported": {
                 "ruleId": "KA-LNX-FS-003",
                 "ruleVersion": 1,
@@ -1735,7 +1728,7 @@ class OfflineInspectionEngine:
             },
         }
         state = snapshot.get("state") if isinstance(snapshot, dict) else None
-        expected_finding = None if state == "healthy" else fixed_findings.get(state)
+        expected_finding = fixed_findings.get(state) if isinstance(state, str) else None
         expected_mode = {
             "ext4": "e2fsck-read-only",
             "ntfs": "ntfsfix-no-action",
@@ -1747,16 +1740,19 @@ class OfflineInspectionEngine:
             or snapshot.get("kind") != "linux-filesystem-health"
             or snapshot.get("targetRef") != source_ref
             or snapshot.get("filesystem") != filesystem
-            or state
-            not in {"healthy", "degraded", "repair-required", "unsupported"}
+            or not isinstance(state, str)
+            # A selected target is never a mounted Resident root. A mounted
+            # volume can only yield "unsupported", never a clean check.
+            or state not in {"healthy", "repair-required", "unsupported"}
             or not isinstance(snapshot.get("mountedAtCheck"), bool)
+            or (snapshot["mountedAtCheck"] and state != "unsupported")
             or (state == "unsupported")
             != (snapshot.get("checkMode") == "unavailable")
             or (
                 state != "unsupported"
                 and snapshot.get("checkMode") != expected_mode
             )
-            or snapshot.get("finding") != expected_finding
+            or json.dumps(snapshot.get("finding")) != json.dumps(expected_finding)
             or json.dumps(snapshot, ensure_ascii=True, separators=(",", ":"))
             != text
         ):
@@ -2251,8 +2247,11 @@ def serve_connection(
             response = service.handle(request)
         except InspectionError as error:
             response = {"ok": False, "status": error.status, "error": error.public()}
+        # Preserve the Rust collector's canonical order through the IPC hop.
+        # Sorting nested finding keys breaks Desk's byte-level validation of
+        # every non-healthy result, including unavailable SMART telemetry.
         encoded = json.dumps(
-            response, ensure_ascii=True, sort_keys=True, separators=(",", ":")
+            response, ensure_ascii=True, separators=(",", ":")
         ).encode("utf-8") + b"\n"
         if len(encoded) > MAX_PROTOCOL_RESPONSE_BYTES:
             fallback = InspectionError(

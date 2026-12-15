@@ -1,0 +1,234 @@
+{
+  "busybox-static": {
+    "Filename": "pool/main/b/busybox/busybox-static_1.37.0-6+b9_amd64.deb",
+    "SHA256": "598a3fd92bdafc34cd81196b2952ad36e910e47a4ecf162f8ce5e8e262598e53"
+  },
+  "ca-certificates": {
+    "Filename": "pool/main/c/ca-certificates/ca-certificates_20250419+deb13u1_all.deb",
+    "SHA256": "c10585ac22c7f617a73d394eea29ba71d0356f350ae973b19043d1b017f80f54"
+  },
+  "curl": {
+    "Filename": "pool/main/c/curl/curl_8.14.1-2+deb13u7_amd64.deb",
+    "SHA256": "135636bd8b713c582d33e50ec4e36ea55cc3c5da3f12bbeb6b87d2bcbd3a0649"
+  },
+  "e2fsprogs": {
+    "Filename": "pool/main/e/e2fsprogs/e2fsprogs_1.47.2-3+b12_amd64.deb",
+    "SHA256": "e9e638eb3e22b5f14d01ce0b28aa512a5a22fcc0e70d1c733444579b67ea236b"
+  },
+  "libblkid1": {
+    "Filename": "pool/main/u/util-linux/libblkid1_2.41.5-0+deb13u1_amd64.deb",
+    "SHA256": "81535f3c2c0efc732965907c8749103a0a26377c761622c9ce39b4c92dcde52f"
+  },
+  "libbrotli1": {
+    "Filename": "pool/main/b/brotli/libbrotli1_1.1.0-2+deb13u1_amd64.deb",
+    "SHA256": "db46824c60fee46aff3cc0be3e5f736bc606cae669b1fb17516a41e8073251a9"
+  },
+  "libc6": {
+    "Filename": "pool/main/g/glibc/libc6_2.41-12+deb13u5_amd64.deb",
+    "SHA256": "b59b0625cd1a791375d40dab23a4d5d3d0641e3d0a773501becdc3725b7f99cf"
+  },
+  "libcap-ng0": {
+    "Filename": "pool/main/libc/libcap-ng/libcap-ng0_0.8.5-4+b1_amd64.deb",
+    "SHA256": "20a9e4b0619a3eb2566338223bed135dde5a601eaa2f8fdd5f20b94506addcac"
+  },
+  "libcap2": {
+    "Filename": "pool/main/libc/libcap2/libcap2_2.75-10+deb13u1+b3_amd64.deb",
+    "SHA256": "89fc4d34fc7a28ad6f0fcd0c561ab253b9dedf6f77f5a000b47c276c8295bf67"
+  },
+  "libcom-err2": {
+    "Filename": "pool/main/e/e2fsprogs/libcom-err2_1.47.2-3+b12_amd64.deb",
+    "SHA256": "bd43e020b8fed399db3eebf098111f10fba4c436fff99ccad72cc7e27c9764ec"
+  },
+  "libcurl4t64": {
+    "Filename": "pool/main/c/curl/libcurl4t64_8.14.1-2+deb13u7_amd64.deb",
+    "SHA256": "4f89bd3e7a33bbd8f7422817a8a8e2233c9e194fda9c331e33bf98705f525bfc"
+  },
+  "libext2fs2t64": {
+    "Filename": "pool/main/e/e2fsprogs/libext2fs2t64_1.47.2-3+b12_amd64.deb",
+    "SHA256": "9f5783fa48239e42260d41846fbc6c8b19c233251063524456096195660eaa09"
+  },
+  "libffi8": {
+    "Filename": "pool/main/libf/libffi/libffi8_3.4.8-2_amd64.deb",
+    "SHA256": "0ebdc340de33333639c3c63874cd4b15ac2e83dfa1ef3053b7eefaf4919f4f68"
+  },
+  "libfuse3-4": {
+    "Filename": "pool/main/f/fuse3/libfuse3-4_3.17.2-3_amd64.deb",
+    "SHA256": "92e2d521ff872755a13aa69dba7b24025a7dc0f0f5aa708c9a86cd3565f570da"
+  },
+  "libgcc-s1": {
+    "Filename": "pool/main/g/gcc-14/libgcc-s1_14.2.0-19_amd64.deb",
+    "SHA256": "3c71917b490d1a17aed43196a2787a256ecf060526cdb20216a74bedc061b150"
+  },
+  "libgmp10": {
+    "Filename": "pool/main/g/gmp/libgmp10_6.3.0+dfsg-3_amd64.deb",
+    "SHA256": "d0d0265eb01770f17afd0f7c8c0622f80479dcfbbe13653a0debeec61464e622"
+  },
+  "libgnutls30t64": {
+    "Filename": "pool/main/g/gnutls28/libgnutls30t64_3.8.9-3+deb13u4_amd64.deb",
+    "SHA256": "18a8bdfd91c7e3bcb01719d55a2b56849c7160b34f1f52b1c4fdfdd41bf1352b"
+  },
+  "libgssapi-krb5-2": {
+    "Filename": "pool/main/k/krb5/libgssapi-krb5-2_1.21.3-5+deb13u1_amd64.deb",
+    "SHA256": "30847c1fde4240567d7ed3aeab4f655dd591203758b857e85e824045aae70299"
+  },
+  "libhogweed6t64": {
+    "Filename": "pool/main/n/nettle/libhogweed6t64_3.10.1-1_amd64.deb",
+    "SHA256": "b059ed155115ac09da295322de48ee1ed58ef5fa45edcc9e12ff0e94636ef25f"
+  },
+  "libidn2-0": {
+    "Filename": "pool/main/libi/libidn2/libidn2-0_2.3.8-2_amd64.deb",
+    "SHA256": "90b039bcdc4578f8e1c4935adf8dbb525e36a164deefdbbb8c45bac347d48278"
+  },
+  "libjson-c5": {
+    "Filename": "pool/main/j/json-c/libjson-c5_0.18+ds-1_amd64.deb",
+    "SHA256": "4fbd5fb4d54c626f05d68abf38a31533fbf1bf4a87068696abe041ee9c974fe0"
+  },
+  "libk5crypto3": {
+    "Filename": "pool/main/k/krb5/libk5crypto3_1.21.3-5+deb13u1_amd64.deb",
+    "SHA256": "7da07ee674b47f1f0be7cc89317c25310086a1f1761217d0f72e6ae2c5a69b84"
+  },
+  "libkeyutils1": {
+    "Filename": "pool/main/k/keyutils/libkeyutils1_1.6.3-6_amd64.deb",
+    "SHA256": "0b11ad17be0300b63ad4eeb4c6450fed24d34b7b740f23e5363dcb29ee6d5eba"
+  },
+  "libkrb5-3": {
+    "Filename": "pool/main/k/krb5/libkrb5-3_1.21.3-5+deb13u1_amd64.deb",
+    "SHA256": "47d71d6a7f2e59b9bae5f89602397594805113b95889ad18fa703cd53abafc97"
+  },
+  "libkrb5support0": {
+    "Filename": "pool/main/k/krb5/libkrb5support0_1.21.3-5+deb13u1_amd64.deb",
+    "SHA256": "3a0acd8b37955c0e102c756b52c97df2a31f67b96453c35dab70df218d309117"
+  },
+  "libldap2": {
+    "Filename": "pool/main/o/openldap/libldap2_2.6.10+dfsg-1_amd64.deb",
+    "SHA256": "60069e4a550ca890113fa89d3001417781b18e146ec5d637d31e368dec9909bd"
+  },
+  "liblzma5": {
+    "Filename": "pool/main/x/xz-utils/liblzma5_5.8.1-1+deb13u2_amd64.deb",
+    "SHA256": "b38acab30f295bf1066a6632e31cbd0a1980f2924b38040cda131d5dea5384ec"
+  },
+  "libmount1": {
+    "Filename": "pool/main/u/util-linux/libmount1_2.41.5-0+deb13u1_amd64.deb",
+    "SHA256": "6d00f45f2e80e078e906e3eedecd3ba6913e39fef49bff361ee583f17f00ec05"
+  },
+  "libnettle8t64": {
+    "Filename": "pool/main/n/nettle/libnettle8t64_3.10.1-1_amd64.deb",
+    "SHA256": "1b03d4a9cd9c8143ba50fe6396f36937e901a317d492d179f4596862c1731cfe"
+  },
+  "libnghttp2-14": {
+    "Filename": "pool/main/n/nghttp2/libnghttp2-14_1.64.0-1.1+deb13u2_amd64.deb",
+    "SHA256": "a5c10b427f9dc625754a9f323b07f2a76932a10161888e6e040c8f9448c13f05"
+  },
+  "libnghttp3-9": {
+    "Filename": "pool/main/n/nghttp3/libnghttp3-9_1.8.0-1_amd64.deb",
+    "SHA256": "388e4c33b72829cbf0d098afdc8539fa5ba7458eddb077f5538fdb4d5538716b"
+  },
+  "libntfs-3g89t64": {
+    "Filename": "pool/main/n/ntfs-3g/libntfs-3g89t64_2022.10.3-5+deb13u3_amd64.deb",
+    "SHA256": "eac375d5e7b0c0a4bfba7f228218e61296362bd19f2851a48f292ec417a6d690"
+  },
+  "libnvme1t64": {
+    "Filename": "pool/main/libn/libnvme/libnvme1t64_1.13-2_amd64.deb",
+    "SHA256": "1de883115b82a991b7b1b456177c4d4ab122d6ecc1db106d649cf0203cf04745"
+  },
+  "libp11-kit0": {
+    "Filename": "pool/main/p/p11-kit/libp11-kit0_0.25.5-3_amd64.deb",
+    "SHA256": "784bf2063e166c8bc851a32623b74ebd85c499043a9d57c5bbd64fa63447f45a"
+  },
+  "libpcre2-8-0": {
+    "Filename": "pool/main/p/pcre2/libpcre2-8-0_10.46-1~deb13u3_amd64.deb",
+    "SHA256": "e226f661d918f04daf38cdbc4806b7ed7d6ef95c7eb0ade692fc350e31970040"
+  },
+  "libpsl5t64": {
+    "Filename": "pool/main/libp/libpsl/libpsl5t64_0.21.2-1.1+b1_amd64.deb",
+    "SHA256": "59d42bb1f9ebc0d1776fe616efb08a7a8568b05982e00f70b03c63863db768ab"
+  },
+  "librtmp1": {
+    "Filename": "pool/main/r/rtmpdump/librtmp1_2.4+20151223.gitfa8646d.1-2+b5_amd64.deb",
+    "SHA256": "93baa2004cbe6c8721b9e81beed078612540aef120970b4751305c51c6697368"
+  },
+  "libsasl2-2": {
+    "Filename": "pool/main/c/cyrus-sasl2/libsasl2-2_2.1.28+dfsg1-9_amd64.deb",
+    "SHA256": "66e49d7ae026811b49a0050f18b0325960a2625ffd1ff60d91b7844a815fa9d2"
+  },
+  "libselinux1": {
+    "Filename": "pool/main/libs/libselinux/libselinux1_3.8.1-1_amd64.deb",
+    "SHA256": "68bb8d32bd8d6d7d2f5952a169db03d1484b46ae1e52abccdec42a19dccea5d5"
+  },
+  "libsmartcols1": {
+    "Filename": "pool/main/u/util-linux/libsmartcols1_2.41.5-0+deb13u1_amd64.deb",
+    "SHA256": "d96bac9c8805685f2734885098a214b82950da6ebb182c27a6b7a124a0323392"
+  },
+  "libss2": {
+    "Filename": "pool/main/e/e2fsprogs/libss2_1.47.2-3+b12_amd64.deb",
+    "SHA256": "c5d38d71984c1bf774c1254238636e605fc4e0dc24d853f709921eb740327f4a"
+  },
+  "libssh2-1t64": {
+    "Filename": "pool/main/libs/libssh2/libssh2-1t64_1.11.1-1+deb13u2_amd64.deb",
+    "SHA256": "dbb1024c192d4d292b7cfa902b96076cfe81b56a5eed4fb28da36e8bf543e49a"
+  },
+  "libssl3t64": {
+    "Filename": "pool/main/o/openssl/libssl3t64_3.5.9-1~deb13u1_amd64.deb",
+    "SHA256": "ffefb9af363e0e4592251b2533eb06453c8e470f7772e40263c4b2129251a6d5"
+  },
+  "libstdc++6": {
+    "Filename": "pool/main/g/gcc-14/libstdc++6_14.2.0-19_amd64.deb",
+    "SHA256": "ab1fa05837aa7a92aae748fd07a18a35f7d18bb4a71c4724fe2bbf0e32089de0"
+  },
+  "libsystemd0": {
+    "Filename": "pool/main/s/systemd/libsystemd0_257.13-1~deb13u1_amd64.deb",
+    "SHA256": "ab0d4127b5e46e6f8c015a1db15a62ba9ae274cdefa150083adf90ada0600ea1"
+  },
+  "libtasn1-6": {
+    "Filename": "pool/main/libt/libtasn1-6/libtasn1-6_4.20.0-2+deb13u1_amd64.deb",
+    "SHA256": "23fec6e06583ce2bad9b2c04c9b485e90440e259b1abf8677cd80d3ce60831ad"
+  },
+  "libtinfo6": {
+    "Filename": "pool/main/n/ncurses/libtinfo6_6.5+20250216-2_amd64.deb",
+    "SHA256": "8b9f6a7983e9418564e48a627518de4c03917b56efe68d7f3e93bd8fffa1cc10"
+  },
+  "libudev1": {
+    "Filename": "pool/main/s/systemd/libudev1_257.13-1~deb13u1_amd64.deb",
+    "SHA256": "5d41c284f5a93b05bc7d648b61a02dd2bb9ff05b2261ad1a8b7d96044a0cfa88"
+  },
+  "libunistring5": {
+    "Filename": "pool/main/libu/libunistring/libunistring5_1.3-2_amd64.deb",
+    "SHA256": "6dd3490bef06ea1096f32d10766b7e016cf579bfae8451d1b7df15ce05b8aa46"
+  },
+  "libuuid1": {
+    "Filename": "pool/main/u/util-linux/libuuid1_2.41.5-0+deb13u1_amd64.deb",
+    "SHA256": "c1bf4c4c3ff48c57fabf93307dfb56996b60cfa33927afc4158b5db36fb2721e"
+  },
+  "libzstd1": {
+    "Filename": "pool/main/libz/libzstd/libzstd1_1.5.7+dfsg-1_amd64.deb",
+    "SHA256": "2f6a2aeacfc925eba8b00ac9139bc4bfccf8cacb09eb93de067074b26948eef9"
+  },
+  "linux-image-6.12.117+deb13-amd64": {
+    "Filename": "pool/main/l/linux-signed-amd64/linux-image-6.12.117+deb13-amd64_6.12.117-1_amd64.deb",
+    "SHA256": "ca712d36790184f6ac125ce2b20ea4e2202ae6bb7817b7de268f1f0115ccda73"
+  },
+  "mini.iso": {
+    "Filename": "dists/trixie/main/installer-amd64/20250803+deb13u8/images/netboot/mini.iso",
+    "SHA256": "d69ef04351f88be12f06a226a5b798d561ad4fa317e4ec74f4cce6a621ff9b1e"
+  },
+  "ntfs-3g": {
+    "Filename": "pool/main/n/ntfs-3g/ntfs-3g_2022.10.3-5+deb13u3_amd64.deb",
+    "SHA256": "2e2f42d3051f5ddd6f5c0d449543f23fc0e3fc4631a8a82207dfaab9213bdfaa"
+  },
+  "nvme-cli": {
+    "Filename": "pool/main/n/nvme-cli/nvme-cli_2.13-2_amd64.deb",
+    "SHA256": "cd78752dd935ba71c676fc6cb1fd0b3d671c447bff33677caf4a20b2f32921d4"
+  },
+  "smartmontools": {
+    "Filename": "pool/main/s/smartmontools/smartmontools_7.4-3_amd64.deb",
+    "SHA256": "99996d0c8d821409b490c7bb896584336d733abe232160cc81ac89d9f7ed39d1"
+  },
+  "util-linux": {
+    "Filename": "pool/main/u/util-linux/util-linux_2.41.5-0+deb13u1_amd64.deb",
+    "SHA256": "7d5b1176cc3d8cc6b290b3ec17af458f362d9200845f30da22057a8198744430"
+  },
+  "zlib1g": {
+    "Filename": "pool/main/z/zlib/zlib1g_1.3.dfsg+really1.3.1-1+deb13u1_amd64.deb",
+    "SHA256": "8c27c342230503b73dfde629642c3b352e87b554e06d60cf58772f236a305ceb"
+  }
+}

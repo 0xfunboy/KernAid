@@ -580,6 +580,34 @@ mod tests {
     }
 
     #[test]
+    fn approved_crypttab_plan_rejects_changed_fstab_before_exchange() {
+        use crate::rescue_crypttab_observer::{
+            RescueCrypttabObservationError, check_fstab_evidence,
+        };
+        let request = request();
+        let prepared =
+            prepare_rescue_crypttab_candidate(&request, observation(&request)).expect("prepared");
+        let approved = prepared
+            .approve("A-local-approval", RESCUE_CRYPTTAB_TYPED_CONFIRMATION)
+            .expect("approval");
+        let original = observation(&request);
+        assert_eq!(
+            check_fstab_evidence(&original.fstab_bytes, approved.descriptor()),
+            Ok(())
+        );
+        for stale in [
+            b"/dev/mapper/archive /srv/archive ext4 defaults 0 2\n".as_slice(),
+            b"# unrelated edit\n".as_slice(),
+            original.crypttab_bytes.as_slice(),
+        ] {
+            assert_eq!(
+                check_fstab_evidence(stale, approved.descriptor()),
+                Err(RescueCrypttabObservationError::TargetChanged)
+            );
+        }
+    }
+
+    #[test]
     fn mandatory_fstab_consumer_and_wrong_confirmation_fail_closed() {
         let request = request();
         let mut observed = observation(&request);

@@ -1,0 +1,38 @@
+#!/usr/bin/busybox sh
+# One manager owns the route and resolver. A second invocation requests
+# a new lease without spawning another background client.
+bb=/usr/bin/busybox
+umask 077
+if ! $bb mkdir /run/net-manager 2>/dev/null; then
+    : >/run/net-refresh
+    exit 0
+fi
+$bb ip link set lo up
+
+linked() {
+    [ "$($bb cat "$port/carrier" 2>/dev/null)" = 1 ]
+}
+
+while :; do
+    for port in /sys/class/net/eth* /sys/class/net/en* /sys/class/net/usb*; do
+        [ -d "$port" ] && [ ! -d "$port/wireless" ] || continue
+        nic=${port##*/}
+        $bb ip link set "$nic" up || continue
+        linked || continue
+        $bb rm -f /run/net-refresh
+        # Keep the client in the foreground for renewals. Request only the
+        # IPv4 mask, routers, name servers and lease duration.
+        $bb udhcpc -f -n -t 3 -T 2 -i "$nic" -s /dhcp -o -O 1 -O 3 -O 6 -O 51 &
+        client=$!
+        elapsed=0
+        while kill -0 "$client" 2>/dev/null && linked && [ ! -e /run/net-refresh ]; do
+            [ -f /run/net-ready ] || [ "$elapsed" -lt 10 ] || break
+            $bb sleep 1
+            elapsed=$((elapsed + 1))
+        done
+        kill "$client" 2>/dev/null
+        wait "$client" 2>/dev/null
+        interface="$nic" $bb sh /dhcp deconfig
+    done
+    $bb sleep 2
+done

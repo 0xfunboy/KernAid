@@ -20,6 +20,8 @@ sed -i 's/menu label Live system (amd64 fail-safe mode)$/menu label KernAid Resc
 sed -i 's/menuentry "Live system (amd64)"/menuentry "Start KernAid Rescue"/' binary/boot/grub/grub.cfg
 sed -i 's/menuentry "Live system (amd64 fail-safe mode)"/menuentry "KernAid Rescue - Compatibility graphics"/' binary/boot/grub/grub.cfg
 
+python3 -I -B "$build_dir/boot_menu.py"
+
 printf '%s\n' 'KernAid Rescue amd64' > binary/.disk/info
 
 # Debian Live defaults to an infinite boot-menu wait. The workshop image must
@@ -42,6 +44,8 @@ grep -q 'menu label \^Start KernAid Rescue$' binary/isolinux/live.cfg
 grep -q 'menu label KernAid Rescue - Compatibility graphics$' binary/isolinux/live.cfg
 grep -q 'menuentry "Start KernAid Rescue"' binary/boot/grub/grub.cfg
 grep -q 'menuentry "KernAid Rescue - Compatibility graphics"' binary/boot/grub/grub.cfg
+grep -q 'menu label KernAid Rescue - Slow USB (skip Vault setup)$' binary/isolinux/live.cfg
+grep -q 'menuentry "KernAid Rescue - Slow USB (skip Vault setup)"' binary/boot/grub/grub.cfg
 grep -q 'nomodeset kernaid.graphics=compat' binary/isolinux/live.cfg
 grep -q 'nomodeset kernaid.graphics=compat' binary/boot/grub/grub.cfg
 echo "KernAid branded unattended boot menu installed"

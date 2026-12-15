@@ -287,7 +287,19 @@ chmod 0644 \
     "$plymouth_theme_dir/kernaid-splash.png"
 /usr/sbin/plymouth-set-default-theme kernaid
 test "$(/usr/sbin/plymouth-set-default-theme)" = kernaid
+# LVM and mdraid are unsupported targets. Their udev rules must never assemble
+# volumes behind the inspector's back, even through transitive dependencies.
+test ! -x /usr/sbin/lvm
+test ! -x /usr/sbin/mdadm
+media_probe=usr/lib/live/boot/9999-kernaid-media.sh
+test -f "/$media_probe"
+chown root:root "/$media_probe"
+chmod 0644 "/$media_probe"
 /usr/sbin/update-initramfs -u -k all
+for image in /boot/initrd.img-*; do
+    test -f "$image"
+    /usr/bin/lsinitramfs "$image" | sed 's|^\./||' | grep -Fx "$media_probe" >/dev/null
+done
 
 chown root:root \
     /etc/lightdm/lightdm.conf.d/99-kernaid-rescue-ui.conf \

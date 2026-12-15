@@ -52,14 +52,9 @@ pub fn check_ext4_descriptor(device: BorrowedFd<'_>) -> Ext4OfflineCheck {
     };
     let file = File::from(duplicate);
     let result = SystemRunner.run(FilesystemKind::Ext4, &file);
-    if result.disposition != RunDisposition::Completed {
-        return Ext4OfflineCheck::Unavailable;
-    }
-    match result.exit_code {
-        Some(0) => Ext4OfflineCheck::Clean,
-        // Bit 2 is the documented uncorrected-filesystem-error signal. Any
-        // operational/usage/cancel/library bit makes admission unavailable.
-        Some(code) if code & 0b100 != 0 && code & !0b111 == 0 => Ext4OfflineCheck::RepairRequired,
+    match classify(FilesystemKind::Ext4, result, false) {
+        FilesystemHealthState::Healthy => Ext4OfflineCheck::Clean,
+        FilesystemHealthState::RepairRequired => Ext4OfflineCheck::RepairRequired,
         _ => Ext4OfflineCheck::Unavailable,
     }
 }
@@ -534,9 +529,10 @@ fn classify(
                 FilesystemHealthState::Healthy
             }
         }
-        (FilesystemKind::Ext4, Some(code)) if code & 0b111 != 0 => {
-            FilesystemHealthState::RepairRequired
-        }
+        // e2fsck -n cannot correct errors. Accept only the uncorrected
+        // error bit alone. Operational errors or contradictory correction
+        // bits cannot establish a repair diagnosis.
+        (FilesystemKind::Ext4, Some(4)) => FilesystemHealthState::RepairRequired,
         (FilesystemKind::Ntfs, Some(1)) => FilesystemHealthState::RepairRequired,
         _ => FilesystemHealthState::Unsupported,
     }
@@ -653,6 +649,17 @@ mod tests {
             classify(FilesystemKind::Ext4, result(0), true),
             FilesystemHealthState::Degraded
         );
+    }
+
+    #[test]
+    fn read_only_ext4_rejects_corrected_and_mixed_failure_statuses() {
+        for code in [1, 2, 3, 5, 6, 7, 8, 12, 20, 36, 132] {
+            assert_eq!(
+                classify(FilesystemKind::Ext4, result(code), false),
+                FilesystemHealthState::Unsupported,
+                "e2fsck -n exit {code}"
+            );
+        }
     }
 
     #[test]

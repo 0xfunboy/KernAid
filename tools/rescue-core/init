@@ -1,0 +1,33 @@
+#!/usr/bin/busybox sh
+# Fixed-purpose PID 1. Mount only kernel pseudo-filesystems, never installed volumes.
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin LC_ALL=C
+bb=/usr/bin/busybox
+$bb mount -t devtmpfs devtmpfs /dev
+exec </dev/tty1 >/dev/tty1 2>&1
+$bb mount -t proc -o nosuid,nodev,noexec proc /proc
+$bb mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
+$bb stty sane
+echo "KernAid Rescue AI   |   Avvio in RAM"
+echo "Caricamento dei driver per tastiera, USB, rete e archiviazione..."
+while read -r driver; do
+    $bb insmod "$driver" >>/run/modules.log 2>&1 || echo "$driver" >>/run/skipped
+done </modules/order
+# DHCP and link monitoring never hold up the local console.
+$bb sh /net-up </dev/null >/dev/null 2>&1 &
+if [ -d /sys/firmware/efi/efivars ]; then
+    $bb mount -t efivarfs -o ro,nosuid,nodev,noexec efivarfs /sys/firmware/efi/efivars 2>/dev/null || :
+fi
+if $bb grep -qw kernaid.wait /proc/cmdline; then
+    $bb sleep 8
+else
+    $bb sleep 2
+fi
+# No getty or shell on application failure. Reap children and allow a fresh scan.
+while :; do
+    /usr/bin/kernaid-rescue-core
+    case $? in
+        20) $bb poweroff -f ;;
+        21) $bb reboot -f ;;
+        *) echo "Diagnosi interrotta. Nuovo tentativo tra 5 secondi."; $bb sleep 5 ;;
+    esac
+done

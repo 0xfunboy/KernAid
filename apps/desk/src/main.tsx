@@ -89,6 +89,7 @@ import {
   type MarkdownReportExport,
 } from "./report-export";
 import {
+  canPreviewRescueEvidence,
   finishRescueInspection,
   observationStatus,
   rescueInspectionErrorPresentation,
@@ -109,14 +110,14 @@ import { RescueConnectionWizard } from "./rescue-connection-wizard";
 import { assistantInspectionContext } from "./assistant-context";
 import { RescueRepairPanel } from "./rescue-repair-entry";
 import "./style.css";
+import "./rescue-connection-wizard.css";
 
 type Workflow = "Observe" | "Diagnose" | "Plan" | "Verify";
 type ProviderMode = RescueProviderMode | ResidentStructuredProviderMode;
-const RESCUE_OPENAI_STATUS_ATTEMPTS = 20;
+const RESCUE_OPENAI_STATUS_RETRY_WINDOW_MS = 5_000;
 const RESCUE_OPENAI_STATUS_RETRY_MS = 250;
 
 function App() {
-  const [connectionReady, setConnectionReady] = useState(!isRescueRuntime());
   const [driver, setDriver] = useState<LocalSessionDriver>();
   const [rescueAuditSink, setRescueAuditSink] = useState<RescueAuditSink>();
   const [runtimeStatus, setRuntimeStatus] = useState<SecureRuntimeStatus>();
@@ -185,7 +186,7 @@ function App() {
     openAiStatus?.profile === "resident-default"
       ? openAiStatus.credential === "configured"
       : openAiStatus?.profile === "rescue-default"
-        ? rescueOpenAiReady(openAiStatus)
+        ? rescueAuditSink !== undefined && rescueOpenAiReady(openAiStatus)
         : false;
   const providerReady = (mode: ProviderMode): boolean => {
     if (mode === "offline") return true;
@@ -296,8 +297,9 @@ function App() {
     if (!residentRuntime && !rescueRuntime) return;
     let cancelled = false;
     async function readStatus() {
-      const attempts = rescueRuntime ? RESCUE_OPENAI_STATUS_ATTEMPTS : 1;
-      for (let attempt = 0; attempt < attempts; attempt += 1) {
+      // Allow fast socket activation retries, never twenty consecutive timeouts.
+      const deadline = performance.now() + RESCUE_OPENAI_STATUS_RETRY_WINDOW_MS;
+      while (!cancelled) {
         try {
           const next = residentRuntime
             ? await getResidentOpenAiStatus()
@@ -305,10 +307,11 @@ function App() {
           if (!cancelled) setOpenAiStatus(next);
           return;
         } catch {
-          if (attempt + 1 < attempts)
-            await new Promise((resolve) =>
-              globalThis.setTimeout(resolve, RESCUE_OPENAI_STATUS_RETRY_MS),
-            );
+          if (!rescueRuntime || cancelled || performance.now() >= deadline)
+            break;
+          await new Promise((resolve) =>
+            globalThis.setTimeout(resolve, RESCUE_OPENAI_STATUS_RETRY_MS),
+          );
         }
       }
       if (!cancelled) setOpenAiStatus(undefined);
@@ -322,46 +325,17 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (!isRescueRuntime() || !connectionReady || !inventoryReady) return;
-    let cancelled = false;
-    const operationEpoch = ++rescueContextEpoch.current;
-    setRescueTargetBusy(true);
-    scanRescueInstalledTargets()
-      .then((scan) => {
-        if (cancelled || rescueContextEpoch.current !== operationEpoch) return;
-        setRescueTargetScan(scan);
-        setSelectedRescueTarget(undefined);
-        setRescueInspection(undefined);
-        setRescueInspectionError(undefined);
-        setRescueTargetError(undefined);
-        if (scan.candidates.length === 0)
-          setStatus(
-            "Nessun candidato installato selezionabile: storage montato, cifrato o complesso richiede una procedura dedicata.",
-          );
-      })
-      .catch((error) => {
-        if (cancelled || rescueContextEpoch.current !== operationEpoch) return;
-        const message = `Scansione target non disponibile: ${String(error)}`;
-        setRescueTargetScan(undefined);
-        setSelectedRescueTarget(undefined);
-        setRescueInspection(undefined);
-        setRescueInspectionError(undefined);
-        setRescueTargetError(message);
-        setStatus(message);
-      })
-      .finally(() => {
-        if (!cancelled && rescueContextEpoch.current === operationEpoch) {
-          setRescueTargetReady(true);
-          setRescueTargetBusy(false);
-        }
-      });
+    // Metadata discovery is independent of the runtime inventory and AI.
+    // Inspection still requires a fresh identity and the validated driver.
+    if (!isRescueRuntime()) return;
+    void discoverRescueTargets();
     return () => {
-      cancelled = true;
+      rescueContextEpoch.current += 1;
     };
-  }, [inventoryReady, connectionReady]);
+  }, []);
 
   useEffect(() => {
-    if (!hasLocalCollector() || !connectionReady) return;
+    if (!hasLocalCollector()) return;
     collectLocalInventory()
       .then((items) => {
         setNativeEvidence(items);
@@ -374,7 +348,7 @@ function App() {
         setStatus(message);
       })
       .finally(() => setInventoryReady(true));
-  }, [connectionReady]);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -435,8 +409,7 @@ function App() {
       !objective.trim() ||
       sessionId === undefined ||
       sessionDriver === undefined ||
-      evidence.length < 1 ||
-      evidence.length > 3 ||
+      !canPreviewRescueEvidence(evidence.length) ||
       rescueOpenAiPreviewBusy ||
       busy ||
       !rescueProviderBinding.current.sessionMatches("openai")
@@ -761,31 +734,27 @@ function App() {
       busy
     )
       return;
+    setSelectedRescueTarget(undefined);
+    setObjective("");
+    invalidateRescuePreparedState();
+    await discoverRescueTargets();
+  }
+
+  async function discoverRescueTargets() {
     const operationEpoch = ++rescueContextEpoch.current;
     setRescueTargetBusy(true);
     setRescueTargetReady(false);
     setRescueTargetScan(undefined);
-    setSelectedRescueTarget(undefined);
-    invalidateRescuePreparedState();
-    setStatus("Nuova scansione metadata-only dei target…");
+    setRescueTargetError(undefined);
     try {
       const scan = await scanRescueInstalledTargets();
       if (rescueContextEpoch.current !== operationEpoch) return;
       setRescueTargetScan(scan);
-      setRescueTargetError(undefined);
-      setStatus(
-        scan.candidates.length
-          ? "Seleziona il candidato del sistema da osservare."
-          : "Nessun candidato installato selezionabile in modo sicuro.",
-      );
     } catch (error) {
       if (rescueContextEpoch.current !== operationEpoch) return;
-      const message = `Scansione target non disponibile: ${String(error)}`;
-      setRescueTargetScan(undefined);
-      setSelectedRescueTarget(undefined);
-      invalidateRescuePreparedState();
-      setRescueTargetError(message);
-      setStatus(message);
+      setRescueTargetError(
+        `Scansione target non disponibile: ${String(error)}`,
+      );
     } finally {
       if (rescueContextEpoch.current === operationEpoch) {
         setRescueTargetReady(true);
@@ -838,6 +807,7 @@ function App() {
   async function inspectSelectedRescueTarget() {
     if (
       !isRescueRuntime() ||
+      !inventoryReady ||
       rescueTargetScan === undefined ||
       selectedRescueTarget === undefined ||
       rescueTargetBusy ||
@@ -1298,19 +1268,9 @@ function App() {
   }
 
   return (
-    <main
-      className={
-        isRescueRuntime()
-          ? connectionReady
-            ? "rescue-connected"
-            : "rescue-connecting"
-          : undefined
-      }
-    >
+    <main className={isRescueRuntime() ? "rescue-workspace" : undefined}>
       {isRescueRuntime() && (
         <RescueConnectionWizard
-          ready={connectionReady}
-          onReady={() => setConnectionReady(true)}
           context={assistantInspectionContext(
             selectedRescueTarget,
             rescueInspection,
@@ -1465,9 +1425,11 @@ function App() {
           </div>
         )}
         {categories.map((item) => (
-          <button key={item}>
+          <button disabled={isRescueRuntime()} key={item}>
             {isRescueRuntime() ? `Rescue ${item}` : item} ·{" "}
-            {observationStatus(item, nativeEvidence)}
+            {inventoryError
+              ? "unavailable"
+              : observationStatus(item, nativeEvidence)}
           </button>
         ))}
         {storageHealth !== undefined && (
@@ -1554,13 +1516,22 @@ function App() {
       <section>
         {isRescueRuntime() ? (
           <RescueDiagnosisWizard
+            runtimeReady={runtimeReady}
+            runtimeBlocked={runtimeReady && driver === undefined}
+            inventoryReady={inventoryReady}
             vaultStatusReady={openAiStatusReady}
             vaultUnlockEligible={
               openAiStatus?.profile === "rescue-default" &&
               openAiStatus.vault === "locked"
             }
             vaultLabel={rescueVaultLabel(openAiStatus)}
-            vaultGuidance={rescueOpenAiGuidance(openAiStatus)}
+            vaultGuidance={
+              openAiStatus?.profile === "rescue-default" &&
+              openAiStatus.vault === "unlocked" &&
+              !rescueAuditSink
+                ? "Vault rilevato. L’audit persistente non è attivo in questa sessione. Ricarica Desk prima di usare OpenAI."
+                : rescueOpenAiGuidance(openAiStatus)
+            }
             persistentAuditReady={rescueAuditSink !== undefined}
             targetScan={rescueTargetScan}
             selectedTarget={selectedRescueTarget}
@@ -1583,6 +1554,7 @@ function App() {
               driver === undefined
             }
             inspectDisabled={
+              !inventoryReady ||
               selectedRescueTarget === undefined ||
               rescueTargetScan === undefined ||
               rescueTargetBusy ||

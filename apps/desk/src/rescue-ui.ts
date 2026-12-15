@@ -39,7 +39,6 @@ export interface RescueInspectionFailureDisposition {
 }
 
 export const RESCUE_DIAGNOSIS_WIZARD_STEPS = [
-  "vault",
   "target",
   "provider",
   "diagnosis",
@@ -75,7 +74,6 @@ export function isRescueNativePromptShortcut(
 }
 
 export interface RescueDiagnosisWizardInput {
-  vaultStatusReady: boolean;
   targetSelected: boolean;
   inspectionReady: boolean;
   reportReady: boolean;
@@ -87,20 +85,17 @@ export type RescueDiagnosisWizardProgress = Record<
 >;
 
 export function rescueDiagnosisWizardProgress({
-  vaultStatusReady,
   targetSelected,
   inspectionReady,
   reportReady,
 }: RescueDiagnosisWizardInput): RescueDiagnosisWizardProgress {
-  const current: RescueDiagnosisWizardStep = !vaultStatusReady
-    ? "vault"
-    : !targetSelected
-      ? "target"
-      : !inspectionReady
-        ? "provider"
-        : !reportReady
-          ? "diagnosis"
-          : "report";
+  const current: RescueDiagnosisWizardStep = !targetSelected
+    ? "target"
+    : !inspectionReady
+      ? "provider"
+      : !reportReady
+        ? "diagnosis"
+        : "report";
   const currentIndex = RESCUE_DIAGNOSIS_WIZARD_STEPS.indexOf(current);
   return Object.fromEntries(
     RESCUE_DIAGNOSIS_WIZARD_STEPS.map((step, index) => [
@@ -112,6 +107,12 @@ export function rescueDiagnosisWizardProgress({
           : "pending",
     ]),
   ) as RescueDiagnosisWizardProgress;
+}
+
+// A single OS corpus, optionally accompanied by local disk and filesystem
+// evidence. The provider validates the exact set and projects only the corpus.
+export function canPreviewRescueEvidence(count: number): boolean {
+  return Number.isInteger(count) && count >= 1 && count <= 3;
 }
 
 export function tryStartRescueInspection(

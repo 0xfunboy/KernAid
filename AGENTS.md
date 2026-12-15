@@ -1,5 +1,9 @@
 # KernAid engineering invariants
 
+This repository belongs to `0xfunboy`. Keep its source, identity, release
+assets and configuration separate from other projects. Check both author
+and committer identities before committing. Use only `0xfunboy` for both.
+
 1. The model never receives a privileged raw shell tool.
 2. Target filesystems are read-only unless a validated plan step requires write access.
 3. Every mutation needs evidence, risk, precondition, backup, validation and rollback metadata.

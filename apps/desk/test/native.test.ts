@@ -521,6 +521,10 @@ test("the exact loopback HTTP origin remains Rescue inside Tauri", async () => {
       verifyRescueTauriIpcIsolation(async () => ({ audit: "unsafe" })),
       /confine IPC Rescue non e sicuro/,
     );
+    await assert.rejects(
+      verifyRescueTauriIpcIsolation(() => new Promise<never>(() => {}), 1),
+      /confine IPC Rescue non e sicuro/,
+    );
   } finally {
     restoreProperty("window", originalWindow);
     restoreProperty("location", originalLocation);

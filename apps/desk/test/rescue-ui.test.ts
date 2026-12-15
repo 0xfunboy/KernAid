@@ -1,8 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import {
+  assistantConsentBinding,
+  assistantQuestion,
+  RescueConnectionWizard,
+} from "../src/rescue-connection-wizard.js";
+import {
+  RescueDiagnosisWizard,
+  type RescueDiagnosisWizardProps,
+} from "../src/rescue-diagnosis-wizard.js";
 import { RescueOfflineInspectionError } from "../src/native.js";
 import { assistantInspectionContext } from "../src/assistant-context.js";
 import {
+  canPreviewRescueEvidence,
   finishRescueInspection,
   formatBytes,
   isRescueNativePromptShortcut,
@@ -46,17 +58,15 @@ test("the Rescue native prompt shortcut is exact and non-repeating", () => {
     );
 });
 
-test("Rescue diagnosis wizard advances only through established state", () => {
+test("Rescue diagnosis starts at target selection and advances through established state", () => {
   assert.deepEqual(
     rescueDiagnosisWizardProgress({
-      vaultStatusReady: false,
       targetSelected: false,
       inspectionReady: false,
       reportReady: false,
     }),
     {
-      vault: "current",
-      target: "pending",
+      target: "current",
       provider: "pending",
       diagnosis: "pending",
       report: "pending",
@@ -64,13 +74,11 @@ test("Rescue diagnosis wizard advances only through established state", () => {
   );
   assert.deepEqual(
     rescueDiagnosisWizardProgress({
-      vaultStatusReady: true,
       targetSelected: true,
       inspectionReady: true,
       reportReady: false,
     }),
     {
-      vault: "complete",
       target: "complete",
       provider: "complete",
       diagnosis: "current",
@@ -79,13 +87,146 @@ test("Rescue diagnosis wizard advances only through established state", () => {
   );
   assert.equal(
     rescueDiagnosisWizardProgress({
-      vaultStatusReady: true,
       targetSelected: true,
       inspectionReady: true,
       reportReady: true,
     }).report,
     "current",
   );
+});
+
+function renderWizard(overrides: Partial<RescueDiagnosisWizardProps> = {}) {
+  const unexpected = () => assert.fail("render must have no side effects");
+  return renderToStaticMarkup(
+    createElement(RescueDiagnosisWizard, {
+      runtimeReady: true,
+      runtimeBlocked: false,
+      inventoryReady: true,
+      vaultStatusReady: false,
+      vaultUnlockEligible: false,
+      vaultLabel: "Vault",
+      vaultGuidance: "Vault guidance",
+      persistentAuditReady: false,
+      targetScan: targetScanFixture(),
+      targetReady: true,
+      targetBusy: false,
+      inspectionCurrent: false,
+      inspectionBusy: false,
+      inspectionBlocked: false,
+      providerMode: "offline",
+      openAiReady: false,
+      providerSelectionDisabled: false,
+      inspectDisabled: false,
+      objective: "Boot",
+      evidence: [],
+      openAiPreviewBusy: false,
+      status: "",
+      busy: false,
+      diagnosisDisabled: false,
+      diagnosisButtonLabel: "Avvia diagnosi",
+      markdownReportError: false,
+      onRefreshTargets: unexpected,
+      onSelectTarget: unexpected,
+      onChooseProvider: unexpected,
+      onInspectTarget: unexpected,
+      onObjectiveChange: unexpected,
+      onPreviewOpenAiContext: unexpected,
+      onAcceptOpenAiContext: unexpected,
+      onDiagnose: unexpected,
+      ...overrides,
+    }),
+  );
+}
+
+test("AI, network and model controls appear at boot alongside independent local inspection", () => {
+  const panel = renderToStaticMarkup(
+    createElement(RescueConnectionWizard, { contextKey: "" }),
+  );
+  assert.match(panel, /aria-expanded="true"/);
+  assert.match(panel, /id="kernaid-ai"/);
+  assert.match(panel, /<textarea/);
+  assert.match(panel, /Scheda di rete/);
+  assert.match(panel, /Fornitore AI/);
+  assert.match(panel, /Chiedi all’AI/);
+  assert.match(panel, /href="#kernaid-inspect"/);
+  assert.doesNotMatch(panel, /type="checkbox"/);
+  const target = renderWizard({ runtimeReady: false, inventoryReady: false });
+  assert.match(target, /Candidato 1/);
+  assert.match(target, /Candidato 2/);
+  const scan = targetScanFixture();
+  const provider = renderWizard({
+    selectedTarget: {
+      apiVersion: scan.apiVersion,
+      status: "observe-target-validated",
+      scanFingerprint: scan.scanFingerprint,
+      target: scan.candidates[0]!,
+      claims: selectionClaims(),
+    },
+  });
+  assert.match(
+    provider,
+    /<button class="rescue-wizard-primary">Ispeziona in sola lettura · Locale/,
+  );
+  assert.match(provider, /disabled=""><b>OpenAI/);
+  assert.match(provider, /Cambia sistema/);
+  assert.match(provider, /Report temporaneo/);
+});
+
+test("target invalidation remains actionable while cleanup failures block retries", () => {
+  const invalid = renderWizard({
+    targetScan: undefined,
+    inspectionError: new RescueOfflineInspectionError(
+      "target-identity-changed",
+      false,
+      errorClaims(),
+      422,
+    ),
+  });
+  assert.match(invalid, /Target cambiato/);
+  assert.match(
+    invalid,
+    /<button class="rescue-wizard-secondary">Ripeti scansione/,
+  );
+  const blocked = renderWizard({
+    inspectionBlocked: true,
+    targetScan: undefined,
+    inspectionError: new RescueOfflineInspectionError(
+      "mount-cleanup-failed",
+      false,
+      errorClaims(),
+      422,
+    ),
+  });
+  assert.match(blocked, /Riavvia KernAid/);
+  assert.match(blocked, /disabled="">Ripeti scansione/);
+});
+
+test("AI preview accepts the OS corpus plus local health findings and still requires explicit approval", () => {
+  for (const count of [0, 1, 2, 3, 4]) {
+    const enabled = count >= 1 && count <= 3;
+    assert.equal(canPreviewRescueEvidence(count), enabled);
+    const scan = targetScanFixture();
+    const html = renderWizard({
+      selectedTarget: {
+        apiVersion: scan.apiVersion,
+        status: "observe-target-validated",
+        scanFingerprint: scan.scanFingerprint,
+        target: scan.candidates[0]!,
+        claims: selectionClaims(),
+      },
+      inspectionCurrent: true,
+      providerMode: "openai",
+      openAiReady: true,
+      evidence: Array(count),
+    });
+    assert.equal(
+      /<button class="rescue-wizard-secondary">Prepara anteprima sicura/.test(
+        html,
+      ),
+      enabled,
+    );
+    assert.match(html, /disabled="">Avvia diagnosi/);
+  }
 });
 
 test("same-family Rescue candidates remain visibly distinguishable", () => {
@@ -181,6 +322,67 @@ test("assistant sharing excludes identifiers and requires a completed current in
   const context = assistantInspectionContext(selection, inspection);
   assert.equal(context?.osFamily, "windows");
   assert.equal(context?.observations.efiBcdPresent, true);
+  const current = { context, contextKey: "target:local-only" };
+  const provider = {
+    surface: "custom",
+    baseUrl: "https://example.invalid",
+    model: "test",
+  };
+  const panel = renderToStaticMarkup(
+    createElement(RescueConnectionWizard, current),
+  );
+  assert.match(panel, /Riepilogo Windows/);
+  assert.match(panel, /type="checkbox"/);
+  assert.doesNotMatch(panel, /checked=""|target:local-only/);
+  const consent = assistantConsentBinding(current, provider);
+  assert.ok(consent);
+  assert.equal(assistantQuestion(current, provider, undefined, ""), undefined);
+  const withData = assistantQuestion(current, provider, consent, "");
+  assert.deepEqual(withData?.context, context);
+  assert.deepEqual(withData?.expectedProvider, provider);
+  assert.match(withData!.message, /Analizza/);
+  assert.doesNotMatch(JSON.stringify(withData), /target:local-only/);
+  assert.deepEqual(
+    assistantQuestion(current, provider, undefined, "  Errore  "),
+    {
+      message: "Errore",
+      expectedProvider: provider,
+    },
+  );
+  for (const change of [
+    { surface: "other" },
+    { baseUrl: "https://other.invalid" },
+    { model: "new" },
+  ]) {
+    assert.equal(
+      assistantQuestion(current, { ...provider, ...change }, consent, ""),
+      undefined,
+    );
+  }
+  assert.equal(
+    assistantQuestion(
+      { ...current, contextKey: "changed" },
+      provider,
+      consent,
+      "",
+    ),
+    undefined,
+  );
+  assert.equal(
+    assistantQuestion(
+      {
+        ...current,
+        context: {
+          ...context!,
+          installationConfirmed: !context!.installationConfirmed,
+        },
+      },
+      provider,
+      consent,
+      "",
+    ),
+    undefined,
+  );
   assert.doesNotMatch(
     JSON.stringify(context),
     /scan:|target:|disk-1|limitations|sourceRef/,

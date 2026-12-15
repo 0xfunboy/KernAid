@@ -4,6 +4,7 @@
 pub mod boot_critical_path;
 pub mod diagnostics;
 pub mod filesystem_health;
+mod fstab_policy;
 pub mod hardware;
 pub mod snapshot;
 pub mod storage_health;

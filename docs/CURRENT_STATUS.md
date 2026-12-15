@@ -1,6 +1,13 @@
 # KernAid current status
 
-Last updated: 20 September 2026
+Last updated: 15 December 2026
+
+See [Rescue AI RC1](RESCUE_AI_RC1.md) for the current RAM console, live
+provider results, separate desktop work, test matrix and open gates.
+Earlier reports below refer to different images. Their coverage and
+checksums do not apply to RC1.
+
+## Historical reports through 20 September 2026
 
 New private physical-test candidate: Rescue starts with network setup and a Pi
 assistant using Gemrouter `gemini-3.8-flash`, selectable compatible providers

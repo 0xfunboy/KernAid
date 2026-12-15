@@ -144,6 +144,8 @@ export class RescueAuditSink implements AuditSink {
 async function readVaultStatus(fetcher: Fetch): Promise<VaultStatus> {
   const response = await fetcher("/api/rescue/vault/status", {
     method: "GET",
+    // Bound discovery only. Never time out of a write into an unsigned retry.
+    signal: AbortSignal.timeout(6_000),
     cache: "no-store",
     credentials: "same-origin",
     headers: { Accept: "application/json" },
