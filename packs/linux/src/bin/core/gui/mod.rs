@@ -1,0 +1,630 @@
+//! Optional graphical frontend. Same read-only collectors, stable device
+//! identity, selection allowlist and fixed assistant transport as the VT.
+mod canvas;
+mod input;
+mod view;
+
+use super::{
+    Device, Machine, Results, SCAN_LIMIT, Selection, assistant, check_volume, evidence, fs_name,
+    inventory, machine, mark, network, rows, scan, storage_health, verdict,
+};
+use canvas::{Canvas, Rect};
+use input::{Event, Input};
+use std::{
+    fs, io,
+    process::ExitCode,
+    sync::Arc,
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Home,
+    Storage,
+    Assistant,
+    Review,
+    Credential,
+    Reply,
+    Drivers,
+    Power,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Open(Page),
+    Refresh,
+    Renew,
+    Check(usize),
+    Scroll(i32),
+    Preview,
+    Approve,
+    SendKey,
+    Console,
+    Restart,
+    Shutdown,
+}
+
+struct Snapshot {
+    disks: Arc<Vec<Device>>,
+    health: storage_health::StorageHealthSnapshot,
+    lines: Vec<String>,
+    choices: Vec<Selection>,
+}
+
+impl Snapshot {
+    fn collect() -> Option<Self> {
+        let (disks, health) = scan()?;
+        let (lines, choices) = rows(&disks, &health);
+        Some(Self {
+            disks: Arc::new(disks),
+            health,
+            lines,
+            choices,
+        })
+    }
+}
+
+/// Frozen contents of one send. Any navigation away discards approval.
+struct Question {
+    summary: String,
+    available: Vec<usize>,
+    prior: String,
+    symptom: String,
+}
+
+enum Update {
+    Scan(Option<Snapshot>),
+    Check(usize, &'static str, &'static str),
+    Changed,
+    Answer(Result<assistant::Advice, &'static str>),
+}
+
+struct Work {
+    thread: JoinHandle<Update>,
+    started: Instant,
+    deadline: Instant,
+    label: &'static str,
+}
+
+struct App {
+    machine: Machine,
+    snapshot: Option<Snapshot>,
+    results: Results,
+    page: Page,
+    offset: usize,
+    limit: usize,
+    draft: String,
+    prior: String,
+    question: Option<Question>,
+    allow_click_after: Instant,
+    key: String,
+    reply: Option<assistant::Advice>,
+    net: (&'static str, &'static str),
+    work: Option<Work>,
+    stuck: Option<JoinHandle<Update>>,
+    notice: String,
+    error: bool,
+    targets: Vec<(Rect, Action)>,
+    focus: Option<usize>,
+    mouse: Option<(i32, i32)>,
+}
+
+impl App {
+    fn new() -> Self {
+        Self {
+            machine: machine(),
+            snapshot: None,
+            results: Results::new(),
+            page: Page::Home,
+            offset: 0,
+            limit: 0,
+            draft: String::new(),
+            prior: String::new(),
+            question: None,
+            allow_click_after: Instant::now(),
+            key: String::new(),
+            reply: None,
+            net: network::current(),
+            work: None,
+            stuck: None,
+            notice: String::new(),
+            error: false,
+            targets: Vec::new(),
+            focus: None,
+            mouse: None,
+        }
+    }
+
+    fn start(
+        &mut self,
+        label: &'static str,
+        limit: Duration,
+        job: impl FnOnce() -> Update + Send + 'static,
+    ) {
+        self.notice.clear();
+        self.error = false;
+        self.focus = None;
+        match thread::Builder::new().spawn(job) {
+            Ok(thread) => {
+                self.work = Some(Work {
+                    thread,
+                    started: Instant::now(),
+                    deadline: Instant::now() + limit,
+                    label,
+                })
+            }
+            Err(_) => self.warn("Impossibile iniziare il controllo. Riprova."),
+        }
+    }
+
+    fn warn(&mut self, message: &str) {
+        self.error = true;
+        self.notice = message.to_owned();
+    }
+
+    fn open(&mut self, page: Page) {
+        self.focus = None;
+        self.page = page;
+        self.offset = 0;
+        self.limit = 0;
+        self.notice.clear();
+        self.error = false;
+        self.key = String::new();
+        if !matches!(page, Page::Review | Page::Credential) {
+            self.question = None;
+        }
+    }
+
+    fn clear_scan(&mut self) {
+        self.open(Page::Home);
+        self.snapshot = None;
+        self.results.clear();
+        self.prior.clear();
+        self.reply = None;
+        self.draft.clear();
+    }
+
+    fn refresh(&mut self) {
+        if self.stuck.as_ref().is_some_and(|t| !t.is_finished()) {
+            self.warn("Controllo precedente ancora in corso. Riprova tra poco.");
+            return;
+        }
+        self.stuck = None;
+        self.clear_scan();
+        self.start("Rilevamento dischi e lettura SMART…", SCAN_LIMIT, || {
+            Update::Scan(Snapshot::collect())
+        });
+    }
+
+    fn check(&mut self, n: usize) {
+        let Some(s) = self.snapshot.as_ref() else {
+            return;
+        };
+        let Some(choice) = n.checked_sub(1).and_then(|i| s.choices.get(i)).cloned() else {
+            return;
+        };
+        let disks = s.disks.clone();
+        let same = move || inventory().as_ref() == Some(disks.as_ref());
+        self.start(
+            "Verifica del volume in sola lettura…",
+            Duration::from_secs(51),
+            move || {
+                if !same() {
+                    return Update::Changed;
+                }
+                let (code, advice) = verdict(check_volume(&choice));
+                if !same() {
+                    return Update::Changed;
+                }
+                Update::Check(n, code, advice)
+            },
+        );
+    }
+
+    fn preview(&mut self) {
+        if !assistant::ready() {
+            self.warn("Collega il cavo Ethernet. Con F4 puoi controllare la rete.");
+            return;
+        }
+        let m = &self.machine;
+        let system = format!(
+            "CPU {}, RAM {}, boot {}, Secure Boot {}\n",
+            m.cpu, m.ram, m.mode, m.secure
+        );
+        let (summary, available) = match &self.snapshot {
+            Some(s) => evidence(&system, &s.lines, &s.choices, &self.results),
+            None => (
+                format!("{system}Inventario dei dischi non disponibile.\n"),
+                vec![],
+            ),
+        };
+        self.question = Some(Question {
+            summary,
+            available,
+            prior: self.prior.clone(),
+            symptom: self.draft.trim().to_owned(),
+        });
+        self.open(Page::Review);
+    }
+
+    fn send(&mut self) {
+        let Some(q) = self.question.take() else {
+            return;
+        };
+        let key = (self.page == Page::Credential).then(|| std::mem::take(&mut self.key));
+        let disks = self.snapshot.as_ref().map(|s| s.disks.clone());
+        self.open(Page::Assistant);
+        self.start(
+            "Analisi AI in corso. Può richiedere fino a due minuti…",
+            Duration::from_secs(132),
+            move || {
+                // A late or changed disk probe cannot authorize a later send.
+                if let Some(disks) = disks {
+                    let fresh = super::probes::Probes::default()
+                        .run(SCAN_LIMIT, inventory)
+                        .flatten();
+                    if fresh.as_ref() != Some(disks.as_ref()) {
+                        return Update::Changed;
+                    }
+                }
+                Update::Answer(assistant::ask(
+                    &q.summary,
+                    &q.prior,
+                    &q.symptom,
+                    &q.available,
+                    key.as_deref(),
+                ))
+            },
+        );
+    }
+
+    fn complete(&mut self) -> bool {
+        let Some(work) = self.work.as_ref() else {
+            return false;
+        };
+        if !work.thread.is_finished() && Instant::now() < work.deadline {
+            return false;
+        }
+        let Some(work) = self.work.take() else {
+            return false;
+        };
+        if !work.thread.is_finished() {
+            self.stuck = Some(work.thread);
+            self.clear_scan();
+            self.warn("Tempo scaduto. Controlli sospesi. Riprova la scansione con R.");
+            return true;
+        }
+        match work.thread.join() {
+            Ok(Update::Scan(Some(s))) => self.snapshot = Some(s),
+            Ok(Update::Scan(None)) | Err(_) => {
+                self.clear_scan();
+                self.warn("Inventario non verificato. Riprova con R.");
+            }
+            Ok(Update::Changed) => {
+                self.clear_scan();
+                self.warn("I dischi sono cambiati o non rispondono. Ripeti la scansione con R.");
+            }
+            Ok(Update::Check(n, code, advice)) => {
+                self.open(Page::Home);
+                if let Some(sel) = self.snapshot.as_ref().and_then(|s| s.choices.get(n - 1)) {
+                    self.results
+                        .insert(n.to_string(), format!("[{n}] {}: {code}", sel.fs));
+                    self.notice = format!("Volume {n}  ·  {advice}");
+                    self.error = code != "healthy";
+                    mark(&format!("KERNAID_CORE_CHECK fs={} state={code}", sel.fs));
+                }
+            }
+            Ok(Update::Answer(Ok(reply))) => {
+                self.prior = std::mem::take(&mut self.draft);
+                self.reply = Some(reply);
+                self.open(Page::Reply);
+                mark("KERNAID_AI_ANSWER_OK");
+            }
+            Ok(Update::Answer(Err(err))) => {
+                self.warn(err);
+                mark("KERNAID_AI_UNAVAILABLE");
+            }
+        }
+        true
+    }
+
+    fn act(&mut self, a: Action) -> Option<u8> {
+        if a == Action::Console {
+            return Some(22);
+        }
+        if self.work.is_some() {
+            return None;
+        }
+        match a {
+            Action::Open(page) => self.open(page),
+            Action::Refresh => self.refresh(),
+            Action::Renew => {
+                self.notice = network::refresh().into();
+                self.error = false;
+            }
+            Action::Check(n) => self.check(n),
+            Action::Scroll(n) => {
+                self.offset = self
+                    .offset
+                    .saturating_add_signed(n as isize)
+                    .min(self.limit);
+                self.focus = None;
+            }
+            Action::Preview if self.page == Page::Assistant => self.preview(),
+            Action::Approve if self.page == Page::Review => {
+                if assistant::has_local_key() {
+                    self.send();
+                } else {
+                    self.open(Page::Credential);
+                }
+            }
+            Action::SendKey if self.page == Page::Credential && !self.key.is_empty() => self.send(),
+            Action::Restart if self.page == Page::Power => return Some(21),
+            Action::Shutdown if self.page == Page::Power => return Some(20),
+            _ => {}
+        }
+        None
+    }
+
+    fn hit(&self, p: (i32, i32)) -> Option<usize> {
+        self.targets.iter().position(|(r, _)| r.contains(p))
+    }
+
+    fn event(&mut self, event: Event) -> Option<Action> {
+        use Action::*;
+        use Page::*;
+        if event == Event::F(10) {
+            return Some(Console);
+        }
+        if self.work.is_some() {
+            return None;
+        }
+        let typing = matches!(self.page, Assistant | Credential);
+        match event {
+            Event::Click(x, y) => self.hit((x, y)).map(|i| self.targets[i].1).filter(|a| {
+                !matches!(a, Approve | Restart | Shutdown)
+                    || Instant::now() >= self.allow_click_after
+            }),
+            Event::Tab if !self.targets.is_empty() => {
+                self.focus = Some(self.focus.map_or(0, |i| (i + 1) % self.targets.len()));
+                None
+            }
+            Event::Enter if self.focus.is_some() => {
+                self.focus.and_then(|i| self.targets.get(i)).map(|t| t.1)
+            }
+            Event::Escape | Event::F(1) => Some(Open(Home)),
+            Event::F(2) => Some(Open(Storage)),
+            Event::F(3) => Some(Open(Assistant)),
+            Event::F(4) => Some(Open(Drivers)),
+            Event::F(9) => Some(Open(Power)),
+            Event::Key(c) if typing => {
+                self.focus = None;
+                self.notice.clear();
+                if self.page == Credential {
+                    if c.is_ascii_graphic() && self.key.len() < 4096 {
+                        self.key.push(c);
+                    }
+                } else if !c.is_control() && self.draft.len() + c.len_utf8() <= 500 {
+                    self.draft.push(c);
+                }
+                None
+            }
+            Event::Backspace if typing => {
+                if self.page == Credential {
+                    self.key.pop();
+                } else {
+                    self.draft.pop();
+                }
+                None
+            }
+            Event::Enter => match self.page {
+                Home | Reply => Some(Open(Assistant)),
+                Assistant => Some(Preview),
+                Credential => Some(SendKey),
+                _ => None,
+            },
+            Event::Up | Event::Left => Some(Scroll(-1)),
+            Event::Down | Event::Right => Some(Scroll(1)),
+            Event::Scroll(n) => Some(Scroll(n)),
+            Event::Key('s' | 'S') if self.page == Review => Some(Approve),
+            Event::Key('r' | 'R') if matches!(self.page, Home | Storage) => Some(Refresh),
+            Event::Key('d' | 'D') => Some(Open(Drivers)),
+            Event::Key('c' | 'C') if self.page == Drivers => Some(Renew),
+            Event::Key(c @ '1'..='9') if matches!(self.page, Home | Storage) => {
+                Some(Check((c as u8 - b'0') as usize))
+            }
+            _ => None,
+        }
+    }
+
+    fn report(&self, c: &Canvas) {
+        mark(&format!("KERNAID_NET state={}", self.net.0));
+        if self.work.is_some() {
+            return;
+        }
+        match self.page {
+            Page::Home => {
+                if let Some((Rect(x, y, w, h), _)) = self
+                    .targets
+                    .iter()
+                    .find(|t| t.1 == Action::Open(Page::Drivers))
+                {
+                    mark(&format!(
+                        "KERNAID_GUI_TARGET x={} y={} width={} height={}",
+                        c.px(x + w / 2),
+                        c.px(y + h / 2),
+                        c.width,
+                        c.height
+                    ));
+                }
+                if let Some(s) = &self.snapshot {
+                    mark(&format!(
+                        "KERNAID_GUI_READY mode={} secure={} choices={}",
+                        self.machine.mode,
+                        self.machine.secure,
+                        s.choices.len()
+                    ));
+                } else {
+                    mark("KERNAID_GUI_INVENTORY_UNAVAILABLE");
+                }
+            }
+            Page::Drivers => mark("KERNAID_GUI_DRIVERS"),
+            Page::Assistant => mark("KERNAID_AI_PREVIEW"),
+            Page::Review => mark("KERNAID_AI_CONFIRM"),
+            Page::Storage => mark("KERNAID_GUI_STORAGE"),
+            _ => {}
+        }
+    }
+}
+
+pub(super) fn run() -> io::Result<ExitCode> {
+    let mut canvas = Canvas::open()?;
+    let mut input = Input::new(canvas.width, canvas.height);
+    let mut app = App::new();
+    app.refresh();
+    let mut redraw = true;
+    let mut first = true;
+    let mut last_tick = Instant::now();
+    let mut last_keyboard = Instant::now();
+    loop {
+        let mut moved = false;
+        let mut report = false;
+        if app.complete() {
+            redraw = true;
+            report = true;
+        }
+        if last_tick.elapsed() >= Duration::from_millis(500) {
+            let net = network::current();
+            if app.net != net {
+                app.net = net;
+                redraw = true;
+                report = true;
+            }
+            if app.page == Page::Drivers || app.work.is_some() {
+                redraw = true;
+            }
+            last_tick = Instant::now();
+        }
+        for event in input.poll() {
+            if let Event::Move(x, y) = event {
+                let prev = app.mouse.and_then(|p| app.hit(canvas.logical(p.0, p.1)));
+                app.mouse = Some((x, y));
+                moved = true;
+                redraw |= prev != app.hit(canvas.logical(x, y));
+                continue;
+            }
+            let event = if let Event::Click(x, y) = event {
+                let (x, y) = canvas.logical(x, y);
+                Event::Click(x, y)
+            } else {
+                event
+            };
+            let old = app.page;
+            if let Some(a) = app.event(event) {
+                if let Some(exit) = app.act(a) {
+                    return Ok(ExitCode::from(exit));
+                }
+                report = true;
+            }
+            redraw = true;
+            // Do not replay clicks or keystrokes against newly revealed
+            // controls before the operator has seen the confirmation page.
+            if app.page != old || app.work.is_some() {
+                break;
+            }
+        }
+        if input.has_keyboard() {
+            last_keyboard = Instant::now();
+        }
+        if last_keyboard.elapsed() > Duration::from_secs(10) && app.mouse.is_none() {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        if redraw || moved {
+            if redraw {
+                view::draw(&mut canvas, &mut app);
+            }
+            canvas.present(redraw, app.mouse)?;
+            if first {
+                fs::write("/run/gui.ready", b"")?;
+                first = false;
+                report = true;
+            }
+            if report {
+                if matches!(app.page, Page::Review | Page::Power) {
+                    // A second click from the previous page must not be a
+                    // send, shutdown or restart confirmation.
+                    app.allow_click_after = Instant::now() + Duration::from_millis(450);
+                }
+                app.report(&canvas);
+            }
+            redraw = false;
+        }
+        thread::sleep(Duration::from_millis(16));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pending() -> App {
+        let mut a = App::new();
+        a.question = Some(Question {
+            summary: "CPU".into(),
+            prior: String::new(),
+            symptom: "avvio".into(),
+            available: vec![],
+        });
+        a.open(Page::Review);
+        a
+    }
+
+    #[test]
+    fn leaving_preview_discards_the_question_and_enter_does_not_send() {
+        let mut a = pending();
+        assert!(a.event(Event::Enter).is_none());
+        assert!(a.question.is_some());
+        let cancel = a.event(Event::Escape).expect("cancel");
+        a.act(cancel);
+        assert!(a.page == Page::Home && a.question.is_none());
+        a.act(Action::Approve);
+        assert!(a.work.is_none());
+    }
+
+    #[test]
+    fn double_click_cannot_approve_a_new_dialog() {
+        let mut a = pending();
+        a.targets.push((Rect(10, 10, 40, 40), Action::Approve));
+        a.allow_click_after = Instant::now() + Duration::from_secs(2);
+        assert!(a.event(Event::Click(20, 20)).is_none());
+        assert!(a.event(Event::Key('s')) == Some(Action::Approve));
+    }
+
+    #[test]
+    fn typing_never_activates_shortcuts_or_selects_a_volume() {
+        let mut a = App::new();
+        a.open(Page::Assistant);
+        for ch in "1 disco da controllare".chars() {
+            assert!(a.event(Event::Key(ch)).is_none());
+        }
+        assert_eq!(a.draft, "1 disco da controllare");
+        for _ in 0..500 {
+            a.event(Event::Key('è'));
+        }
+        assert!(a.draft.len() <= 500);
+        assert!(a.event(Event::Enter) == Some(Action::Preview));
+        assert!(a.event(Event::F(10)) == Some(Action::Console));
+    }
+
+    #[test]
+    fn changed_storage_invalidates_previous_advice_and_checks() {
+        let mut a = pending();
+        a.results.insert("1".into(), "prior".into());
+        a.prior = "avvio".into();
+        a.clear_scan();
+        assert!(a.prior.is_empty() && a.results.is_empty() && a.question.is_none());
+        a.check(1);
+        assert!(a.work.is_none());
+    }
+}

@@ -1,4 +1,4 @@
-"""Fault-inject before console startup. Run after building the release binary.
+"""Fault-inject before graphical or console startup. Run after building the release binary.
 
 Only a fresh RAM filesystem and the locked kernel are used. There is no
 attached disk, adapter, credential, service or host filesystem in the VM.
@@ -45,7 +45,7 @@ exec /bin/busybox sleep 120
 @unittest.skipUnless(QEMU and APP.is_file() and (CACHE / "mini.iso").is_file(),
                      "needs QEMU and local Rescue Core build")
 class BootTests(unittest.TestCase):
-    def exercise(self, disk_stall):
+    def exercise(self, disk_stall, graphical=False):
         build, smoke = load("build"), load("smoke")
         files = {
             "usr/bin/busybox": SHIM,
@@ -58,6 +58,14 @@ class BootTests(unittest.TestCase):
         }
         for name in ("init", "dhcp", "net-up"):
             files[name] = (CORE / name).read_text().encode()
+        if graphical:
+            # Use the release input stack and fonts, without importing an ISO.
+            packed = build.collect({name: build.fetch(CACHE, name) for name in build.LOCK})
+            files["modules/input"] = packed["modules/input"]
+            for path in files["modules/input"].decode().splitlines():
+                files[path[1:]] = packed[path[1:]]
+            for path in build.UI_FONTS:
+                files[path] = packed[path]
         with build.payload(build.fetch(CACHE, "busybox-static")) as deb:
             for entry in deb:
                 if entry.name.removeprefix("./") == "usr/bin/busybox":
@@ -78,24 +86,28 @@ class BootTests(unittest.TestCase):
                    "-qmp", "stdio", "-serial", "file:serial.log", "-monitor", "none",
                    "-no-reboot", "-kernel", "linux", "-initrd", "initrd.gz",
                    "-append", "console=tty0 quiet panic=1"]
+            if graphical:
+                cmd[-1] += " kernaid.gui vga=0x318"
             with subprocess.Popen(cmd, cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as guest:
                 try:
                     monitor = smoke.Monitor(guest, work, time.monotonic() + 40)
                     monitor.wait_for("INJECTED_NET_STALL")
+                    ui = "KERNAID_GUI" if graphical else "KERNAID_CORE"
                     if disk_stall:
                         monitor.wait_for("INJECTED_DISK_STALL")
-                        ready = "KERNAID_CORE_INVENTORY_UNAVAILABLE"
+                        ready = ui + "_INVENTORY_UNAVAILABLE"
                     else:
-                        ready = "KERNAID_CORE_READY mode=bios secure=n/a choices=0"
+                        ready = ui + "_READY mode=bios secure=n/a choices=0"
                     monitor.wait_for(ready)
-                    monitor.type_line("d")
-                    monitor.wait_for("KERNAID_DRIVERS")
+                    press = monitor.key if graphical else monitor.type_line
+                    press("d")
+                    monitor.wait_for("KERNAID_GUI_DRIVERS" if graphical else "KERNAID_DRIVERS")
                     offset = serial.stat().st_size
-                    monitor.type_line("")
+                    press("esc" if graphical else "")
                     monitor.wait_for(ready, offset)
                     if disk_stall:
                         offset = serial.stat().st_size
-                        monitor.type_line("r")
+                        press("r")
                         monitor.wait_for(ready, offset)
                         self.assertEqual(serial.read_bytes().count(b"INJECTED_DISK_STALL"), 1)
                     monitor.command("quit")
@@ -110,3 +122,6 @@ class BootTests(unittest.TestCase):
 
     def test_suspended_network_and_disk_workers(self):
         self.exercise(True)
+
+    def test_graphics_with_suspended_network_and_disk_workers(self):
+        self.exercise(True, graphical=True)

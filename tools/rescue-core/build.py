@@ -22,7 +22,7 @@ REPO = HERE.parents[1]
 LOCK = json.loads((HERE / "debian.lock.json").read_text())
 TARGET = "x86_64-unknown-linux-musl"
 APP = "kernaid-rescue-core"
-RELEASE = "0.1.0-rc.2"
+RELEASE = "0.1.0-rc.3"
 BASE = "https://deb.debian.org/debian/"
 PROGRAMS = {
     "usr/bin/busybox", "usr/bin/lsblk", "usr/sbin/smartctl", "usr/sbin/nvme",
@@ -31,11 +31,12 @@ PROGRAMS = {
 # No disk filesystem drivers, swap activation, array assembly or automounters.
 # Kernel-built-in modules need no explicit insmod.
 INPUT = """
-efivarfs virtio_pci virtio_input
+evdev efivarfs virtio_pci virtio_input
 xhci_pci ehci_pci ohci_pci uhci_hcd hid_generic usbhid hid_apple hid_microsoft
 hid_logitech_hidpp hid_logitech_dj hid_logitech hid_lenovo hid_cherry hid_asus
 hid_chicony hid_ite hid_corsair intel_lpss_pci intel_lpss_acpi
 i2c_hid_acpi i2c_designware_platform hyperv_keyboard hid_hyperv
+psmouse hid_multitouch elan_i2c synaptics_i2c appletouch bcm5974 hid_magicmouse
 """.split()
 STORAGE = """
 sd_mod virtio_blk virtio_scsi vmd nvme ahci ata_piix usb_storage uas
@@ -46,6 +47,9 @@ mptsas mptspi sym53c8xx megaraid_mbox xen_blkfront
 """.split()
 NETWORK = (HERE / "net-drivers").read_text().split()
 GROUPS = {"input": INPUT, "storage": STORAGE, "net": NETWORK}
+UI_FONTS = {"usr/share/fonts/opentype/inter/Inter-Regular.otf",
+            "usr/share/fonts/opentype/inter/Inter-SemiBold.otf",
+            "usr/share/doc/fonts-inter/copyright"}
 
 
 def digest(data):
@@ -95,7 +99,7 @@ def collect(inputs):
             for item in tar:
                 path = item.name.removeprefix("./")
                 name = Path(path).name
-                if path in PROGRAMS and item.isfile():
+                if path in PROGRAMS | UI_FONTS and item.isfile():
                     files[path] = tar.extractfile(item).read()
                 elif path.endswith(".ko.xz"):
                     modules[name[:-6].replace("-", "_")] = tar.extractfile(item).read()
@@ -112,8 +116,9 @@ def collect(inputs):
                         links[name] = Path(item.linkname).name
                     elif item.isfile():
                         libs[name] = tar.extractfile(item).read()
-    if not PROGRAMS.issubset(files):
-        raise ValueError(f"missing tools: {PROGRAMS - set(files)}")
+    missing = (PROGRAMS | UI_FONTS) - set(files)
+    if missing:
+        raise ValueError(f"missing tools or fonts: {missing}")
     todo = ["ld-linux-x86-64.so.2"]
     for program in sorted(PROGRAMS):
         todo.extend(dependencies(files[program]))
@@ -204,14 +209,17 @@ def remaster(template, initrd, lab=False):
     bios = f"menu title KernAid Rescue {edition} {RELEASE}   |   BIOS\n"
     efi = "set timeout=4\nset default=0\nset color_highlight=black/cyan\n"
     for entry, title, extra in [
-        ("start", "Diagnosi assistita", ""),
-        ("nonet", "Emergenza - salta i driver di rete", "kernaid.nonet"),
-        ("safe", "Video compatibile e attesa USB", "nomodeset kernaid.wait"),
+        ("start", "KernAid grafico" if not lab else "Laboratorio in RAM", "kernaid.gui" if not lab else ""),
+        ("nonet", "Emergenza - testo senza rete", "kernaid.nonet"),
+        ("text", "Console testuale con rete", ""),
+        ("safe", "Testo - video compatibile e attesa USB", "nomodeset kernaid.wait"),
         ("trace", "Avvio dettagliato", "ignore_loglevel"),
     ]:
         args = f"{params} {extra}".strip()
-        bios += f"label {entry}\n menu label {title}\n kernel linux\n append initrd=initrd.gz {args}\n"
-        efi += f"menuentry 'KernAid {edition} {RELEASE} | {title}' {{\n linux /linux {args}\n initrd /initrd.gz\n}}\n"
+        vga = " vga=0x318" if extra == "kernaid.gui" else ""
+        gfx = " set gfxpayload=keep\n" if extra == "kernaid.gui" else ""
+        bios += f"label {entry}\n menu label {title}\n kernel linux\n append initrd=initrd.gz {args}{vga}\n"
+        efi += f"menuentry 'KernAid {edition} {RELEASE} | {title}' {{\n{gfx} linux /linux {args}\n initrd /initrd.gz\n}}\n"
     replace("/initrd.gz", initrd, b"\0")
     replace("/boot/grub/grub.cfg", efi.encode())
     replace("/isolinux.cfg", b"ui vesamenu.c32\nprompt 0\ntimeout 40\nontimeout start\ninclude menu.cfg\n")

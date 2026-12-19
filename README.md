@@ -1,9 +1,10 @@
 # KernAid
 
-**15 December 2026 · [Rescue AI 0.1.0-rc.2](docs/RESCUE_AI_RC2.md)** is a
-private test of the x86-64 RAM console. The console starts independently of
-Ethernet drivers and DHCP. It combines local read-only evidence with a
-user-approved Gemrouter consultation. The legacy desktop profile,
+**19 December 2026 · [Rescue AI 0.1.0-rc.3](docs/RESCUE_AI_RC3.md)** is a
+private x86-64 test image with a graphical dashboard running in RAM. Press
+F10 for the text console or select offline emergency mode at boot. Both
+interfaces collect read-only evidence independently of Ethernet and DHCP.
+Sending a summary to Gemrouter requires local approval. The legacy desktop profile,
 signed Vault and trusted device catalogs have separate qualification paths.
 No release or customer-device repair is authorized by this test.
 

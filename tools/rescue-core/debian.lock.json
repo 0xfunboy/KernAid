@@ -27,6 +27,10 @@
     "Filename": "pool/non-free-firmware/f/firmware-nonfree/firmware-realtek_20250410-2_all.deb",
     "SHA256": "925755a9b0891c7dc39bbb73d28ab8f7193d37303b5022e8bc9d458b9b4aaa4e"
   },
+  "fonts-inter": {
+    "Filename": "pool/main/f/fonts-inter/fonts-inter_4.1+ds-1_all.deb",
+    "SHA256": "a4dbb3dc2f8b012a881cd2be5b39e14b779a69dc9c1688eb15a8ea13f33fcb96"
+  },
   "libblkid1": {
     "Filename": "pool/main/u/util-linux/libblkid1_2.41.5-0+deb13u1_amd64.deb",
     "SHA256": "81535f3c2c0efc732965907c8749103a0a26377c761622c9ce39b4c92dcde52f"

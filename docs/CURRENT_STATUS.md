@@ -1,11 +1,13 @@
 # KernAid current status
 
-Last updated: 15 December 2026
+Last updated: 19 December 2026
 
-See [Rescue AI RC2](RESCUE_AI_RC2.md) for the current RAM console, boot
-tests, Ethernet recovery and pending physical checks. [RC1](RESCUE_AI_RC1.md)
-records the earlier live provider test. Earlier reports below refer to
-different images. Their coverage and checksums do not apply to RC2.
+See [Rescue AI RC3](RESCUE_AI_RC3.md) for the graphical boot, emergency
+console, 16 private-image QEMU runs and outstanding physical checks.
+[RC2](RESCUE_AI_RC2.md) covers the independent Ethernet startup retained
+in RC3. [RC1](RESCUE_AI_RC1.md) records the earlier live provider test.
+Earlier reports below refer to different images. Their coverage and
+checksums do not apply to RC3.
 
 ## Historical reports through 20 September 2026
 

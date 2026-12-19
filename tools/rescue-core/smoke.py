@@ -83,6 +83,8 @@ class Monitor:
             log = serial.read_bytes()[offset:]
             if b"KERNAID_AI_UNAVAILABLE" in log or b"KERNAID_LAB_FAILED" in log:
                 raise TimeoutError("guest reported a failed check")
+            if marker.startswith("KERNAID_GUI_") and b"KERNAID_CORE_READY" in log:
+                raise TimeoutError("guest dropped to the console before " + marker)
             if marker.encode() in log:
                 return log
             time.sleep(0.2)
@@ -91,15 +93,46 @@ class Monitor:
 
     def screenshot(self, folder, name):
         self.command("screendump", filename="screen.ppm")
-        with (folder / (name + ".ppm")).open("xb") as output:
-            output.write((self.work / "screen.ppm").read_bytes())
+        frame = (self.work / "screen.ppm").read_bytes()
+        if folder:
+            with (folder / (name + ".ppm")).open("xb") as output:
+                output.write(frame)
+        return frame
+
+    def key(self, key):
+        self.command("send-key", keys=[{"type": "qcode", "data": "spc" if key == " " else key}],
+                     **{"hold-time": 45})
+        time.sleep(0.13)
 
     def type_line(self, text):
         for key in [*text, "ret"]:
-            self.command("send-key", keys=[{"type": "qcode", "data": "spc" if key == " " else key}], **{"hold-time": 45})
+            self.key(key)
+
+    def click_drivers(self, initial, width, height):
+        # Derive the target from the actual layout, which scales with the
+        # firmware framebuffer. Only bounded numeric coordinates enter QMP.
+        match = re.search(rb"KERNAID_GUI_TARGET x=(\d+) y=(\d+) width=(\d+) height=(\d+)\r?\n",
+                          initial)
+        if not match:
+            raise RuntimeError("no pointer target for the driver view")
+        x, y, w, h = map(int, match.groups())
+        if (w, h) != (width, height) or not (0 < x < w and 0 < y < h):
+            raise RuntimeError("invalid driver view target or screen dimensions")
+        # Force reports for both axes even when the tablet started at one
+        # of the requested coordinates. Send a distinct click and release.
+        for px, py in [(1, 1), (x * 32767 // (w - 1), y * 32767 // (h - 1))]:
+            self.command("input-send-event", events=[
+                {"type": "abs", "data": {"axis": "x", "value": px}},
+                {"type": "abs", "data": {"axis": "y", "value": py}},
+            ])
+            time.sleep(0.13)
+        for down in (True, False):
+            self.command("input-send-event", events=[
+                {"type": "btn", "data": {"button": "left", "down": down}},
+            ])
             time.sleep(0.13)
 
-    def choose_nonet(self, mode):
+    def choose_entry(self, mode, index):
         # Wait for the actual boot menus, not a host-dependent POST delay.
         # BIOS vesamenu uses a full-screen background. GRUB highlights in cyan.
         while time.monotonic() < self.deadline:
@@ -111,10 +144,10 @@ class Monitor:
                 visible = any(bytes((0, c, c)) * 20 in pixels for c in (152, 168, 170, 255))
             if visible:
                 time.sleep(0.25)
-                self.type_line(["down"])
+                self.type_line(["down"] * index)
                 return
             time.sleep(0.2)
-        raise TimeoutError("boot menu unavailable for kernaid.nonet")
+        raise TimeoutError(f"boot menu unavailable for entry {index + 1}")
 
 
 def network_devices(args):
@@ -138,16 +171,11 @@ def network_devices(args):
     return cmd
 
 
-def check_network(monitor, scenario, model, ready, started):
-    """Prove keyboard response, then check live updates without forcing redraws."""
+def check_link(monitor, scenario, model, started, offset):
+    """Observe initial state and live updates without forcing redraws."""
     expected = {"none": "no-device", "nonet": "disabled", "unplugged": "no-link",
                 "isolated": "no-lease"}.get(scenario, "ready")
     serial = monitor.work / "serial.log"
-    offset = serial.stat().st_size
-    before = time.monotonic()
-    monitor.type_line("n")
-    monitor.wait_for(ready, offset)
-    latency = time.monotonic() - before
     transitions = []
 
     def observe(state, offset):
@@ -169,12 +197,102 @@ def check_network(monitor, scenario, model, ready, started):
             offset = serial.stat().st_size
             monitor.command("set_link", name="lan", up=up)
             observe(state, offset)
+    return "states=" + ",".join(transitions)
+
+
+def check_network(monitor, scenario, model, ready, started):
+    serial = monitor.work / "serial.log"
+    offset = serial.stat().st_size
+    before = time.monotonic()
+    monitor.type_line("n")
+    monitor.wait_for(ready, offset)
+    latency = time.monotonic() - before
+    states = check_link(monitor, scenario, model, started, offset)
     offset = serial.stat().st_size
     monitor.type_line("d")
     monitor.wait_for("KERNAID_DRIVERS", offset)
     monitor.type_line("")
     monitor.wait_for(ready, offset)
-    return f"input={latency:.2f}s states={','.join(transitions)} drivers=opened"
+    return f"input={latency:.2f}s {states} drivers=opened"
+
+
+def check_gui(monitor, args, name, initial, ready, started):
+    # Validate the actual QEMU framebuffer even if no screenshot was requested.
+    # A serial marker alone would miss a blank display or a text-only console.
+    time.sleep(0.35)
+    frame = monitor.screenshot(args.screenshot_dir, name + "-dashboard")
+    header = re.match(rb"P6\s+(\d+)\s+(\d+)\s+255\s", frame)
+    if not header:
+        raise RuntimeError("invalid QEMU framebuffer header")
+    width, height = map(int, header.groups())
+    pixels = memoryview(frame)[header.end():]
+    if len(pixels) != 3 * width * height or min(width, height) < 2:
+        raise RuntimeError("invalid QEMU framebuffer dimensions")
+    if len({bytes(pixels[i:i+3]) for i in range(0, len(pixels), 3 * 37)}) < 32:
+        raise RuntimeError("blank or text-only framebuffer")
+    result = f" gui={width}x{height}"
+    if args.network:
+        result += " " + check_link(monitor, args.network, args.nic_model, started, 0)
+    serial = monitor.work / "serial.log"
+    offset = serial.stat().st_size
+    if args.gui_mouse:
+        monitor.click_drivers(initial, width, height)
+    else:
+        monitor.key("d")
+    monitor.wait_for("KERNAID_GUI_DRIVERS", offset)
+    time.sleep(0.35)
+    if frame == monitor.screenshot(args.screenshot_dir, name + "-drivers"):
+        raise RuntimeError("driver view did not repaint")
+    offset = serial.stat().st_size
+    monitor.key("esc")
+    monitor.wait_for(ready, offset)
+    return result + (" drivers=mouse" if args.gui_mouse else " drivers=keyboard")
+
+
+def check_ai(monitor, args, name, initial, ready):
+    if args.gui or b"KERNAID_NET state=" in initial:
+        monitor.wait_for("KERNAID_NET state=ready")
+    else:
+        time.sleep(2)  # RC1 has no lease marker.
+    monitor.key("ret")
+    monitor.wait_for("KERNAID_AI_PREVIEW")
+    monitor.type_line("il pc non si avvia")
+    monitor.wait_for("KERNAID_AI_CONFIRM")
+    if args.gui and args.screenshot_dir:
+        time.sleep(0.35)
+        monitor.screenshot(args.screenshot_dir, name + "-preview")
+    if args.live_ai:
+        if args.gui:
+            monitor.key("s")
+        else:
+            monitor.type_line("s")
+        monitor.wait_for("KERNAID_AI_ANSWER_OK")
+        return " llm=live-answer"
+    offset = (monitor.work / "serial.log").stat().st_size
+    if args.gui:
+        monitor.key("esc")
+    else:
+        monitor.type_line("n")
+    monitor.wait_for(ready, offset)
+    return " ai=preview-cancelled"
+
+
+def check_fallback(monitor, console, graphical):
+    serial = monitor.work / "serial.log"
+    if graphical:
+        offset = serial.stat().st_size
+        monitor.key("f10")
+        if b"KERNAID_GUI_UNAVAILABLE" in monitor.wait_for(console, offset):
+            raise RuntimeError("GUI failed during F10 handoff")
+    else:
+        log = serial.read_bytes()
+        if b"KERNAID_GUI_UNAVAILABLE" not in log or b"KERNAID_GUI_READY" in log:
+            raise RuntimeError("no proof of automatic GUI fallback without VGA")
+    # Verify a fresh console response, including restored keyboard mode.
+    offset = serial.stat().st_size
+    monitor.type_line("n")
+    monitor.wait_for(console, offset)
+    return " fallback=f10" if graphical else " fallback=no-vga"
 
 
 def command_line(args, mode, media, work):
@@ -183,6 +301,8 @@ def command_line(args, mode, media, work):
         "-display", "none", "-serial", "file:serial.log", "-monitor", "none",
         "-qmp", "stdio", "-no-reboot", "-boot", "strict=on",
     ]
+    if args.auto_fallback:
+        cmd += ["-vga", "none"]
     if mode == "bios" and args.usb_keyboard:
         cmd += ["-machine", "pc,i8042=off"]
     if mode != "bios":
@@ -201,13 +321,15 @@ def command_line(args, mode, media, work):
     image = "if=none,id=boot,format=raw,readonly=on,file=rescue.iso"
     if media == "cd":
         cmd += ["-drive", image + ",media=cdrom", "-device", "ide-cd,drive=boot,bootindex=1"]
-        if args.nic_model == "usb-net" or args.usb_keyboard:
+        if args.nic_model == "usb-net" or args.usb_keyboard or args.gui_mouse:
             cmd += ["-device", "qemu-xhci"]
     else:
         cmd += ["-drive", image, "-device", "qemu-xhci",
                 "-device", "usb-storage,drive=boot,bootindex=1"]
     if args.usb_keyboard:
         cmd += ["-device", "usb-kbd"]
+    if args.gui_mouse:
+        cmd += ["-device", "usb-tablet"]
     cmd += network_devices(args)
     if args.fixture:
         controller = {"nvme": "nvme,serial=KA-TEST", "virtio": "virtio-blk-pci",
@@ -221,50 +343,65 @@ def command_line(args, mode, media, work):
 
 def run_guest(args, mode, media, work):
     name = f"{mode}-{media}"
+    if args.gui:
+        name += "-gui"
     if args.network:
         name += f"-{args.network}-{args.nic_model}"
     cmd = command_line(args, mode, media, work)
-    (work / "serial.log").touch()
+    serial = work / "serial.log"
+    serial.touch()
     started = time.monotonic()
     deadline = started + args.timeout
     monitor = None
     with subprocess.Popen(cmd, cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as guest:
         try:
             monitor = Monitor(guest, work, deadline)
-            if args.network == "nonet":
-                monitor.choose_nonet(mode)
             if args.network == "unplugged":
                 monitor.command("set_link", name="lan", up=False)
+            if args.network == "nonet":
+                monitor.choose_entry(mode, 1)
+            elif not (args.gui or args.rc2 or args.auto_fallback):
+                monitor.choose_entry(mode, 2)
             firmware = "bios" if mode == "bios" else "uefi"
             suffix = " secure=1" if mode == "secure" else ""
-            ready = f"KERNAID_CORE_READY mode={firmware}{suffix}"
+            console = f"KERNAID_CORE_READY mode={firmware}{suffix}"
+            ready = f"KERNAID_GUI_READY mode={firmware}{suffix}" if args.gui else console
             initial = monitor.wait_for(ready)
+            if not (args.gui or args.auto_fallback) and b"KERNAID_GUI_" in initial:
+                raise RuntimeError("direct console boot unexpectedly attempted graphics")
             metrics = f"boot={time.monotonic() - started:.1f}s"
             if args.network:
                 metrics += f" network={args.network}"
                 if args.network != "none":
                     metrics += f" nic={args.nic_model}"
+            if args.gui:
+                metrics += check_gui(monitor, args, name, initial, ready, started)
+            elif args.network:
                 metrics += " " + check_network(monitor, args.network, args.nic_model, ready, started)
             if args.fixture:
-                monitor.type_line("1")
-                monitor.wait_for(f"KERNAID_CORE_CHECK fs={args.fs} state={args.expect}")
+                if args.gui:
+                    offset = serial.stat().st_size
+                    monitor.key("f2")
+                    monitor.wait_for("KERNAID_GUI_STORAGE", offset)
+                    if args.screenshot_dir:
+                        time.sleep(0.35)
+                        monitor.screenshot(args.screenshot_dir, name + "-storage")
+                offset = serial.stat().st_size
+                if args.gui:
+                    monitor.key("1")
+                else:
+                    monitor.type_line("1")
+                checked = f"KERNAID_CORE_CHECK fs={args.fs} state={args.expect}"
+                report = monitor.wait_for(checked, offset)
+                if args.gui:
+                    monitor.wait_for(ready, offset + report.index(checked.encode()))
+                    if args.screenshot_dir:
+                        time.sleep(0.35)
+                        monitor.screenshot(args.screenshot_dir, name + "-result")
             if args.live_ai or args.preview_ai:
-                if b"KERNAID_NET state=" in initial:
-                    monitor.wait_for("KERNAID_NET state=ready")
-                else:
-                    time.sleep(2)  # RC1 has no lease marker.
-                monitor.type_line("")
-                monitor.wait_for("KERNAID_AI_PREVIEW")
-                monitor.type_line("il pc non si avvia")
-                monitor.wait_for("KERNAID_AI_CONFIRM")
-                if args.live_ai:
-                    monitor.type_line("s")
-                    monitor.wait_for("KERNAID_AI_ANSWER_OK")
-                else:
-                    offset = (work / "serial.log").stat().st_size
-                    monitor.type_line("n")
-                    monitor.wait_for(ready, offset)
-                    metrics += " ai=preview-cancelled"
+                metrics += check_ai(monitor, args, name, initial, ready)
+            if args.gui or args.auto_fallback:
+                metrics += check_fallback(monitor, console, args.gui)
             if args.lab:
                 monitor.type_line("l")
                 monitor.wait_for("KERNAID_LAB_PREVIEW")
@@ -277,13 +414,13 @@ def run_guest(args, mode, media, work):
                          if r.get("device") == "fixture"]
                 if len(stats) != 1 or stats[0]["rd_bytes"] == 0 or stats[0]["wr_bytes"] != 0:
                     raise RuntimeError("fixture must be read with zero writes")
-            if args.screenshot_dir:
+            if args.screenshot_dir and not args.auto_fallback:
                 time.sleep(0.4)
-                monitor.screenshot(args.screenshot_dir, name)
+                monitor.screenshot(args.screenshot_dir, name + "-console" if args.gui else name)
             monitor.command("quit")
             guest.wait(timeout=5)
         except TimeoutError:
-            if args.screenshot_dir and monitor and guest.poll() is None:
+            if args.screenshot_dir and not args.auto_fallback and monitor and guest.poll() is None:
                 monitor.deadline = time.monotonic() + 5
                 try:
                     monitor.screenshot(args.screenshot_dir, name + "-timeout")
@@ -327,8 +464,6 @@ def run_case(args, mode, media):
         result += " lab=backup+repair+rollback"
     if args.usb_keyboard:
         result += " keyboard=usb-only"
-    if args.live_ai:
-        result += " llm=live-answer"
     print(result, flush=True)
 
 
@@ -341,6 +476,10 @@ def main():
     parser.add_argument("--media", choices=["cd", "usb", "all"], default="all")
     parser.add_argument("--fixture", type=Path, help="disposable local disk image")
     parser.add_argument("--lab", action="store_true", help="exercise the separate fixture lab")
+    parser.add_argument("--gui", action="store_true", help="test the default graphical boot and F10 console fallback")
+    parser.add_argument("--gui-mouse", action="store_true", help="click a graphical control with a USB tablet (implies --gui)")
+    parser.add_argument("--auto-fallback", action="store_true", help="boot without a VGA card and verify the automatic console fallback")
+    parser.add_argument("--rc2", action="store_true", help="use a legacy image whose default boot is the console")
     parser.add_argument("--usb-keyboard", action="store_true", help="disable PS/2, use only a USB keyboard")
     parser.add_argument("--preview-ai", action="store_true", help="exercise the AI preview and decline transmission")
     parser.add_argument("--live-ai", action="store_true", help="opt into one real Gemrouter call using ONLY a synthetic VM fixture and a private test image")
@@ -354,6 +493,11 @@ def main():
     parser.add_argument("--memory", type=int, default=512, help="RAM in MiB")
     parser.add_argument("--screenshot-dir", type=Path, help="save PPM files outside the checkout")
     args = parser.parse_args()
+    args.gui = args.gui or args.gui_mouse
+    if args.gui and (args.rc2 or args.network == "nonet" or args.lab):
+        parser.error("--gui requires the standard RC3 boot. The emergency, lab and RC2 tests use the console")
+    if args.auto_fallback and (args.gui or args.rc2 or args.network == "nonet" or args.lab):
+        parser.error("--auto-fallback requires RC3 default boot without a GUI or legacy menu override")
     if args.network == "unplugged" and args.nic_model == "usb-net":
         parser.error("USB Ethernet does not report simulated cable loss. Use --network replug")
     if args.preview_ai and (args.live_ai or args.network not in ("dhcp", "replug", "failover")):

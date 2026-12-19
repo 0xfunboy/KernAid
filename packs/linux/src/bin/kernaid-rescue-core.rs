@@ -20,6 +20,8 @@ use std::{
 mod assistant;
 #[path = "core/drivers.rs"]
 mod drivers;
+#[path = "core/gui/mod.rs"]
+mod gui;
 #[path = "core/network.rs"]
 mod network;
 #[path = "core/probes.rs"]
@@ -38,7 +40,7 @@ struct List {
     blockdevices: Vec<Device>,
 }
 
-#[derive(Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 struct Device {
     name: String,
     #[serde(rename = "type")]
@@ -354,14 +356,14 @@ fn scan() -> Option<(Vec<Device>, storage_health::StorageHealthSnapshot)> {
     (inventory()? == disks).then_some((disks, health))
 }
 
-fn main() -> ExitCode {
-    let mut args = std::env::args().skip(1);
-    if let Some(action) = args.next() {
-        return match (action.as_str(), args.next(), args.next()) {
-            ("--drivers", Some(group), None) => drivers::run(&group),
-            _ => ExitCode::FAILURE,
-        };
-    }
+struct Machine {
+    mode: &'static str,
+    secure: &'static str,
+    cpu: String,
+    ram: String,
+}
+
+fn machine() -> Machine {
     let (mode, secure) = probes::Probes::default()
         .run(Duration::from_secs(1), boot)
         .unwrap_or(("n.d.", "?"));
@@ -378,6 +380,68 @@ fn main() -> ExitCode {
         .total_bytes
         .map(|n| format!("{} MiB", n / 1048576))
         .unwrap_or_else(|| "n.d.".into());
+    Machine {
+        mode,
+        secure,
+        cpu,
+        ram,
+    }
+}
+
+type Results = std::collections::BTreeMap<String, String>;
+
+fn evidence(
+    system: &str,
+    lines: &[String],
+    choices: &[Selection],
+    results: &Results,
+) -> (String, Vec<usize>) {
+    let mut summary = system.to_owned();
+    for line in lines.iter().take(32) {
+        summary.push_str(line);
+        summary.push('\n');
+    }
+    if lines.len() > 32 {
+        summary.push_str("Inventario parziale.\n");
+    }
+    for result in results.values().take(16) {
+        summary.push_str(result);
+        summary.push('\n');
+    }
+    let available: Vec<_> = (1..=choices.len())
+        .filter(|n| {
+            !results.contains_key(&n.to_string()) && summary.contains(&format!("[{n}] Verifica"))
+        })
+        .collect();
+    summary.push_str(&format!(
+        "Controlli disponibili non eseguiti: {available:?}\n"
+    ));
+    (summary, available)
+}
+
+fn check_volume(selected: &Selection) -> FilesystemHealthState {
+    filesystem_health::collect_selected(&selected.reference, selected.fs, &selected.identity)
+        .map_or(FilesystemHealthState::Unsupported, |s| s.state)
+}
+
+fn main() -> ExitCode {
+    let mut args = std::env::args().skip(1);
+    if let Some(action) = args.next() {
+        return match (action.as_str(), args.next(), args.next()) {
+            ("--gui", None, None) => gui::run().unwrap_or(ExitCode::FAILURE),
+            ("--drivers", Some(group), None) => drivers::run(&group),
+            _ => ExitCode::FAILURE,
+        };
+    }
+    if std::path::Path::new("/run/gui.failed").is_file() {
+        mark("KERNAID_GUI_UNAVAILABLE");
+    }
+    let Machine {
+        mode,
+        secure,
+        cpu,
+        ram,
+    } = machine();
     let mut probes = probes::Probes::default();
     loop {
         println!("\nInventario e verifica SMART in corso (attesa massima 8 s)...");
@@ -408,7 +472,7 @@ fn main() -> ExitCode {
             "Nessun volume montato. Per i dati importanti lavora su una copia.".to_owned();
         loop {
             print!(
-                "\x1b[2J\x1b[H\x1b[1;36m  KernAid   /   Rescue AI   0.1.0-rc.2\x1b[0m      SOLA LETTURA\n\n"
+                "\x1b[2J\x1b[H\x1b[1;36m  KernAid   /   Rescue AI   0.1.0-rc.3\x1b[0m      SOLA LETTURA\n\n"
             );
             let net = network::current();
             network::show(net);
@@ -449,28 +513,12 @@ fn main() -> ExitCode {
                     if stable.is_some() && probes.run(SCAN_LIMIT, inventory).flatten() != stable {
                         break;
                     }
-                    let mut summary =
-                        format!("CPU {cpu}, RAM {ram}, boot {mode}, Secure Boot {secure}\n");
-                    for line in lines.iter().take(32) {
-                        summary.push_str(line);
-                        summary.push('\n');
-                    }
-                    if lines.len() > 32 {
-                        summary.push_str("Inventario parziale.\n");
-                    }
-                    for result in results.values().take(16) {
-                        summary.push_str(result);
-                        summary.push('\n');
-                    }
-                    let available: Vec<_> = (1..=choices.len())
-                        .filter(|n| {
-                            !results.contains_key(&n.to_string())
-                                && summary.contains(&format!("[{n}] Verifica"))
-                        })
-                        .collect();
-                    summary.push_str(&format!(
-                        "Controlli disponibili non eseguiti: {available:?}\n"
-                    ));
+                    let (summary, available) = evidence(
+                        &format!("CPU {cpu}, RAM {ram}, boot {mode}, Secure Boot {secure}\n"),
+                        &lines,
+                        &choices,
+                        &results,
+                    );
                     if let Err(error) = assistant::consult(&summary, &mut prior, &available) {
                         mark("KERNAID_AI_UNAVAILABLE");
                         println!("  {error}\n  Premi Invio per tornare alla diagnosi.");
@@ -520,14 +568,9 @@ fn main() -> ExitCode {
                         choice.fs
                     );
                     let selected = choice.clone();
-                    let Some(state) = probes.run(Duration::from_secs(35), move || {
-                        filesystem_health::collect_selected(
-                            &selected.reference,
-                            selected.fs,
-                            &selected.identity,
-                        )
-                        .map_or(FilesystemHealthState::Unsupported, |s| s.state)
-                    }) else {
+                    let Some(state) =
+                        probes.run(Duration::from_secs(35), move || check_volume(&selected))
+                    else {
                         break;
                     };
                     if probes.run(SCAN_LIMIT, inventory).flatten() != stable {

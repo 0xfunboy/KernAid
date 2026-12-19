@@ -43,6 +43,39 @@ else
     done
     $bb sleep 2
 fi
+# Graphics is an optional process. No graphics service or input daemon is
+# needed to enter the independent console. Keep typed keys out of the VT.
+case " $($bb cat /proc/cmdline) " in
+    *" kernaid.gui "*)
+        if $bb stty raw -echo min 0 time 0; then
+            printf '\033[?25l\033[9;0]'
+            "$core" --gui </dev/tty1 >/run/gui.log 2>&1 &
+            gui=$!
+            (
+                i=0
+                while [ "$i" -lt 20 ]; do
+                    [ -f /run/gui.ready ] && exit 0
+                    $bb sleep 1
+                    i=$((i + 1))
+                done
+                [ -f /run/gui.ready ] || kill -KILL "$gui" 2>/dev/null
+            ) &
+            wait "$gui"
+            result=$?
+            # Also disarm the short-lived guard after an early startup failure.
+            : >/run/gui.ready
+            $bb dd if=/dev/tty1 of=/dev/null bs=4096 count=4 2>/dev/null
+            $bb stty sane
+            printf '\033c\033[?25h\033[2J\033[H'
+            case "$result" in
+                20) $bb poweroff -f ;;
+                21) $bb reboot -f ;;
+                22) echo "Avvio della console testuale..." ;;
+                *) : >/run/gui.failed; echo "Grafica non disponibile. Avvio della console testuale..." ;;
+            esac
+        fi
+        ;;
+esac
 # No getty or shell on application failure. Reap children and allow a fresh scan.
 while :; do
     "$core"
