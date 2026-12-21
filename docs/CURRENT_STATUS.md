@@ -1,6 +1,22 @@
 # KernAid current status
 
-Last updated: 19 December 2026
+Last updated: 21 December 2026
+
+The [portable Windows agent](../apps/portable-windows/README.md) runs
+from a folder under the current user. The private test executable has
+SHA-256 `f8e708d734daf90020c691c1672ba73e41b81cc2c13765c84419c6ab343df331`.
+Nine local Windows collectors, cached driver lookup, the WPF case flow
+and packaged profile detection were exercised on one Windows host.
+The installed version was available for three direct hardware matches.
+A fourth cached offer had only a compatible ID. No live Windows Update
+search, package download or installation was performed.
+
+The live Gemrouter checks used synthetic observations. The driver case
+requested update history and event data and returned six valid references.
+The Windows Update error case used live Microsoft Learn search and returned
+five valid references. Earlier provider calls encountered HTTP 503. These
+results check the tool loop and reference resolution. Diagnostic accuracy,
+physical USB testing and production approval remain open.
 
 See [Rescue AI RC3](RESCUE_AI_RC3.md) for the graphical boot, emergency
 console, 16 private-image QEMU runs and outstanding physical checks.

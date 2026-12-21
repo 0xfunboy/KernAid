@@ -1,5 +1,10 @@
 # KernAid
 
+**21 December 2026 · [Portable Windows Agent](apps/portable-windows/README.md)**
+is available for private engineering tests on running x64 Windows systems.
+It combines local collectors, driver offer matching, an approved Gemrouter
+tool loop and optional Microsoft Learn search. It has no production writer.
+
 **19 December 2026 · [Rescue AI 0.1.0-rc.3](docs/RESCUE_AI_RC3.md)** is a
 private x86-64 test image with a graphical dashboard running in RAM. Press
 F10 for the text console or select offline emergency mode at boot. Both

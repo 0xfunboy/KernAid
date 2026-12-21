@@ -1,5 +1,6 @@
 /target/
 **/node_modules/
+**/Gemrouter.private
 **/dist/
 apps/desk/src-tauri/gen/schemas/
 apps/desk/src-tauri-rescue/gen/schemas/

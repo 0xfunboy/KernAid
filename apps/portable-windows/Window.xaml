@@ -1,0 +1,138 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="KernAid  ·  Assistente Windows" Width="1190" Height="802" MinWidth="890" MinHeight="608"
+        WindowStartupLocation="CenterScreen" Background="#F4F7FA" FontFamily="Segoe UI" FontSize="14"
+        Foreground="#172D43" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+  <Window.Resources>
+    <Style TargetType="Button">
+      <Setter Property="Background" Value="White"/>
+      <Setter Property="Foreground" Value="#19354C"/>
+      <Setter Property="BorderBrush" Value="#D8E3EB"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Padding" Value="14,9"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border Name="Surface" CornerRadius="9" Padding="{TemplateBinding Padding}"
+                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Background="{TemplateBinding Background}">
+              <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="#14AA9F"/></Trigger>
+              <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="Opacity" Value=".73"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Surface" Property="Opacity" Value=".47"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Nav" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="Transparent"/><Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="Foreground" Value="#D1E2ED"/><Setter Property="FontWeight" Value="Normal"/>
+      <Setter Property="Padding" Value="10,10"/><Setter Property="HorizontalContentAlignment" Value="Left"/>
+      <Setter Property="Margin" Value="0,1"/>
+      <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#1B3A50"/></Trigger></Style.Triggers>
+    </Style>
+    <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="#08786F"/><Setter Property="BorderBrush" Value="#08786F"/><Setter Property="Foreground" Value="White"/>
+    </Style>
+    <Style x:Key="Icon" TargetType="TextBlock">
+      <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/><Setter Property="FontSize" Value="16"/>
+      <Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="0,0,12,0"/>
+    </Style>
+    <Style x:Key="Cap" TargetType="TextBlock">
+      <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="11"/>
+      <Setter Property="Foreground" Value="#88A4B8"/><Setter Property="Margin" Value="11,20,0,7"/>
+    </Style>
+  </Window.Resources>
+  <Grid Background="#F4F7FA">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="222"/><ColumnDefinition/></Grid.ColumnDefinitions>
+    <Grid Background="#102338">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <StackPanel Margin="17,24,17,0">
+        <StackPanel Orientation="Horizontal" Margin="6,0,0,26">
+          <Border Width="38" Height="38" CornerRadius="12" Background="#65E6D0">
+            <Path Data="M0,13 L5,13 9,3 15,23 19,13 26,13" Stroke="#102338" StrokeThickness="2.5" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <TextBlock Text="KernAid" Foreground="#FFFFFF" FontSize="24" FontWeight="SemiBold" Margin="11,0,0,0" VerticalAlignment="Center"/>
+        </StackPanel>
+        <Button Name="New" Background="#21425A" BorderBrush="#355771" Foreground="White" HorizontalContentAlignment="Left">
+          <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE710;"/><TextBlock Text="Nuova diagnosi"/></StackPanel>
+        </Button>
+      </StackPanel>
+      <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="16,3,12,0">
+        <StackPanel Name="Menu">
+          <TextBlock Style="{StaticResource Cap}" Text="CONTROLLI RAPIDI"/>
+          <StackPanel Name="Shortcuts"/>
+          <TextBlock Style="{StaticResource Cap}" Text="STRUMENTI"/>
+          <Button Name="Guides" Style="{StaticResource Nav}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE8F1;"/><TextBlock Text="Guide tecniche"/></StackPanel></Button>
+          <Button Name="Export" Style="{StaticResource Nav}" IsEnabled="False"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE74E;"/><TextBlock Text="Salva rapporto"/></StackPanel></Button>
+        </StackPanel>
+      </ScrollViewer>
+      <StackPanel Grid.Row="2" Margin="16,12,16,15">
+        <Border Background="#294359" Height="1" Margin="6,0,6,9"/>
+        <Button Name="Profile" Style="{StaticResource Nav}" HorizontalContentAlignment="Stretch">
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition/><ColumnDefinition Width="18"/></Grid.ColumnDefinitions>
+            <Ellipse Name="Light" Width="9" Height="9" Fill="#61E7CB" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+            <StackPanel Grid.Column="1">
+              <TextBlock Name="ProfileLabel" Text="Gemrouter" FontWeight="SemiBold" Foreground="White"/>
+              <TextBlock Name="ProfileDetail" Text="Profilo privato" FontSize="12" Foreground="#A1BDCD" Margin="0,2,0,0"/>
+            </StackPanel>
+            <TextBlock Grid.Column="2" FontFamily="Segoe MDL2 Assets" Text="&#xE713;" VerticalAlignment="Center"/>
+          </Grid>
+        </Button>
+        <TextBlock Text="Windows  x64    /    0.1.0 preview" Foreground="#89A7BB" Margin="10,5,0,0" FontSize="11"/>
+      </StackPanel>
+    </Grid>
+    <Grid Grid.Column="1">
+      <Grid.RowDefinitions><RowDefinition Height="65"/><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <Border BorderBrush="#DDE5EC" BorderThickness="0,0,0,1" Background="White" Padding="26,0">
+        <DockPanel LastChildFill="True">
+          <Border DockPanel.Dock="Right" VerticalAlignment="Center" CornerRadius="14" Background="#E2F5EF" Padding="12,6">
+            <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE73E;" Margin="0,0,7,0" Foreground="#08756A" FontSize="14"/><TextBlock Foreground="#07665F" Text="Sola diagnosi" FontWeight="SemiBold" FontSize="12"/></StackPanel>
+          </Border>
+          <TextBlock Text="Assistente" FontWeight="SemiBold" FontSize="17" VerticalAlignment="Center"/>
+          <TextBlock Text="/" Foreground="#8AA1B5" Margin="12,0" VerticalAlignment="Center"/>
+          <TextBlock Name="Section" Text="Nuova diagnosi" Foreground="#5C7388" VerticalAlignment="Center"/>
+        </DockPanel>
+      </Border>
+      <ScrollViewer Name="Scroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="28,12,28,12">
+        <Grid MaxWidth="840">
+          <StackPanel Name="Welcome" MaxWidth="738" VerticalAlignment="Center" Margin="0,12,0,12">
+            <Border CornerRadius="16" Background="#D7F3ED" Width="61" Height="61" HorizontalAlignment="Center">
+              <Path Data="M0,16 L8,16 13,3 21,29 27,16 35,16" Stroke="#087C72" StrokeThickness="3" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <TextBlock Text="Cosa non funziona?" FontSize="32" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,14,0,6"/>
+            <TextBlock Text="Descrivi il problema o avvia un controllo su questo PC." Foreground="#516B80" FontSize="16" TextWrapping="Wrap" TextAlignment="Center"/>
+            <UniformGrid Name="Cards" Columns="2" Margin="0,26,0,0"/>
+            <TextBlock Text="Puoi verificare ogni risultato e confrontarlo dopo un intervento." Foreground="#627B8D" FontSize="13" TextAlignment="Center" Margin="0,14,0,0" TextWrapping="Wrap"/>
+          </StackPanel>
+          <StackPanel Name="Transcript" Visibility="Collapsed"/>
+        </Grid>
+      </ScrollViewer>
+      <StackPanel Grid.Row="2" Margin="30,0,30,7" MaxWidth="838">
+        <TextBlock Name="State" TextTrimming="CharacterEllipsis" Foreground="#126D68" FontSize="13" Margin="4,0,0,6" Visibility="Collapsed"/>
+        <ProgressBar Name="Busy" Height="3" Foreground="#0DA699" Visibility="Collapsed" IsIndeterminate="True"/>
+      </StackPanel>
+      <StackPanel Grid.Row="3" MaxWidth="895" Margin="26,0,26,0">
+        <Border Background="White" CornerRadius="15" BorderThickness="1" BorderBrush="#BCCFD9" Padding="15,12,11,10">
+          <Grid>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <TextBox Name="Prompt" FontSize="16" Padding="0" BorderThickness="0" Background="Transparent" Foreground="#153149" AcceptsReturn="True" TextWrapping="Wrap" MaxLength="1800" VerticalScrollBarVisibility="Auto" MinHeight="51" MaxHeight="110"/>
+            <TextBlock Name="Hint" Text="Es. «Verifica se ci sono driver da aggiornare»" IsHitTestVisible="False" FontSize="16" Margin="2,1,0,0" Foreground="#6C8294"/>
+            <DockPanel Grid.Row="1" LastChildFill="False" Margin="0,5,0,0">
+              <Button Name="Send" DockPanel.Dock="Right" Padding="19,9" Style="{StaticResource Primary}" IsDefault="False"><StackPanel Orientation="Horizontal"><TextBlock Name="SendText" Text="Analizza"/><TextBlock Name="Arrow" Style="{StaticResource Icon}" Text="&#xE74A;" Margin="9,0,0,0" FontSize="13"/></StackPanel></Button>
+              <CheckBox Name="AI" VerticalAlignment="Center" VerticalContentAlignment="Center" Margin="1,0,19,0" Foreground="#315068" FontSize="13" Content="AI Gemrouter" ToolTip="Mostra l'anteprima prima di inviare la domanda e i dati aggregati."/>
+              <CheckBox Name="Web" VerticalAlignment="Center" VerticalContentAlignment="Center" Foreground="#315068" FontSize="13" Content="Ricerca web" ToolTip="Cerca su Microsoft Learn per argomento ed eventuale codice KB o 0x. Nessun identificativo del PC."/>
+            </DockPanel>
+          </Grid>
+        </Border>
+        <TextBlock Text="Invio per analizzare   ·   Maiusc + Invio per andare a capo   ·   Cronologia solo in memoria" FontSize="12" Margin="0,10,0,14" Foreground="#61778B" TextAlignment="Center" TextWrapping="Wrap"/>
+      </StackPanel>
+    </Grid>
+  </Grid>
+</Window>

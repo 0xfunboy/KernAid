@@ -1,0 +1,37 @@
+KernAid Agent per Windows x64    |    Anteprima tecnica 0.1.0
+
+AVVIO
+Copia la cartella intera su una chiavetta di fiducia e apri KernAid.exe
+da Windows con il tuo account normale. Servono Windows x64 e .NET
+Framework 4.8. Non occorre formattare la chiavetta o avviare il PC da USB.
+
+DATI PRIVATI
+Nella versione privata il profilo di test Gemrouter è già nella cartella.
+Chi può leggere i file della chiavetta o controlla il PC può riutilizzare
+la credenziale. Mantieni il supporto sotto il tuo controllo. Non condividere
+la cartella e non usarla su PC non fidati. Usa la versione senza profilo
+per la sola diagnosi in locale. Non inserire password o dati personali.
+
+COME LAVORARE
+1. Descrivi il problema e quando è iniziato, oppure usa un controllo rapido.
+2. Apri le righe dei risultati per ispezionare e filtrare i dettagli locali.
+3. Con AI Gemrouter selezionata, controlla l'anteprima. Vengono inviati domanda,
+   eventuale contesto della stessa sessione, misure aggregate e riferimenti.
+   Il modello può richiedere altri controlli in lettura. Puoi rifiutare
+   l'invio e tenere i risultati locali. Le ipotesi AI vanno verificate.
+4. Ricerca web consulta Microsoft Learn per un argomento predefinito o un
+   codice KB o 0x riconosciuto. La ricerca web è facoltativa ed è separata
+   dalla ricerca di driver sul servizio Windows Update del computer.
+5. Per i driver controlla i dispositivi in errore e l'inventario. La cache
+   può essere superata. Usa Cerca driver online per una nuova ricerca con
+   conferma. Nessuna offerta garantisce che l'aggiornamento sia necessario.
+6. Dopo un intervento manuale usa Ripeti e confronta e prova la periferica.
+   La funzione Salva rapporto esporta solo i riepiloghi e i confronti.
+   Nuova diagnosi azzera la conversazione. La sessione resta in memoria.
+
+LIMITI
+Solo diagnosi e assistenza. KernAid non installa driver o aggiornamenti
+e non ripara Windows. Le finestre di sistema aperte a richiesta restano
+sotto il tuo controllo. Windows può aggiornare i propri registri e la cache.
+Le guide Linux e macOS offrono consulenza. Nessuna scansione di altri OS.
+Questa build di prova non è firmata né qualificata per la produzione.
