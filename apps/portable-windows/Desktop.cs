@@ -18,7 +18,7 @@ using Microsoft.Win32;
 [assembly:System.Reflection.AssemblyTitle("KernAid Agent")]
 [assembly:System.Reflection.AssemblyProduct("KernAid")]
 [assembly:System.Reflection.AssemblyCompany("0xfunboy")]
-[assembly:System.Reflection.AssemblyVersion("0.1.0.0")]
+[assembly:System.Reflection.AssemblyVersion("0.2.0.0")]
 
 namespace KernAid.Portable
 {
@@ -62,6 +62,11 @@ namespace KernAid.Portable
         public static int Main(string[] args)
         {
             ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
+            using(var current=System.Security.Principal.WindowsIdentity.GetCurrent())
+            if(new System.Security.Principal.WindowsPrincipal(current).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator)) {
+                if(args.Length==0) MessageBox.Show("Apri KernAid con un account standard o senza elevazione. Soltanto la manutenzione richiede privilegi amministrativi.","KernAid");
+                return 2;
+            }
             if(args.Length>0) return Workers.Child(args);
             try {
                 var app = new Application();
@@ -92,6 +97,10 @@ namespace KernAid.Portable
             AddChoice("generic","\uE9D2",null,null,"Esegui un controllo generale e indica le priorità.");
             Btn("New").Click+=delegate { Reset(); };
             Btn("Profile").Click+=delegate { Profile(); };
+            if(MaintenanceLink.Included) {
+                Btn("Maintenance").Visibility=Visibility.Visible;
+                Btn("Maintenance").Click+=delegate {MaintenanceLink.Open(MainWindow);};
+            }
             Btn("Guides").Click+=delegate { Library(); };
             Btn("Export").Click+=delegate { Export(); };
             Btn("Send").Click+=delegate { Submit(); };
@@ -242,6 +251,16 @@ namespace KernAid.Portable
                 var diff=Label("Confronto con il controllo precedente\n"+report.Difference,14,"#176760");
                 diff.Margin=new Thickness(0,12,0,0);content.Children.Add(diff);
             }
+            bool canReview=MaintenanceLink.Included && !Triage.Advisory(report.Topic) &&
+                (report.Topic=="drivers" || report.Find("services")!=null);
+            if(canReview) {
+                string hint=report.Topic=="drivers" ?
+                    "In Manutenzione scegli Windows Update o Pacchetto INF. Il controllo verifica la singola periferica e prepara il backup del driver OEM. Senza un driver esportabile non è possibile procedere." :
+                    "In Manutenzione scegli Servizi per verificare se un servizio automatico arrestato per errore può essere riavviato in sicurezza.";
+                var note=Label("Solo su Windows di prova   ·   "+hint,14,"#7F4B1A");
+                note.TextWrapping=TextWrapping.Wrap;
+                note.Margin=new Thickness(0,12,0,0);content.Children.Add(note);
+            }
             var actions=new WrapPanel {Margin=new Thickness(0,14,0,0)};
             Action<string,Action> add=(title,run)=>{
                 var b=ControlButton(title,()=>{if(active==null)run();});b.Margin=new Thickness(0,3,7,3);b.FontSize=13;
@@ -255,6 +274,8 @@ namespace KernAid.Portable
                 add("Apri strumenti Windows",()=>OpenPanel(report.Topic));
             }
             if(!Triage.Advisory(report.Topic)) add("Ripeti e confronta",()=>Begin(report.Question,report.Find("driver_online")!=null,false,report));
+            if(canReview)
+                add("Manutenzione",()=>MaintenanceLink.Open(MainWindow));
             if(report.Citations.Length>0) add("Dati citati",()=>ReadOnly("Riferimenti della risposta",String.Join("\n",report.Citations),null));
             content.Children.Add(actions);
             parent.Children.Add(new Border{Background=Brushes.White,CornerRadius=new CornerRadius(12),Padding=new Thickness(19,15,19,15),

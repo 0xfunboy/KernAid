@@ -157,7 +157,7 @@ namespace KernAid.Portable
             if(Last==null || active!=null)return;
             var report=new StringBuilder();
             report.AppendLine("KernAid   /   Diagnosi Windows").AppendLine(DateTime.Now.ToString("yyyy-MM-dd HH:mm zzz"));
-            report.AppendLine("Riepiloghi locali. Nessun aggiornamento o riparazione eseguiti.").AppendLine();
+            report.AppendLine("Riepiloghi diagnostici. Gli interventi di manutenzione hanno un registro separato.").AppendLine();
             foreach(var item in cases){
                 report.AppendLine(Triage.Labels[item.Topic]);
                 foreach(var e in item.Items) report.AppendLine(Workers.Titles[e.Id]+" ["+e.Status+"]  "+e.Summary);

@@ -139,7 +139,7 @@ namespace KernAid.Portable
             if (offers.Count > 0)
                 details.AppendLine("Il confronto usa i dati hardware dei dispositivi presenti. Anche una corrispondenza diretta non basta per consigliare l’installazione.");
             details.AppendLine("La presenza di un’offerta non indica un guasto. Prima di scegliere un driver verifica la compatibilità con il modello esatto del PC, anche se la data è più recente.");
-            details.AppendLine("KernAid non scarica né installa pacchetti e non accetta licenze.");
+            details.AppendLine("Questa ricerca non scarica né installa pacchetti e non accetta licenze.");
             if (partial) details.AppendLine("Risultati parziali. Alcune voci potrebbero mancare.");
             foreach (Offer offer in offers)
             {

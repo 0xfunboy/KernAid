@@ -1,0 +1,37 @@
+KernAid Manutenzione Windows   |   Candidato sperimentale 0.2.0
+
+SOLO PER WINDOWS DI PROVA. Non usare sulla macchina di lavoro, su macchine
+di clienti o su dati non sostituibili. Non qualificato per la produzione.
+Questa versione permette modifiche reali. Non è firmata digitalmente.
+La versione senza credenziali è quella da usare nel laboratorio.
+
+Da KernAid scegli Manutenzione e verifica il consenso amministratore.
+Il componente si apre sul registro protetto del PC, senza credenziali AI.
+Le modifiche del sistema richiedono una seconda conferma sul singolo piano.
+Prima della prova prepara un'immagine indipendente del PC o un checkpoint.
+Una copia locale del pacchetto non ripristina un PC che non si avvia.
+
+Servizi
+La riparazione consente di avviare alcuni servizi Windows automatici arrestati
+per un errore riconosciuto. La configurazione rimane invariata. Il ripristino
+ferma solo la medesima istanza se è possibile farlo in modo ordinario. Non
+annulla il lavoro svolto nel frattempo dal servizio.
+
+Driver
+Driver in cache usa il catalogo locale. Windows Update esegue una ricerca
+online dopo conferma. Prepara e verifica può scaricare il pacchetto indicato.
+Per un pacchetto del produttore scegli Pacchetto INF e indica il percorso
+completo di un INF originale in una cartella dedicata su disco locale NTFS.
+Servono un dispositivo presente, un driver OEM esportabile, una versione
+successiva firmata e una corrispondenza hardware univoca. Alcuni pacchetti
+e dispositivi sono esclusi. Non è consentita una modifica in blocco.
+Il ripristino riguarda l'associazione del dispositivo al driver precedente.
+Windows può conservare il pacchetto nuovo o proporlo nuovamente.
+
+Ripristino
+I dati rimangono in Program Files\KernAid Maintenance sul PC interessato.
+Non cancellare i file dei controlli, del backup o del registro. Se Windows
+richiede un riavvio, eseguilo manualmente. Poi apri Ripristino e scegli
+Rileggi e verifica. In caso di conflitto fermati, conserva il registro e usa
+l'immagine indipendente. Non tentare di forzare il ripristino.
+Dopo la verifica tecnica controlla anche il funzionamento della periferica.

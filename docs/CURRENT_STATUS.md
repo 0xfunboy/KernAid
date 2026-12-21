@@ -2,6 +2,30 @@
 
 Last updated: 21 December 2026
 
+## Windows 0.2.0 · isolated qualification
+
+The [maintenance candidate](../apps/portable-windows/maintenance/README.md)
+adds a separate administrative application for two operator-approved
+operations. The ordinary agent stays diagnostic. The same candidate
+executables are in the private and credential-free lab folders.
+
+| x64 test executable | SHA-256 |
+|---|---|
+| Agent, diagnostic build | `164850a9cd89ca7340f5e95c0fe8c1b7bc16089a06ed0c3fbcead7fa68282792` |
+| Agent with maintenance link | `d1e5716222e42a8e1a86d946044cdbbec1498f9744a7d440bf499c8fa4f77172` |
+| Maintenance | `e8d1182c7499f9aa9bfdfc52ec89c8aac1841907268d02e169dce8195ba7f9c7` |
+
+The offline suite exercised 41 temporary journals in the transaction matrix,
+an interrupted child process, synthetic service and device states, fake Windows
+Update responses, actual local CAB extraction and offscreen WPF rendering.
+Static package verification and the pre-launch check rejected a changed
+maintenance executable even when its external digest was regenerated.
+No native driver update, rollback, service start/stop, real reboot or
+power-loss qualification was performed. These files are unsigned. There
+is no production approval or customer hardware support claim.
+
+## Windows 0.1.0 · earlier engineering tests
+
 The [portable Windows agent](../apps/portable-windows/README.md) runs
 from a folder under the current user. The private test executable has
 SHA-256 `f8e708d734daf90020c691c1672ba73e41b81cc2c13765c84419c6ab343df331`.

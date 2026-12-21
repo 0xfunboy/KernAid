@@ -32,7 +32,7 @@
     <Style x:Key="Nav" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
       <Setter Property="Background" Value="Transparent"/><Setter Property="BorderBrush" Value="Transparent"/>
       <Setter Property="Foreground" Value="#D1E2ED"/><Setter Property="FontWeight" Value="Normal"/>
-      <Setter Property="Padding" Value="10,10"/><Setter Property="HorizontalContentAlignment" Value="Left"/>
+      <Setter Property="Padding" Value="10,8"/><Setter Property="HorizontalContentAlignment" Value="Left"/>
       <Setter Property="Margin" Value="0,1"/>
       <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#1B3A50"/></Trigger></Style.Triggers>
     </Style>
@@ -68,6 +68,7 @@
           <TextBlock Style="{StaticResource Cap}" Text="CONTROLLI RAPIDI"/>
           <StackPanel Name="Shortcuts"/>
           <TextBlock Style="{StaticResource Cap}" Text="STRUMENTI"/>
+          <Button Name="Maintenance" Visibility="Collapsed" Style="{StaticResource Nav}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE90F;" Foreground="#65E6D0"/><TextBlock Text="Manutenzione" Foreground="#65E6D0"/></StackPanel></Button>
           <Button Name="Guides" Style="{StaticResource Nav}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE8F1;"/><TextBlock Text="Guide tecniche"/></StackPanel></Button>
           <Button Name="Export" Style="{StaticResource Nav}" IsEnabled="False"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE74E;"/><TextBlock Text="Salva rapporto"/></StackPanel></Button>
         </StackPanel>
@@ -85,7 +86,7 @@
             <TextBlock Grid.Column="2" FontFamily="Segoe MDL2 Assets" Text="&#xE713;" VerticalAlignment="Center"/>
           </Grid>
         </Button>
-        <TextBlock Text="Windows  x64    /    0.1.0 preview" Foreground="#89A7BB" Margin="10,5,0,0" FontSize="11"/>
+        <TextBlock Text="Windows  x64    /    0.2.0 preview" Foreground="#89A7BB" Margin="10,5,0,0" FontSize="11"/>
       </StackPanel>
     </Grid>
     <Grid Grid.Column="1">
@@ -93,7 +94,7 @@
       <Border BorderBrush="#DDE5EC" BorderThickness="0,0,0,1" Background="White" Padding="26,0">
         <DockPanel LastChildFill="True">
           <Border DockPanel.Dock="Right" VerticalAlignment="Center" CornerRadius="14" Background="#E2F5EF" Padding="12,6">
-            <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE73E;" Margin="0,0,7,0" Foreground="#08756A" FontSize="14"/><TextBlock Foreground="#07665F" Text="Sola diagnosi" FontWeight="SemiBold" FontSize="12"/></StackPanel>
+            <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE73E;" Margin="0,0,7,0" Foreground="#08756A" FontSize="14"/><TextBlock Foreground="#07665F" Text="Chat in sola lettura" FontWeight="SemiBold" FontSize="12"/></StackPanel>
           </Border>
           <TextBlock Text="Assistente" FontWeight="SemiBold" FontSize="17" VerticalAlignment="Center"/>
           <TextBlock Text="/" Foreground="#8AA1B5" Margin="12,0" VerticalAlignment="Center"/>

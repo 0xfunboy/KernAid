@@ -1,4 +1,4 @@
-KernAid Agent per Windows x64    |    Anteprima tecnica 0.1.0
+KernAid Agent per Windows x64    |    Anteprima tecnica 0.2.0
 
 AVVIO
 Copia la cartella intera su una chiavetta di fiducia e apri KernAid.exe
@@ -30,8 +30,10 @@ COME LAVORARE
    Nuova diagnosi azzera la conversazione. La sessione resta in memoria.
 
 LIMITI
-Solo diagnosi e assistenza. KernAid non installa driver o aggiornamenti
-e non ripara Windows. Le finestre di sistema aperte a richiesta restano
+La chat esegue solo diagnosi e assistenza. Se la cartella include
+KernAid.Maintenance.exe, leggi PROVA.txt prima di qualsiasi intervento
+su un ambiente sacrificabile. Il componente amministrativo è separato
+dalla chat. Le finestre di sistema aperte a richiesta restano
 sotto il tuo controllo. Windows può aggiornare i propri registri e la cache.
 Le guide Linux e macOS offrono consulenza. Nessuna scansione di altri OS.
 Questa build di prova non è firmata né qualificata per la produzione.

@@ -1,11 +1,17 @@
 # KernAid Agent for Windows
 
-Private engineering preview, 21 December 2026. Runs on the current Windows
+Private engineering preview 0.2.0, 21 December 2026. Runs on the current Windows
 installation from a folder, including removable storage. The small WPF
 executable targets x64 and uses the installed .NET Framework 4.8. Start
 `KernAid.exe` as a standard user. The [Italian guide](LEGGIMI.txt) travels
 with the application. This is a separate Windows profile. The Rescue RC3
 image and the Resident Desk release profile are unchanged.
+
+The default profile is diagnosis-only. The optional [Windows maintenance
+candidate](maintenance/README.md) adds an operator-controlled local window
+for service recovery and one-device driver updates. It can change Windows
+and is restricted to disposable test environments. The chat has no access to
+the administrative interface. See the [Italian test guide](maintenance/PROVA.txt).
 
 ## Session flow
 
@@ -44,14 +50,14 @@ image and the Resident Desk release profile are unchanged.
 The portable workflow uses its own partial observations and the safety
 boundaries of [Windows P0](../../packs/windows/README.md). It does not emit
 the full eleven-document Resident contract, signed evidence or repair plans.
-No production mutation or privilege broker is present. Opening a Windows
+The diagnostic executable has no production mutation handler. Opening a Windows
 panel leaves any change under the operator's control.
 
 ### Driver evidence
 
 The Windows Update Agent [search interface](https://learn.microsoft.com/en-us/windows/win32/api/wuapi/nf-wuapi-iupdatesearcher-search)
 queries visible, uninstalled drivers through the configured service.
-KernAid does not accept licenses, download or install packages.
+Diagnostic searches do not accept licenses, download or install packages.
 The [offer hardware ID](https://learn.microsoft.com/en-us/windows/win32/api/wuapi/nf-wuapi-iwindowsdriverupdate-get_driverhardwareid)
 is compared locally with hardware and compatible IDs from
 [present devices](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-pnpentity).
@@ -72,7 +78,10 @@ The ordinary build reads no credential. Build outputs live under
 .\apps\portable-windows\verify.ps1 -HostChecks -SearchChecks
 ```
 
-The default tests use synthetic observations and offline guides.
+The default tests use synthetic observations, offline guides, offscreen WPF,
+temporary journals and payloads, and simulated Windows service and device
+operations. See [the isolated test procedure](maintenance/README.md) for
+coverage and the separate packaging check.
 `-HostChecks` reads current Windows state and the local update cache,
 then exercises WPF navigation, comparison and cancellation. `-SearchChecks`
 contacts Microsoft Learn using public diagnostic queries. `-LiveSynthetic`
@@ -101,6 +110,6 @@ removable media on multiple Windows versions, including constrained
 standard-user environments and managed update policies, live update
 catalog comparisons, independent evaluation of diagnosis accuracy,
 and a production credential and signing process. The portable test key
-is unsuitable for public distribution. Any proposed Windows writer would
-also require a change to the authorized production scope, transaction
-controls, recovery tests and separate qualification.
+is unsuitable for public distribution. The Windows candidate still needs
+independent validation on disposable systems, including interrupted update
+and rollback, before release.

@@ -18,9 +18,25 @@ function Invoke-KernAidTest {
     & $exe @Flags
     if ($LASTEXITCODE -ne 0) {throw "$Suite failed with code $LASTEXITCODE."}
 }
+Invoke-KernAidTest 'OfflineWindowTests' @($work,'diagnostics')
+$placeholder = Join-Path $work 'fixture.sha256'
+[IO.File]::WriteAllText($placeholder,('0'*64),[Text.Encoding]::ASCII)
+$ordinaryRefs=$refs
+try {
+    $refs += "/resource:$placeholder,Broker.sha256"
+    Invoke-KernAidTest 'OfflineWindowTests' @($work,'candidate')
+} finally { $refs=$ordinaryRefs }
 Invoke-KernAidTest 'AgentTests'
 if ($SearchChecks) { Invoke-KernAidTest 'KnowledgeTests' @('--live') }
 else { Invoke-KernAidTest 'KnowledgeTests' }
+# The maintenance suite has its own entry point, no UAC manifest and
+# disposable fixtures. It never invokes an installed service or driver.
+$m = Join-Path $PSScriptRoot 'maintenance'
+$test = Join-Path $work 'MaintenanceTests.exe'
+& $csc /nologo /target:exe /platform:x64 /langversion:5 /codepage:65001 /warnaserror+ /main:KernAid.Maintenance.IsolatedTests "/out:$test" "/resource:$m\Maintenance.xaml,Maintenance.xaml" @refs /r:System.Security.dll "$m\*.cs" "$m\tests\*.cs"
+if ($LASTEXITCODE -ne 0) {throw 'Compilation failed for maintenance tests.'}
+& $test $work
+if ($LASTEXITCODE -ne 0) {throw 'Isolated maintenance tests failed.'}
 if ($HostChecks) {
     Invoke-KernAidTest 'CollectorTests'
     Invoke-KernAidTest 'DesktopTests' @($work)

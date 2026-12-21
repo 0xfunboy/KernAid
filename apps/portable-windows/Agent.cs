@@ -149,7 +149,7 @@ namespace KernAid.Portable
                         "Offerte della stessa classe · " + candidates + ". La classe non conferma che il pacchetto sia adatto alla singola periferica."));
                 }
                 paragraphs.Add("Evita l'aggiornamento in blocco. In Windows Update controlla gli aggiornamenti facoltativi per il dispositivo interessato. Se il problema è iniziato dopo un aggiornamento, verifica se è disponibile Ripristina driver nelle proprietà del dispositivo.");
-                paragraphs.Add("Dopo un intervento manuale usa «Ripeti e confronta» e prova di nuovo la periferica. KernAid non ha installato alcun driver.");
+                paragraphs.Add("Dopo un intervento manuale usa «Ripeti e confronta» e prova di nuovo la periferica. La diagnosi non installa driver.");
             } else {
                 var inspect = c.Items.Where(x => x.Id != "knowledge" && x.Id != "web" && x.Id != "system").ToList();
                 var clues = inspect.Where(x => !x.Usable || x.Status == "warning").ToList();
