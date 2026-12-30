@@ -27,14 +27,20 @@ pub(super) struct Layout {
     pub recovery: bool,
     pub number: usize,
 }
-fn u64le(b: &[u8], i: usize) -> u64 {
-    u64::from_le_bytes(b[i..i + 8].try_into().unwrap())
+fn field<const N: usize>(data: &[u8], offset: usize) -> Result<[u8; N]> {
+    data.get(offset..)
+        .and_then(|b| b.first_chunk::<N>())
+        .copied()
+        .ok_or_else(|| LAYOUT.into())
 }
-fn u32le(b: &[u8], i: usize) -> u32 {
-    u32::from_le_bytes(b[i..i + 4].try_into().unwrap())
+fn u64le(b: &[u8], i: usize) -> Result<u64> {
+    Ok(u64::from_le_bytes(field(b, i)?))
 }
-fn guid(b: &[u8], i: usize) -> Guid {
-    b[i..i + 16].try_into().unwrap()
+fn u32le(b: &[u8], i: usize) -> Result<u32> {
+    Ok(u32::from_le_bytes(field(b, i)?))
+}
+fn guid(b: &[u8], i: usize) -> Result<Guid> {
+    field(b, i)
 }
 fn crc(bytes: &[u8]) -> u32 {
     let mut x = !0u32;
@@ -50,30 +56,33 @@ fn validate(h: &[u8], me: u64, other: u64, table: u64) -> Result<()> {
     require(
         h.len() >= 92
             && &h[..8] == b"EFI PART"
-            && u32le(h, 8) == 0x10000
-            && u32le(h, 12) == 92
-            && u32le(h, 20) == 0
-            && u64le(h, 24) == me
-            && u64le(h, 32) == other
-            && u64le(h, 72) == table
-            && u32le(h, 80) == 128
-            && u32le(h, 84) == 128,
+            && u32le(h, 8)? == 0x10000
+            && u32le(h, 12)? == 92
+            && u32le(h, 20)? == 0
+            && u64le(h, 24)? == me
+            && u64le(h, 32)? == other
+            && u64le(h, 72)? == table
+            && u32le(h, 80)? == 128
+            && u32le(h, 84)? == 128,
         LAYOUT,
     )?;
     let mut b = h[..92].to_vec();
     b[16..20].fill(0);
-    require(crc(&b) == u32le(h, 16), LAYOUT)
+    require(crc(&b) == u32le(h, 16)?, LAYOUT)
 }
-fn parse(
-    h: &[u8],
-    tail: &[u8],
-    entries: &[u8],
-    copy: &[u8],
+struct Geometry {
     size: u64,
     bs: u64,
     first: u64,
     bytes: u64,
-) -> Result<Layout> {
+}
+fn parse(h: &[u8], tail: &[u8], entries: &[u8], copy: &[u8], geometry: Geometry) -> Result<Layout> {
+    let Geometry {
+        size,
+        bs,
+        first,
+        bytes,
+    } = geometry;
     require(
         matches!(bs, 512 | 4096)
             && size >= 32 << 20
@@ -86,14 +95,14 @@ fn parse(
     let n = 16384 / bs;
     validate(h, 1, end, 2)?;
     validate(tail, end, 1, end - n)?;
-    let id = guid(h, 56);
+    let id = guid(h, 56)?;
     require(
         h[40..72] == tail[40..72]
             && id != [0; 16]
-            && u32le(h, 88) == crc(entries)
+            && u32le(h, 88)? == crc(entries)
             && h[88..92] == tail[88..92]
-            && u64le(h, 40) >= 2 + n
-            && u64le(h, 48) < end - n,
+            && u64le(h, 40)? >= 2 + n
+            && u64le(h, 48)? < end - n,
         LAYOUT,
     )?;
     let mut esp = None;
@@ -104,20 +113,20 @@ fn parse(
     let mut reserved = false;
     let mut recovery = false;
     for (i, p) in entries.chunks_exact(128).enumerate() {
-        let kind = guid(p, 0);
+        let kind = guid(p, 0)?;
         if kind == [0; 16] {
             require(p.iter().all(|&b| b == 0), LAYOUT)?;
             continue;
         }
-        let pid = guid(p, 16);
-        let a = u64le(p, 32);
-        let b = u64le(p, 40);
+        let pid = guid(p, 16)?;
+        let a = u64le(p, 32)?;
+        let b = u64le(p, 40)?;
         require(
             pid != [0; 16]
                 && !ids.contains(&pid)
-                && a >= u64le(h, 40)
+                && a >= u64le(h, 40)?
                 && a <= b
-                && b <= u64le(h, 48)
+                && b <= u64le(h, 48)?
                 && !ranges.iter().any(|&(s, e)| a <= e && b >= s),
             LAYOUT,
         )?;
@@ -125,7 +134,7 @@ fn parse(
         ranges.push((a, b));
         match kind {
             ESP if esp.is_none() && a * bs == first && (b - a + 1) * bs == bytes => esp = Some(pid),
-            BASIC if win.is_none() && (b - a + 1) * bs >= 8 << 30 && u64le(p, 48) == 0 => {
+            BASIC if win.is_none() && (b - a + 1) * bs >= 8 << 30 && u64le(p, 48)? == 0 => {
                 win = Some(pid);
                 number = i + 1;
             }
@@ -180,7 +189,18 @@ pub(super) fn read(t: &Selected) -> Result<Layout> {
     let entries = read_at(2 * bs, 16384)?;
     let copy = read_at(size - bs - 16384, 16384)?;
     let first = sys(&t.part.name, "start")?.checked_mul(512).ok_or(STALE)?;
-    let mut l = parse(&h, &tail, &entries, &copy, size, bs, first, t.part.size)?;
+    let mut l = parse(
+        &h,
+        &tail,
+        &entries,
+        &copy,
+        Geometry {
+            size,
+            bs,
+            first,
+            bytes: t.part.size,
+        },
+    )?;
     if l.windows.is_some() {
         let mut count = 0;
         for child in &t.disk.children {
@@ -190,8 +210,9 @@ pub(super) fn read(t: &Selected) -> Result<Layout> {
             let i = (l.number - 1) * 128;
             require(
                 child.ro
-                    && sys(&child.name, "start")? * 512 == u64le(&entries, i + 32) * bs
-                    && child.size == (u64le(&entries, i + 40) - u64le(&entries, i + 32) + 1) * bs,
+                    && sys(&child.name, "start")?.checked_mul(512).ok_or(STALE)?
+                        == u64le(&entries, i + 32)? * bs
+                    && child.size == (u64le(&entries, i + 40)? - u64le(&entries, i + 32)? + 1) * bs,
                 LAYOUT,
             )?;
             let fd = super::verify_device(child)?;
@@ -217,6 +238,20 @@ pub(super) fn read(t: &Selected) -> Result<Layout> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn truncated_and_out_of_range_gpt_fields_do_not_panic() {
+        for n in 0..92 {
+            assert!(validate(&vec![0; n], 1, 65535, 2).is_err());
+        }
+        let b = [1; 16];
+        assert!(u32le(&b, 13).is_err());
+        assert!(u64le(&b, 9).is_err());
+        assert!(guid(&b, 1).is_err());
+        assert!(guid(&b, usize::MAX).is_err());
+        assert!(u64le(&b, usize::MAX).is_err());
+        assert!(u32le(&b, usize::MAX).is_err());
+        assert_eq!(guid(&b, 0).ok(), Some(b));
+    }
     #[test]
     fn checks_both_gpts_and_rejects_an_extra_candidate() {
         let size = 128u64 << 30;
@@ -254,10 +289,12 @@ mod tests {
                 &header(end, 1, end - 32, e),
                 e,
                 copy,
-                size,
-                512,
-                1 << 20,
-                320 << 20,
+                Geometry {
+                    size,
+                    bs: 512,
+                    first: 1 << 20,
+                    bytes: 320 << 20,
+                },
             )
         };
         assert!(check(&e, &e).is_ok());

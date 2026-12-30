@@ -12,6 +12,10 @@ Il [verbale RC9](RESCUE_AI_RC9.md) identifica le immagini e le impronte di ciasc
 
 Il volume ridotto non avvia Windows. Per verificare stampa e indicizzazione a sistema avviato occorre una copia Windows di laboratorio ripristinabile, con licenza valida e NTFS accessibile. L’installazione Hyper-V precedente ha BitLocker attivo e la valutazione è scaduta. Restano da qualificare altre revisioni dei binari e la gestione dei log di registro non vuoti.
 
+## Sviluppo successivo alla C3
+
+La chiavetta RC9 C3 corrisponde al commit `495cc8e`. La revisione successiva gestisce con errori espliciti le letture GPT troncate e il superamento dei limiti numerici durante il confronto di una partizione. Questa modifica riguarda i sorgenti successivi alla chiavetta consegnata. Clippy è passato con gli avvisi trattati come errori. In QEMU sono passati 94 test Rust e la prova su un disco GPT con sola EFI, con riparazione del Boot Manager da UEFI e annullamento dopo un nuovo avvio in BIOS. Il BCD è rimasto invariato.
+
 ## Prove precedenti su [RC8 B3](RESCUE_AI_RC8.md) e Windows P91
 
 | Ambiente | Prova | Limite |
