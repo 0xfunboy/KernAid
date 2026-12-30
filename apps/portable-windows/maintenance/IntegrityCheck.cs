@@ -13,7 +13,7 @@ using System.Threading.Tasks;
 
 namespace KernAid.Maintenance
 {
-    // The retail broker exposes only the two verification operations.
+    // Verification is separate from the one-shot repair capability.
     // No target path, switches, environment or output supplied by the model.
     internal static class IntegrityCheck
     {
@@ -120,6 +120,10 @@ namespace KernAid.Maintenance
             }
             public void Dispose(){binary.Dispose();}
             internal Result Verify(){return Execute(Arguments(tool),true);}
+            internal Result Repair(IntegrityRepair.Permit approved)
+            {
+                return Execute(approved.Consume(tool,Hash),false);
+            }
 #if KERNAID_INTEGRITY_LAB || KERNAID_INTEGRITY_PRIVATE
             internal Result Repair(IntegrityAuthority approved)
             {

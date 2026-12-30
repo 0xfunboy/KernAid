@@ -1,10 +1,18 @@
 # Stato di KernAid
 
-**30 dicembre 2026 · Rescue RC13 G4 e Windows P94 · x64 · collaudo privato**
+**30 dicembre 2026 · Rescue RC14 H1 e Windows P95 · x64 · collaudo privato**
 
-Il [verbale RC13](RESCUE_AI_RC13.md) riporta i risultati, i limiti e le impronte. L’applicazione Windows è alla versione `0.3.0.94`. La firma BISP&D S.R.L. riguarda gli eseguibili Windows. L’immagine USB ha un’impronta indipendente per ogni edizione.
+Il [verbale RC14](RESCUE_AI_RC14.md) riporta i risultati, i limiti e le impronte. L’applicazione Windows è alla versione `0.3.0.95`. La firma BISP&D S.R.L. riguarda gli eseguibili Windows. L’immagine USB ha un’impronta indipendente per ogni edizione.
 
-## Prove sulla RC13
+## RC14 H1 e P95
+
+Da Windows avviato si può aprire il piano SFC, DISM o combinato dalla chat della chiavetta. La [guida al backup e al ripristino](windows-integrity-images.md) descrive il disco separato, l'eventuale sorgente Microsoft, il nuovo controllo dopo il riavvio e la decisione di recupero in WinRE. La versione avviata da Linux offre la diagnosi offline e spiega quando passare a Windows.
+
+Le due configurazioni Rust hanno superato 143 e 156 test in QEMU. La prova della chat in UEFI ha usato GemRouter e Microsoft Learn. L'audit delle due immagini da 1 GiB ha verificato l'eseguibile P95 sulla FAT, la firma BISP&D e la marca temporale.
+
+La P95 privata ha creato e verificato un'immagine Windows di tre volumi su un disco BitLocker, corretto due guasti indipendenti con DISM e SFC e confermato il risultato al riavvio (ricevuta 89506). Il recupero di due file dalla copia è riuscito. L'annullamento dell'intero sistema è stato provato tramite checkpoint Hyper-V. Rimane aperto il ripristino completo da WinRE su un altro disco.
+
+## Prove sulla [RC13 G4](RESCUE_AI_RC13.md)
 
 Le due configurazioni Rust hanno superato 141 e 154 prove in QEMU. La copia selettiva privata utilizza un disco di destinazione separato, conserva gli originali e verifica i contenuti dopo la riapertura di NTFS. Le categorie interessano tutti i profili locali nelle cartelle standard. La quarantena privata richiede una rilevazione univoca nei file diretti di Download. Le copie di sicurezza sullo stesso volume e i dati esportati sono in chiaro.
 
@@ -65,7 +73,7 @@ Il consulto remoto può fallire la validazione. Nella prova B3 del Boot Manager 
 ## Cosa manca per la 1.0
 
 - Provare la stessa immagine su fisso e portatile con bus USB reale, anche senza rete. Controllare compatibilità del firmware, input, video, preferenze e riuso della cache. Verificare anche la perdita di alimentazione durante una scrittura su FAT.
-- Verificare altre revisioni di Windows, driver OEM su periferiche reali, rollback e ripristino da immagine su un disco indipendente. Le scritture SFC e DISM restano riservate al controller del laboratorio. Provare recupero dopo interruzione, copie di grandi dimensioni e ripristino su un secondo disco fisico.
+- Verificare altre revisioni di Windows, driver OEM su periferiche reali, rollback e ripristino da immagine su un disco indipendente. Provare recupero dopo interruzione, copie di grandi dimensioni e ripristino su un secondo disco fisico.
 - Completare il collaudo con tecnici, profili operativi e pacchetti privi della chiave di test. Verificare i diritti di distribuzione dei componenti Microsoft prima di distribuire le immagini.
 - Qualificare separatamente Desk, Fleet e il percorso Rescue con Vault. La prova RC8 non estende le garanzie di quei prodotti.
 

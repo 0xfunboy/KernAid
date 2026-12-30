@@ -48,16 +48,17 @@ fn read_pack(disks: &[Device], offset: u64) -> Result<File> {
             }
         }
     }
-    Err("Reinserisci la chiavetta RC7 originale. Pacchetto strumenti non trovato.".into())
+    Err("Reinserisci la chiavetta KernAid originale. Pacchetto strumenti non trovato.".into())
 }
 
 pub(super) fn prepare(disks: &[Device], tx: &Progress) -> Result<()> {
     if READY.get().is_some() {
         return Ok(());
     }
-    let bytes = fs::read("/etc/kernaid-rescue6.json").map_err(|_| "Manifesto RC7 assente.")?;
+    let bytes =
+        fs::read("/etc/kernaid-rescue6.json").map_err(|_| "Manifesto strumenti assente.")?;
     let (offset, index): Index =
-        serde_json::from_slice(&bytes).map_err(|_| "Manifesto RC7 illeggibile.")?;
+        serde_json::from_slice(&bytes).map_err(|_| "Manifesto strumenti illeggibile.")?;
     if offset > 384 << 20 || index.is_empty() || index.len() > 512 {
         return Err("Indice non valido.".into());
     }

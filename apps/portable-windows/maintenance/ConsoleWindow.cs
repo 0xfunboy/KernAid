@@ -13,7 +13,7 @@ using System.Windows.Media;
 [assembly:System.Reflection.AssemblyProduct("KernAid")]
 [assembly:System.Reflection.AssemblyCompany("0xfunboy")]
 [assembly:System.Reflection.AssemblyVersion("0.3.0.0")]
-[assembly:System.Reflection.AssemblyFileVersion("0.3.0.94")]
+[assembly:System.Reflection.AssemblyFileVersion("0.3.0.95")]
 
 namespace KernAid.Maintenance
 {
@@ -71,9 +71,12 @@ namespace KernAid.Maintenance
 
         // A launch argument can select a read-only view, never an operation,
         // a plan, or a target identifier supplied by another process.
-        internal enum View { Invalid, History, Audio, Scanner, Search, DriverCache, DriverOnline, ResumeSearch, ResumeAudio, ResumeSpooler, Ethernet, UpdateProxy, ImageBackup }
+        internal enum View { Invalid, History, Audio, Scanner, Search, DriverCache, DriverOnline, ResumeSearch, ResumeAudio, ResumeSpooler, Ethernet, UpdateProxy, ImageBackup, IntegritySfc, IntegrityDism, IntegrityBoth }
+        static bool IntegrityView(View view) {
+            return view==View.ImageBackup || view==View.IntegritySfc || view==View.IntegrityDism || view==View.IntegrityBoth;
+        }
         static bool Dedicated(View view) {
-            return ServiceView(view) || view==View.Ethernet || view==View.UpdateProxy || view==View.ImageBackup;
+            return ServiceView(view) || view==View.Ethernet || view==View.UpdateProxy || IntegrityView(view);
         }
         internal static View ParseView(string[] args)
         {
@@ -89,6 +92,9 @@ namespace KernAid.Maintenance
                 case "--review-ethernet": return View.Ethernet;
                 case "--review-update-proxy": return View.UpdateProxy;
                 case "--review-integrity-backup": return View.ImageBackup;
+                case "--review-integrity-sfc": return View.IntegritySfc;
+                case "--review-integrity-dism": return View.IntegrityDism;
+                case "--review-integrity-both": return View.IntegrityBoth;
                 case "--review-driver-cache": return View.DriverCache;
                 case "--review-driver-online": return View.DriverOnline;
                 default: return View.Invalid;
@@ -139,7 +145,7 @@ namespace KernAid.Maintenance
         }
         internal static int Basis(View view)
         {
-            return view==View.Ethernet?87000:view==View.UpdateProxy?88000:view==View.ImageBackup?89000:ServiceBase(view);
+            return view==View.Ethernet?87000:view==View.UpdateProxy?88000:IntegrityView(view)?89000:ServiceBase(view);
         }
         internal static void VerifyScope(View view,Plan plan)
         {
@@ -211,6 +217,7 @@ namespace KernAid.Maintenance
             details=Control<TextBox>("Details");inf=Control<TextBox>("Inf");actions=Control<WrapPanel>("Actions");
             if(Dedicated(entry))Control<WrapPanel>("Tabs").Visibility=Visibility.Collapsed;
             Control<Button>("History").Click+=delegate{History();};
+            Control<Button>("Integrity").Click+=delegate{LoadHistory(View.ImageBackup);};
             Control<Button>("Services").Click+=delegate{Services();};
             Control<Button>("Cached").Click+=delegate{Drivers(false,false);};
             Control<Button>("Online").Click+=delegate{Online(false);};
@@ -234,6 +241,8 @@ namespace KernAid.Maintenance
         {
             heading.Text=title;details.Text=text;details.ScrollToHome();
             actions.Children.Clear();inf.Clear();Control<StackPanel>("PathBox").Visibility=Visibility.Collapsed;
+            inf.MaxLength=258;Control<TextBlock>("PathLabel").Text="Percorso completo del file INF su disco locale";
+            Control<TextBox>("Source").Clear();Control<StackPanel>("SourceBox").Visibility=Visibility.Collapsed;
         }
         TextBlock Row(string title,string sub,Action onSelect)
         {
@@ -272,7 +281,7 @@ namespace KernAid.Maintenance
         void SetBusy(bool wait,string message)
         {
             busy=wait;
-            list.IsEnabled=actions.IsEnabled=inf.IsEnabled=Control<WrapPanel>("Tabs").IsEnabled=!wait;
+            list.IsEnabled=actions.IsEnabled=inf.IsEnabled=Control<TextBox>("Source").IsEnabled=Control<WrapPanel>("Tabs").IsEnabled=!wait;
             Control<ProgressBar>("Busy").Visibility=wait?Visibility.Visible:Visibility.Collapsed;
             status.Text=message;status.SetResourceReference(TextBlock.ForegroundProperty,"AccentBrush");
         }
@@ -292,7 +301,7 @@ namespace KernAid.Maintenance
                 status.SetResourceReference(TextBlock.ForegroundProperty,"WarningBrush");
                 string msg=ex is Refusal || ex is InvalidOperationException ? Check.Display(ex.Message,600) :
                     "Dati o privilegi insufficienti per completare il controllo (0x"+ex.HResult.ToString("X8")+").";
-                if(entry==View.ImageBackup) {
+                if(IntegrityView(entry)) {
                     Show("Integrità di Windows · controllo sospeso",msg);
                     status.Text="Riparazioni SFC e DISM sospese.";
                     Button("Torna all’assistente",Window.Close,true);
@@ -528,6 +537,10 @@ namespace KernAid.Maintenance
         internal void BackupImage()
         {
             Reset("Immagine di sistema");
+            Row("Ripara con SFC","File protetti di Windows",()=>ReviewRepair(IntegrityRepair.Scope.Sfc));
+            Row("Ripara con DISM","Archivio componenti",()=>ReviewRepair(IntegrityRepair.Scope.Dism));
+            Row("DISM e poi SFC","Un’immagine prima di entrambi",()=>ReviewRepair(IntegrityRepair.Scope.Both));
+            Row("Riprendi o ripristina","Controllo dopo il riavvio e guida WinRE",()=>Recovery(null));
             status.Text="I controlli di integrità non richiedono il disco USB. Nessuna riparazione automatica.";
             Show("Integrità e backup di Windows","Per verificare senza riparare scegli File protetti o Archivio componenti. Per una copia completa indica la lettera del disco.\r\n\r\nUsa un disco USB fisso dedicato, GPT e NTFS, con BitLocker attivo e sbloccato. Evita la chiavetta di KernAid. L’immagine conterrà dati riservati.\r\n\r\n"+
                 "Nuova copia · scegli un disco vuoto e controlla la destinazione prima di approvare il piano.\r\n\r\n"+
@@ -565,6 +578,93 @@ namespace KernAid.Maintenance
                     });
             });
             Button("Annulla",Window.Close);
+        }
+        void BackupLetter(string prompt,bool dvd)
+        {
+            Control<TextBlock>("PathLabel").Text=prompt;
+            Control<StackPanel>("PathBox").Visibility=Visibility.Visible;
+            Control<StackPanel>("SourceBox").Visibility=dvd?Visibility.Visible:Visibility.Collapsed;
+            inf.MaxLength=1;inf.Focus();
+        }
+        void RepairResult(IntegrityRepair.Result result)
+        {
+            receipt=result.Receipt;
+            Show(result.State=="Verified"?"Verificato dopo il riavvio":
+                result.State=="AwaitingColdBoot"?"Riavvio richiesto":
+                result.State=="Healthy"?"Controllo concluso":"Intervento da verificare",result.Summary);
+            status.Text="Leggi l’esito e conserva il supporto di backup.";
+            Button("Torna all’assistente",Window.Close,true);
+        }
+        internal void ReviewRepair(IntegrityRepair.Scope scope)
+        {
+            string name=scope==IntegrityRepair.Scope.Sfc?"SFC":scope==IntegrityRepair.Scope.Dism?"DISM":"DISM e poi SFC";
+            bool dism=scope!=IntegrityRepair.Scope.Sfc;
+            Reset("Riparazione con backup");
+            Row("1 · Controlla Windows",name,null);
+            Row("2 · Esamina il piano","Conferma i dischi e le operazioni",null);
+            Row("3 · Ripara e verifica","Conserva l’immagine fino al collaudo",null);
+            Show(name+" · prima il controllo","Controllo il Windows in esecuzione. Se rilevo un danno riparabile ti mostro il piano esatto. "+
+                "Solo dopo l’approvazione creo e verifico un’immagine completa dei volumi critici sul disco indicato. Se la copia non è verificabile mi fermo.\r\n\r\n"+
+                "Usa un disco USB fisso dedicato e vuoto, GPT e NTFS, con BitLocker attivo e sbloccato. Tieni la chiave di ripristino a parte. La chiavetta KernAid va lasciata libera.\r\n\r\n"+
+                (dism?"Per DISM puoi indicare un DVD Windows originale con install.wim della stessa edizione, lingua e revisione. Lascia vuoto per usare i soli componenti locali. Windows Update è escluso.\r\n\r\n":"")+
+                "Controlla che il ripristino da immagine sia disponibile in WinRE. Collega l’alimentazione. La copia e i controlli possono durare ore.");
+            BackupLetter("Disco di backup · solo la lettera",dism);
+            status.Text="La prima fase controlla Windows. Nessuna riparazione avviata.";
+            Button("Controlla e prepara il piano",()=>{
+                if(!ImageLetter())return;
+                string text=Control<TextBox>("Source").Text;
+                if(text.Length>1 || text=="-" || (!dism && text.Length!=0)){
+                    status.Text="Indica una sola lettera per il DVD oppure lascia il campo vuoto.";return;
+                }
+                char drive=inf.Text[0],source=text.Length==0?'-':text[0];
+                receipt=IntegrityRepair.Code(scope,"Refused");
+                Work("Controllo Windows, sorgente e destinazione. Mantieni i supporti collegati…",
+                    ()=>IntegrityRepair.Prepare(scope,drive,source),plan=>{
+                        if(!plan.Ready){
+                            receipt=plan.Receipt;
+                            Show("Controllo iniziale",plan.Review);
+                            Button("Torna all’assistente",Window.Close,true);
+                            return;
+                        }
+                        receipt=0;
+                        string reviewed=plan.Digest;
+                        Show(name+" · esamina il piano",plan.Review);
+                        status.Text="Verifica dischi, rischi e ripristino. Il piano scade fra 10 minuti.";
+                        Button("Approvo il backup e la riparazione",()=>{
+                            receipt=IntegrityRepair.Code(scope,"Interrupted");
+                            Work("Immagine, verifica, intervento e controllo. Non scollegare i dischi…",
+                                ()=>plan.Apply(reviewed),RepairResult);
+                        },true);
+                        Button("Annulla",Window.Close);
+                    });
+            },true);
+            if(entry==View.ImageBackup || entry==View.History)Button("Indietro",BackupImage);
+            Button("Annulla",Window.Close);
+        }
+        void Recovery(IntegrityRecords pending)
+        {
+            Reset("Verifica e ripristino");
+            string description="Collega e sblocca il disco usato per il backup. Indica la lettera attuale. Rileggo la copia, controllo la ricevuta e mostro le istruzioni per il ripristino da immagine in WinRE. "+
+                "Il ripristino completo richiede una decisione separata e può sovrascrivere dati successivi.\r\n\r\n"+
+                "Se Windows è stato riavviato dopo un intervento completato, ripeto i controlli richiesti. Non ripeto comandi di riparazione.";
+            if(pending!=null) {
+                receipt=IntegrityRepair.Code(pending.Scope,pending.State);
+                description="Immagine del "+pending.Version+" · "+pending.Scope+"\r\n"+
+                    (pending.State=="AwaitingColdBoot"?"Per la verifica finale serve un riavvio di Windows.":
+                    "Intervento non convalidato. Conserva la copia. Controlla i registri di Windows. Se Windows è ancora al lavoro attendi prima di riavviare.")+
+                    "\r\n\r\n"+description+"\r\n\r\n"+pending.Details+"\r\n"+pending.Review;
+            }
+            Show("Riprendi o ripristina",description);
+            BackupLetter("Disco con l’immagine · solo la lettera",false);
+            status.Text="Nessuna sovrascrittura automatica.";
+            Button("Verifica e mostra il ripristino",()=>{
+                if(!ImageLetter())return;
+                char drive=inf.Text[0];
+                if(pending!=null)receipt=IntegrityRepair.Code(pending.Scope,"Interrupted");
+                Work("Rilettura dell’immagine e verifica di Windows…",()=>IntegrityRepair.Resume(drive),RepairResult);
+            },true);
+            if(pending==null)Button("Indietro",BackupImage);
+            Button("Torna all’assistente",Window.Close);
         }
         static string ApplyConnection(View view,Plan plan,string digest,long approved,Action<int> record)
         {
@@ -609,12 +709,18 @@ namespace KernAid.Maintenance
             Work("Verifica del registro di manutenzione…",()=>{
                 List<Journal> items;
                 var interrupted=Journal.Interrupted(out items);
-                return new { Items=items, Interrupted=interrupted };
+                return new { Items=items, Interrupted=interrupted, Integrity=IntegrityRecords.Open() };
             },result=>{
+                if(result.Integrity!=null && (requested==View.History || IntegrityView(requested))) {
+                    Recovery(result.Integrity);return;
+                }
                 var destination=FirstView(requested,result.Interrupted.Count,result.Items.Select(j=>j.Last));
                 if(ServiceView(destination)){Services(destination);return;}
                 switch(destination) {
                     case View.ImageBackup: BackupImage();return;
+                    case View.IntegritySfc: ReviewRepair(IntegrityRepair.Scope.Sfc);return;
+                    case View.IntegrityDism: ReviewRepair(IntegrityRepair.Scope.Dism);return;
+                    case View.IntegrityBoth: ReviewRepair(IntegrityRepair.Scope.Both);return;
                     case View.Ethernet: case View.UpdateProxy: Connection(destination);return;
                     case View.DriverCache: Drivers(false,false,true);return;
                     case View.DriverOnline: Online(true);return;

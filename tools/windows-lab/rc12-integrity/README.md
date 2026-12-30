@@ -1,5 +1,35 @@
 # Verifica dei file protetti su KernAid-LAB
 
+## Piano portatile P95
+
+`Build-P95.ps1 -Mode Check` prepara il candidato locale senza firma. La modalità
+`Sign` è riservata al profilo privato. Le operazioni disponibili da chiavetta
+sono descritte nella [guida a SFC e DISM](../../../docs/windows-integrity-images.md).
+
+`Invoke-P95UsbTrial.ps1` è una prova separata del motore di manutenzione firmato
+nella sola KernAid-LAB. Usa PowerShell Direct e le stesse operazioni .NET della
+finestra di manutenzione. La prova non avvia la finestra, non invia la richiesta
+a GemRouter e non esegue comandi scelti dal modello. Richiede il ramo di prova
+del checkpoint 06, il DVD di valutazione italiano, un secondo disco di prova
+dedicato su LUN 4, già cifrato, e le ricevute private locali del banco.
+
+- `-Action Inspect` legge le quattro impronte nell'installazione di prova.
+- `-Action Repair` richiede entrambi i guasti, controlla il piano e avvia una
+  sola volta backup, verifica e manutenzione. Ogni altro stato interrompe la prova.
+- Dopo un arresto regolare e un nuovo avvio, `-Action Resume` sblocca il solo
+  supporto del laboratorio e richiama la verifica dell'immagine e del sistema.
+- Dopo il controllo post-avvio, `-Action RecoverFiles` monta in sola lettura
+  il VHDX del sistema, controlla che contenga ancora i due guasti, recupera le
+  due risorse integre in una cartella nuova del guest e ne verifica le impronte.
+  Confronta lo SHA-256 dell'immagine prima del montaggio e dopo lo smontaggio.
+
+Il runner lascia la creazione dei dischi e la gestione dei checkpoint al banco.
+Il recupero di file è distinto dal ripristino integrale in WinRE. Prima di
+ripetere la prova bisogna allestire un nuovo ramo isolato, verificare gli
+identificativi dei volumi e aggiornare le impronte se la firma è cambiata.
+
+## Controller separato P94
+
 La procedura è limitata al guest Windows 11 Enterprise Evaluation x64 del
 laboratorio. Il tecnico dispone di una sessione PowerShell Direct già
 autenticata, del blocco esclusivo del laboratorio e del controllo Hyper-V

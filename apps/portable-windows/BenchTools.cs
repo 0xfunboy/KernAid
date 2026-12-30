@@ -13,24 +13,21 @@ namespace KernAid.Portable
     // AI cannot supply a path, select a scan scope or issue a search ticket.
     internal static class BenchPolicy
     {
-        internal const string Barrier="Riparazione sospesa. Puoi controllare i file protetti con SFC e l’archivio componenti con DISM senza riparare. Per intervenire serve una copia completa con prova di ripristino e avvio.";
+        internal const string Barrier="Puoi verificare i file protetti con SFC e l’archivio componenti con DISM. Il controllo da solo non modifica i file.";
         internal static string IntegrityBarrier(WorkOrder order)
         {
-            if(order.Automatic && IntegrityScope(order)!=IntegritySubject.Unspecified){
-#if KERNAID_INTEGRITY_PRIVATE
-                return "Riparazione sospesa. Nessuna sessione firmata attiva per KernAid-LAB. Servono copia avviabile verificata, checkpoint e piano monouso. Su questo PC sono disponibili controllo e backup.";
-#else
-                return "Riparazione sospesa. Questa edizione consente i controlli SFC e DISM e il backup. Le riparazioni richiedono la sessione privata del laboratorio e una prova di ripristino.";
-#endif
-            }
-            return Barrier;
+            if(order.Mode==WorkMode.Diagnosis || !MaintenanceLink.Included)
+                return "Analisi locale. Per avviare SFC o DISM invia la richiesta in Assistita o Full Auto con Manutenzione disponibile.";
+            string view=IntegrityView(order);
+            return (view=="image_backup" ? Barrier : IntegrityCaption(view)+".")+
+                " In Manutenzione scegli il disco e verifica il piano. Prima di correggere un danno serve una nuova immagine di sistema. Il ripristino è manuale in WinRE.";
         }
         internal const string IntegrityTitle="Integrità di Windows";
-        internal const string IntegrityOutcome="Nessuna riparazione avviata. I controlli di integrità sono locali.";
-        internal const string IntegrityPlan="Per il controllo scegli «File protetti · SFC» o «Archivio componenti · DISM». Non serve un disco esterno. Per il backup prepara un disco USB dedicato, distinto dalla chiavetta con KernAid. La copia richiede un disco esterno fisso GPT e NTFS con BitLocker attivo e sbloccato. Conserva la chiave di recupero separatamente. La verifica dell’immagine non sostituisce la prova di ripristino e avvio.";
+        internal const string IntegrityOutcome="Ho raccolto i dati locali. SFC e DISM non sono ancora stati eseguiti.";
+        internal const string IntegrityPlan="Il solo controllo non richiede un disco esterno. Per riparare, collega un disco USB vuoto di tipo fisso, separato da Windows e dalla chiavetta KernAid. Serve un disco GPT con una sola partizione dati NTFS, interamente cifrata con BitLocker, protetta e sbloccata. Conserva la chiave di recupero separatamente.\n\nL’immagine include i volumi critici di Windows. Salva a parte gli altri dischi dati. La rilettura dell’immagine non prova che Windows si riavvierà. Se serve un ripristino, verifica l’immagine originale in Manutenzione prima di usare Ambiente ripristino Windows (WinRE). Il ripristino può sovrascrivere i dati correnti.";
         internal static bool NeedsImage(string text)
         {
-            return Regex.IsMatch(text??"",@"(?i)\b(?:sfc|scannow|dism|restorehealth|repair-windowsimage|repair-volume|chkdsk|(?:ripara\w*|sostitui\w*|elimina\w*|cancella\w*) (?:i |un |il )?file (?:protett\w*|di sistema))\b");
+            return Regex.IsMatch(text??"",@"(?i)\b(?:sfc|scannow|dism|restorehealth|repair-windowsimage|repair-volume|chkdsk|(?:ripara\w*|ripristina\w*|correggi\w*|sostitui\w*|elimina\w*|cancella\w*) (?:(?:i |un |il )?file (?:protett\w*|di sistema)|(?:l['’])?archivio (?:dei )?componenti))\b");
         }
         // A description of the operator's scope, never an elevation ticket.
         // Match the entire current request. Do not select one action from
@@ -57,6 +54,60 @@ namespace KernAid.Portable
             return Regex.IsMatch(text,begin+imperative+subject+@" (?:con|usando|tramite) "+tool+end) ||
                 Regex.IsMatch(text,begin+@"(?:usa|utilizza) "+tool+" per "+infinitive+subject+end) ||
                 Regex.IsMatch(text,begin+"con "+tool+@",? "+imperative+subject+end);
+        }
+        // A review can present a combined plan. It never uses the private
+        // single-operation controller's authority or the automatic write pipe.
+        internal static string IntegrityView(WorkOrder order)
+        {
+            if(order==null || order.Mode==WorkMode.Diagnosis || !NeedsImage(order.Question))return "";
+            if(order.Limited || order.Backup || order.Proposal!=null || order.Topics.Length!=1 ||
+                order.Topics[0]!="generic" || Agent.Sensitive(order.Question))return "image_backup";
+            return RequestedReview(order.Question);
+        }
+        // Only a complete, self-contained system repair can refer to its
+        // mandatory image. A separate copy clause always keeps precedence.
+        internal static string TopicRequest(string question)
+        {
+            if(!NeedsImage(question) || !Regex.IsMatch(question,ImageSuffix) ||
+                RequestedReview(question)=="image_backup")return question;
+            return Regex.Replace(question,ImageSuffix,"");
+        }
+        const string ImageSuffix=@"(?i),? con (?:backup di sistema(?: e rollback)?|backup e rollback)(?=[.!]?\z)";
+        static string RequestedReview(string question)
+        {
+            string q=Regex.Replace(question.ToLowerInvariant().Replace('’','\'')," +"," ");
+            q=Regex.Replace(q,ImageSuffix,"");
+            const string files=@"(?:i )?file (?:protetti|di sistema)(?: di windows)?";
+            const string store=@"(?:l')?archivio (?:dei )?componenti(?: di windows)?";
+            const string both=@"(?:sfc e dism|dism (?:e |e poi |poi )sfc)";
+            const string start=@"\A(?:per favore,? )?(?:(?:ripara|ripristina|correggi) con |esegui |avvia )";
+            const string end=@"(?:,? (?:per favore|grazie))?[.!]?\z";
+            if(IntegrityPhrase(q,@"(?:"+files+"|"+store+"|windows)",both) ||
+                Regex.IsMatch(q,start+both+end))return "integrity_both";
+            if(IntegrityPhrase(q,"(?:"+files+"|windows)","sfc") ||
+                Regex.IsMatch(q,start+"sfc(?: /scannow)?"+end) ||
+                Regex.IsMatch(q,@"\Asfc(?:\.exe)? /scannow"+end))return "integrity_sfc";
+            if(IntegrityPhrase(q,"(?:"+store+"|windows)","dism") ||
+                Regex.IsMatch(q,start+"dism(?: /restorehealth)?"+end) ||
+                Regex.IsMatch(q,@"\Adism(?:\.exe)? /online /cleanup-image /restorehealth"+end))return "integrity_dism";
+            return "image_backup";
+        }
+        internal static string IntegrityCaption(string view)
+        {
+            switch(view){
+                case "integrity_both":return "Piano combinato · prima DISM, poi SFC";
+                case "integrity_dism":return "Piano DISM · archivio componenti";
+                case "integrity_sfc":return "Piano SFC · file protetti";
+                default:return "Controlli SFC e DISM · immagine di sistema";
+            }
+        }
+        internal static bool MayOpenIntegrity(WorkOrder order,CaseFile sample,DateTime now)
+        {
+            if(order==null || !order.Automatic || !WorkOrder.Fresh(sample,now) || sample.Mode!=order.Mode ||
+                !sample.SystemIntegrity || sample.Question!=order.Question || sample.Receipt!="" || sample.Verified ||
+                sample.ExecutionLog!="" || sample.BenchNote!="" || !Execution.HealthyMedia(sample))return false;
+            string view=IntegrityView(order);
+            return view=="integrity_sfc" || view=="integrity_dism" || view=="integrity_both";
         }
         internal static bool PrintRequested(string text)
         {

@@ -13,6 +13,9 @@ namespace KernAid.Portable
     {
         public string Question, Topic, Code, Scope, Reply, Notice, Difference;
         public string BenchNote="";
+        // Local UI status only. A manual maintenance review is not proof of
+        // a repair for this case and cannot be replayed as a work receipt.
+        internal string IntegrityHeadline="";
         public string Plan="", Outcome="", Receipt="", ExecutionLog="", CaseId=Guid.NewGuid().ToString("N");
         public bool Verified, Functional, Archived, Superseded, Remeasured;
         public WorkMode Mode=WorkMode.Diagnosis;

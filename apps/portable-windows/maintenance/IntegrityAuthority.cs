@@ -1,5 +1,6 @@
 // Only the explicitly provisioned controlled build and the RC12 lab
-// runner include this operation. The ordinary package has no writer.
+// runner include this operation. Portable maintenance uses the separate
+// image-backed IntegrityRepair plan with a local review and approval.
 #if KERNAID_INTEGRITY_LAB || KERNAID_INTEGRITY_PRIVATE
 using System;
 using System.Globalization;

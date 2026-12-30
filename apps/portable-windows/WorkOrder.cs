@@ -36,7 +36,8 @@ namespace KernAid.Portable
                 Topics=new[]{primary};
                 return;
             }
-            Backup=requestMedia || WantsBackup(Question);
+            string topicRequest=BenchPolicy.TopicRequest(Question);
+            Backup=requestMedia || WantsBackup(topicRequest);
             ApplicationBackup=Backup && Regex.IsMatch(Question,@"(?i)\b(?:app|applicazion\w*|programm\w*|gestional\w*|software|database)\b");
             var topics=new List<string>();
             // A backup request takes precedence over a driver or service symptom.
@@ -44,7 +45,7 @@ namespace KernAid.Portable
             if(BenchPolicy.NeedsImage(Question))topics.Add("generic");
             string prior="";
             bool driverUpdate=false;
-            foreach(string part in Regex.Split(Question,@"(?i)(?:[\r\n,;.!?]+|\s+(?:e(?:\s+poi)?|ed|inoltre|poi|anche|ma)\s+)")) {
+            foreach(string part in Regex.Split(topicRequest,@"(?i)(?:[\r\n,;.!?]+|\s+(?:e(?:\s+poi)?|ed|inoltre|poi|anche|ma)\s+)")) {
                 if(String.IsNullOrWhiteSpace(part))continue;
                 string t=Triage.Topic(part,"");
                 // A coordinated lookup inherits the preceding object. Do not
@@ -186,7 +187,7 @@ namespace KernAid.Portable
             if(c.MediaWarning)return c.Outcome;
             if(c.Receipt!="")return "Esito di Manutenzione da controllare. "+CaseArchive.Receipt(c.Receipt);
             if(c.Superseded)return c.Outcome;
-            if(c.SystemIntegrity)return BenchPolicy.IntegrityOutcome;
+            if(c.SystemIntegrity)return c.BenchNote!="" ? c.BenchNote : BenchPolicy.IntegrityOutcome;
             // Ambiguity prevents selecting a service to change. It must not
             // hide the two independent measurements already collected.
             if(c.ExecutionLog!="" && c.Topic=="print")return c.Outcome;

@@ -224,7 +224,7 @@ namespace KernAid.Portable
             phase.Text=busy?"LAVORO IN CORSO":supportWarning?"PROTEGGI I DATI":
                 restoreRequired!=null?"RIPRISTINO DA PROVARE":backupPending?"COPIA DA VERIFICARE":
                 scanHold!=null && !interruptedWork?"MANUTENZIONE SOSPESA":
-                incomplete?"LAVORO SOSPESO":Last==null?"BANCO ASSISTENZA":
+                IntegritySummary!=""?"CONTROLLO LOCALE":incomplete?"LAVORO SOSPESO":Last==null?"BANCO ASSISTENZA":
                 Last.Archived?"PRATICA RIPRESA":currentWork.Any(c=>c.Verified && !c.Functional)?
                     "PROVA FUNZIONALE":currentWork.Count>1?"RIEPILOGO DEL LAVORO":"ULTIMO CONTROLLO";
             phase.Foreground=Ink(!busy && (supportWarning || incomplete || backupPending)?"#954616":"#507083");
@@ -249,7 +249,8 @@ namespace KernAid.Portable
                 var draft=new WorkOrder(WorkOrder.WithContext(value,reference),Mode,Last==null?"":Last.Topic,MediaSelected);
                 bool readOnlyBackup=draft.Backup && (Mode==WorkMode.Diagnosis || !MaintenanceLink.Included);
                 string warning=draft.Limited ? "Oltre quattro ambiti. Dividi la richiesta." :
-                    BenchPolicy.NeedsImage(draft.Question) ? "Solo locale · riparazione sospesa" :
+                    BenchPolicy.NeedsImage(draft.Question) ? (Mode==WorkMode.Diagnosis || !MaintenanceLink.Included ?
+                        "Solo locale · nessuna modifica" : "Solo locale · piano e backup prima di riparare") :
                     readOnlyBackup ? "Sola diagnosi · nessuna copia dei dati." : "";
                 color=warning!=""?"#954616":"#11685F";
                 bool sensitive=Agent.Sensitive(value);
@@ -309,16 +310,46 @@ namespace KernAid.Portable
             }
         }
 
-        async void OpenImageBackup(CaseFile c)
+        string IntegritySummary
         {
-            if(active!=null || closing || !currentWork.Contains(c) || c.Superseded || c.Archived ||
-                !BenchPolicy.NeedsImage(c.Question) || Mode==WorkMode.Diagnosis || c.Mode==WorkMode.Diagnosis ||
-                backupPending || supportWarning || MediaSelected || cases.Any(x=>x.MediaWarning))return;
-            var answer=await MaintenanceLink.OpenReview(MainWindow,"image_backup",false,askChecks);
-            if(closing)return;
-            c.BenchNote=answer.Note;
-            c.Activity.Add(answer.Note);
-            RefreshSummary();
+            get {
+                if(currentWork.Count!=1 || supportWarning || backupPending || restoreRequired!=null ||
+                    scanHold!=null || currentWork[0].Archived || !currentWork[0].SystemIntegrity)return "";
+                return currentWork[0].IntegrityHeadline;
+            }
+        }
+        bool CanReviewIntegrity(CaseFile c)
+        {
+            return !closing && MaintenanceLink.Included && Mode!=WorkMode.Diagnosis && c.Mode!=WorkMode.Diagnosis &&
+                currentWork.Contains(c) && c.SystemIntegrity && WorkOrder.Fresh(c,DateTime.UtcNow) &&
+                !backupPending && !supportWarning && !MediaSelected && restoreRequired==null && scanHold==null &&
+                !cases.Any(x=>x.MediaWarning);
+        }
+        // The image destination and approval stay in the pinned elevated
+        // console. Full Auto may open a review, never grant it permission.
+        async Task ReviewIntegrity(CaseFile c,WorkOrder order,bool direct)
+        {
+            if(!CanReviewIntegrity(c) || order.Question!=c.Question)return;
+            if(direct) {
+                if(active==null || active.IsCancellationRequested || askChecks || Mode!=WorkMode.Automatic ||
+                    currentWork.Count!=1 || c!=Last || !BenchPolicy.MayOpenIntegrity(order,c,DateTime.UtcNow))return;
+                Text("State").Text="Apro il piano locale. Scegli il disco in Manutenzione…";
+            } else if(active!=null)return;
+            var answer=await MaintenanceLink.OpenReview(MainWindow,BenchPolicy.IntegrityView(order),direct,askChecks);
+            if(closing || !currentWork.Contains(c))return;
+            RecordIntegrity(c,answer);
+            RefreshReplies();
+            if(!direct && summary!=null)ShowReply(summary);
+        }
+        void RecordIntegrity(CaseFile c,MaintenanceLink.Handoff answer)
+        {
+            if(answer.Invalidate)InvalidateReadings();
+            c.IntegrityHeadline=answer.IntegrityHeadline!="" ? answer.IntegrityHeadline :
+                answer.Uncertain ? "Esito non verificabile" : "Nessun intervento confermato";
+            c.BenchNote=c.Outcome=answer.Note!="" ? answer.Note : "Controlla il registro locale di Manutenzione.";
+            c.ExecutionLog="Manutenzione manuale · "+c.IntegrityHeadline+" · "+c.BenchNote;
+            c.Activity.Add(c.ExecutionLog);
+            if(currentWork.Count==1)orderNotice="";
         }
         bool HasUndo(CaseFile c)
         {
@@ -421,7 +452,7 @@ namespace KernAid.Portable
                first.Topic!="protection" && WorkOrder.View(first,DateTime.UtcNow)=="" && first.CopiedFiles==0)return;
             var content=new StackPanel();
             bool blocked=incomplete || supportWarning || backupPending;
-            string title=ScanHeadline()??SummaryTitle(currentWork,blocked);
+            string title=ScanHeadline()??(IntegritySummary!="" ? IntegritySummary : SummaryTitle(currentWork,blocked));
             content.Children.Add(Label(title,18,blocked?"#91451A":"#086F67",true));
             if(orderNotice.Length>0)content.Children.Add(Label(orderNotice,14,"#91451A",true));
             if(scanHold!=null)content.Children.Add(Label(scanNotice,14,"#91451A",true));
@@ -490,9 +521,12 @@ namespace KernAid.Portable
                 if(c.Topic=="protection" && MaintenanceLink.Included)
                     action("Quarantena · verifica e ripristina",OpenQuarantine,false);
 #endif
-                if(c==first && !diagnosis && BenchPolicy.NeedsImage(c.Question) && Mode!=WorkMode.Diagnosis && MaintenanceLink.Included &&
-                    !backupPending && !supportWarning && !MediaSelected && !c.Archived && !c.Superseded)
-                    action("Crea o verifica immagine USB · Controlla SFC e DISM (admin)",()=>OpenImageBackup(c),true);
+                if(CanReviewIntegrity(c)) {
+                    var review=new WorkOrder(c.Question,c.Mode,"",false);
+                    action(BenchPolicy.IntegrityCaption(BenchPolicy.IntegrityView(review))+" (admin)",
+                        async ()=>await ReviewIntegrity(c,review,false),true);
+                    buttons.ToolTip="Apre solo il piano. Prima di correggere un danno serve una nuova immagine su un disco dedicato.";
+                }
                 if(!blocked && CanMaintain && view!="" && !(LocalOnly && view=="online")) {
                     string caption=Execution.Caption(view);
                     action("Manutenzione · "+caption+" (admin)",()=>OpenMaintenance(c,view),true);
@@ -728,6 +762,9 @@ namespace KernAid.Portable
             }
 #endif
             var execution=new Execution(order,!shortcut && origin==null && !recheck && !online);
+            bool freshRequest=!shortcut && !recheck && !online && origin==null && reference==null && !media &&
+                !incomplete && !backupPending && !supportWarning && restoreRequired==null && scanHold==null &&
+                question==order.Question && Prompt.Text.Trim()==question;
             bool retain=origin!=null && currentWork.Contains(origin) && order.Mode==origin.Mode && !incomplete;
             if(!retain){currentWork.Clear();incomplete=false;orderNotice="";}
             if(summary!=null){Log.Children.Remove(summary);summary=null;}
@@ -899,6 +936,12 @@ namespace KernAid.Portable
                     }
                 }
                 if(order.Limited){incomplete=true;orderNotice+=" Controllati i primi quattro ambiti. Invia separatamente gli altri problemi.";}
+                if(imageRequired && !closing && currentWork.Count==1 && Last==currentWork[0] && Last.SystemIntegrity) {
+                    token.ThrowIfCancellationRequested();
+                    Last.IntegrityHeadline=!CanReviewIntegrity(Last) ? "Dati locali · nessuna modifica" :
+                        !Execution.HealthyMedia(Last) ? "Stato dei dischi da verificare" : "Piano da verificare in Manutenzione";
+                    if(freshRequest && order.Automatic)await ReviewIntegrity(Last,order,true);
+                }
                 if(!closing && !incomplete && order.Automatic) {
                     await RunActions(execution,token);
                     token.ThrowIfCancellationRequested();

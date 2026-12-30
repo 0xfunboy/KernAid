@@ -143,7 +143,10 @@ namespace KernAid.Portable
             string preview=Text("ScopePreview").Text;
             UserFlow(preview.Contains("Solo locale") && preview.EndsWith(BenchPolicy.IntegrityTitle,StringComparison.Ordinal));
             var order=new WorkOrder(request,Mode,Last==null?"":Last.Topic,false);
-            var agent=new Agent {RepeatTopic=order.Topics.Single(),CurrentQuestionOnly=true,Collect=AgentTests.Fake,
+            var agent=new Agent {RepeatTopic=order.Topics.Single(),CurrentQuestionOnly=true,
+                Collect=(id,online,cancel)=>id=="physical" && !online ?
+                    new Evidence(id,"info","Disco di prova","","disks=1 health_warning=0 unhealthy=0 health_unknown=0 complete=0") :
+                    AgentTests.Fake(id,online,cancel),
                 Approve=text=>{throw new InvalidOperationException("Unexpected outbound request.");},
                 Ask=(text,token)=>{throw new InvalidOperationException("Unexpected provider.");}};
             var item=agent.Run(request,Last,System.Threading.CancellationToken.None);
@@ -154,19 +157,36 @@ namespace KernAid.Portable
                 PlanDetails(item).Contains(BenchPolicy.IntegrityTitle));
             Prompt.Clear();
             currentWork.Clear();currentWork.Add(item);Last=item;
-            incomplete=true;orderNotice=BenchPolicy.Barrier;
+            incomplete=true;orderNotice=BenchPolicy.IntegrityBarrier(order);
             RefreshSummary();
             var panel=(StackPanel)summary.Child;
             var actions=panel.Children.OfType<WrapPanel>().SelectMany(p=>p.Children.OfType<Button>())
                 .Select(b=>System.Windows.Automation.AutomationProperties.GetName(b)).Where(s=>!String.IsNullOrEmpty(s)).ToArray();
             UserFlow(Text("Section").Text==BenchPolicy.IntegrityTitle && !SuggestionVisible &&
                 panel.Children.OfType<TextBlock>().Any(x=>x.Text==BenchPolicy.IntegrityOutcome) &&
-                panel.Children.OfType<TextBlock>().Any(x=>x.Text==BenchPolicy.Barrier) &&
-                actions.Length==1 && actions[0].StartsWith("Crea o verifica immagine USB") && actions[0].EndsWith(BenchPolicy.IntegrityTitle));
+                panel.Children.OfType<TextBlock>().Any(x=>x.Text.Contains("nuova immagine") && x.Text.Contains("WinRE")) &&
+                actions.Length==1 && actions[0].StartsWith("Piano combinato · prima DISM, poi SFC") && actions[0].EndsWith(BenchPolicy.IntegrityTitle));
+            UserFlow(CanReviewIntegrity(item) && !CanMaintain);
+            backupPending=true;UserFlow(!CanReviewIntegrity(item));backupPending=false;
+            supportWarning=true;UserFlow(!CanReviewIntegrity(item));supportWarning=false;
             Find<RadioButton>("Diagnose").IsChecked=true;
             RefreshSummary();
-            UserFlow(!((StackPanel)summary.Child).Children.OfType<WrapPanel>().SelectMany(p=>p.Children.OfType<Button>())
-                .Any(b=>System.Windows.Automation.AutomationProperties.GetName(b).StartsWith("Crea o verifica immagine USB")));
+            UserFlow(!CanReviewIntegrity(item) && !((StackPanel)summary.Child).Children.OfType<WrapPanel>().SelectMany(p=>p.Children.OfType<Button>())
+                .Any(b=>System.Windows.Automation.AutomationProperties.GetName(b).StartsWith("Piano combinato")));
+            Find<RadioButton>("Auto").IsChecked=true;
+            foreach(int code in new[]{89076,89202,89502,89505,89306}) {
+                var answer=MaintenanceLink.Decode("integrity_both",code);
+                RecordIntegrity(item,answer);
+                RefreshSummary();
+                var labels=((StackPanel)summary.Child).Children.OfType<TextBlock>().Select(t=>t.Text).ToArray();
+                UserFlow(labels.First()==answer.IntegrityHeadline && labels.Count(s=>s==answer.Note)==1 &&
+                    !labels.Contains(BenchPolicy.IntegrityOutcome) && WorkOrder.Next(item)==answer.Note &&
+                    item.Receipt=="" && !item.Verified && !item.Functional && !CanMaintain &&
+                    CanReviewIntegrity(item)==!answer.Invalidate && item.Superseded==answer.Invalidate);
+                var technical=CaseArchive.Report(new[]{item},false);
+                UserFlow(technical.Contains(answer.Note) && technical.Contains(BenchPolicy.IntegrityTitle) &&
+                    technical.Contains("Risoluzione da verificare.") && !CaseArchive.Report(new[]{item},true).Contains(answer.Note));
+            }
             Reset();
         }
 
@@ -321,7 +341,7 @@ namespace KernAid.Portable
             Console.WriteLine("PASS WPF coverage, local fallback, alert, cancellation and archive isolation");
             CheckIntegrityTurn(); // following the antivirus request
             CheckIntegrityTurn(); // as a first request
-            Console.WriteLine("PASS WPF local system integrity, first turn and after ClamAV, image review only in maintenance modes");
+            Console.WriteLine("PASS WPF local system integrity, first turn and after ClamAV, combined plan, backup and postboot notices, no case closure");
             Theme.Apply(Appearance.System);
             Console.WriteLine("PASS WPF typed headings, literal text, three viewports, editable Tab and click, Escape, stale suggestions, gates and reset");
         }

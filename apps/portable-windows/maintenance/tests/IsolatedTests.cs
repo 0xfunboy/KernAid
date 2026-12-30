@@ -776,8 +776,10 @@ namespace KernAid.Maintenance
             UpdateProxyTests.Run();
             LinkOperationTests.Run();
             IntegrityBackupTests.Run();
+            UsbSnapshotTests.Run();
             IntegrityCheckTests.Run();
             RenderTests.Initialize();
+            IntegrityRepairTests.Run();
             IntegrityReview();
             Routing();Console.WriteLine("PASS closed maintenance view set, interrupted journal precedence and explicit service targets");
             AutomaticRequests();Console.WriteLine("PASS Full Auto typed scopes, fixed handoff, digest binding, no driver or recovery commands");

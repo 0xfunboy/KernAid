@@ -1083,7 +1083,7 @@ impl App {
             (true, Intent::Boot) if efi => "Cosa indicano i controlli su Windows Boot Manager nella partizione EFI? Come verifico l’avvio di Windows o dell’ambiente di ripristino previsto?",
             (true, Intent::Boot) => "Problema di avvio di Windows. Cosa indicano i controlli su winload.efi? Come verifico al riavvio?",
             (true, Intent::Repair) => "Verifica Windows Update. Il controllo di hosts indica un blocco? Come verifico dopo il riavvio?",
-            (_, Intent::Integrity) => "Quali segnali di integrità Windows risultano sul disco? Quali limiti e come verificare SFC e DISM in Windows dopo il riavvio?",
+            (_, Intent::Integrity) => "Quali indizi risultano dai registri offline? Come verifico SFC e DISM dalla chiavetta con Windows avviato?",
             (_, Intent::Service | Intent::RestoreService) => "Cosa indica la modalità di avvio dello Spooler di stampa? Quali rischi ci sono e come verifico la stampa in Windows?",
             (_, Intent::Search | Intent::RestoreSearch) => "Cosa indica la modalità di avvio di Windows Search? Quali rischi ci sono e come verifico la ricerca in Windows?",
             (_, _) if intent.network() => "Cosa indicano insieme Ethernet e il proxy WinHTTP per Windows Update? Valuta i rischi e come verificare rete e aggiornamenti in Windows senza installarli. Non presumere che il proxy sia inattivo.",
@@ -1572,6 +1572,25 @@ impl App {
                 && !s.contains(['\\', '/'])
                 && super::assistant::validate_symptom(s).is_ok()
         });
+        if self.desk.intent == Intent::Integrity
+            && task == Task::Inspect
+            && self.desk.summary.is_some()
+            && apply.is_none()
+            && undo.is_none()
+        {
+            let inventory = self
+                .snapshot
+                .as_ref()
+                .map(|s| s.lines.as_slice())
+                .unwrap_or_default();
+            if crate::storage_warning(inventory, &self.results) {
+                self.desk.lines.insert(0, crate::triage::STOP.into());
+            } else {
+                self.desk
+                    .lines
+                    .push(super::assistant::WINDOWS_INTEGRITY_GUIDE.into());
+            }
+        }
         // An undo ticket following an apply is not a request for another
         // mutation. U always asks the engine to rediscover the sealed backup.
         let (task, token) = match (task, apply, undo) {
@@ -1954,6 +1973,7 @@ mod tests {
             "SFC /scannow",
             "DISM /Online /Cleanup-Image /RestoreHealth",
             "ripara i file di sistema con sfc e dism",
+            "Ripara Windows con DISM e SFC, con backup e rollback.",
         ] {
             assert!(Intent::request(request) == Some(Intent::Integrity));
         }
@@ -2006,6 +2026,35 @@ mod tests {
             ] {
                 assert!(!ui.desk.permits(task));
             }
+        }
+    }
+
+    #[test]
+    fn integrity_guide_stays_on_screen_and_yields_to_storage_warnings() {
+        let summary = "Riparazioni SFC e DISM · Componenti leggibili 4 su 4.";
+        for warning in [false, true] {
+            let mut ui = selected();
+            ui.desk.intent = Intent::Integrity;
+            ui.desk.task = Some(Task::Inspect);
+            if warning {
+                ui.results.insert("disk".into(), "NTFS: degraded".into());
+            }
+            ui.offline_result(
+                Task::Inspect,
+                Report {
+                    lines: vec![summary.into()],
+                    summary: Some(summary.into()),
+                    ..Report::default()
+                },
+            );
+            let visible = ui.desk.lines.join("\n");
+            assert_eq!(visible.contains("KernAid.exe"), !warning);
+            assert_eq!(visible.starts_with(crate::triage::STOP), warning);
+            assert!(ui.desk.next.is_none() && ui.desk.pending.is_none());
+            assert_eq!(ui.desk.summary.as_deref(), Some(summary));
+            ui.consult_offline();
+            assert_eq!(ui.offline_context.as_deref(), Some(summary));
+            assert!(!ui.draft.contains("KernAid.exe"));
         }
     }
 

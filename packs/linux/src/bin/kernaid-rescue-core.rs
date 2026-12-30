@@ -398,6 +398,14 @@ fn machine() -> Machine {
 
 type Results = std::collections::BTreeMap<String, String>;
 
+fn storage_warning(lines: &[String], results: &Results) -> bool {
+    // A warning out of preview range still takes priority over all tests.
+    lines.iter().any(|l| l.starts_with("  ! Interrompi"))
+        || results
+            .values()
+            .any(|s| s.ends_with(": repair-required") || s.ends_with(": degraded"))
+}
+
 fn evidence(
     system: &str,
     lines: &[String],
@@ -412,11 +420,7 @@ fn evidence(
             drivers::driver_status(group)
         ));
     }
-    // A warning out of preview range still takes priority over all tests.
-    let danger = lines.iter().any(|l| l.starts_with("  ! Interrompi"))
-        || results
-            .values()
-            .any(|s| s.ends_with(": repair-required") || s.ends_with(": degraded"));
+    let danger = storage_warning(lines, results);
     if danger {
         summary.push_str(triage::STOP);
         summary.push('\n');
@@ -498,7 +502,7 @@ fn main() -> ExitCode {
             "Nessun volume montato. Per i dati importanti lavora su una copia.".to_owned();
         loop {
             print!(
-                "\x1b[2J\x1b[H\x1b[1;36m  KernAid   /   Rescue AI   0.1.0-rc.8\x1b[0m      SOLA LETTURA\n\n"
+                "\x1b[2J\x1b[H\x1b[1;36m  KernAid   /   Rescue AI   0.1.0-rc.14\x1b[0m      SOLA LETTURA\n\n"
             );
             let net = network::current();
             network::show(net);

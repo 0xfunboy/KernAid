@@ -358,7 +358,8 @@ namespace KernAid.Portable
                 case "updates": ids = new[] { "updates" }; break;
                 case "protection": ids = new[] { "antivirus" }; break;
                 case "storage": case "data": ids = new[] { "storage", "physical" }; break;
-                default: ids = new[] { "devices", "services", "events" }; break;
+                default: ids = c.SystemIntegrity ? new[] { "system", "storage", "physical" } :
+                    new[] { "devices", "services", "events" }; break;
             }
             string result = String.Join(" ", ids.Select(c.Find).Where(e => e != null).Select(e => Summary(c, e)));
             return result == "" ? "Nessuna misura sintetica disponibile per questo controllo." : result;
@@ -398,7 +399,8 @@ namespace KernAid.Portable
             if (!customer) text.AppendLine("Pratica " + id);
             for (int i = 0; i < cases.Count; i++) {
                 CaseFile c = cases[i];
-                text.AppendLine().AppendLine((i + 1).ToString(CultureInfo.InvariantCulture) + ". " + Triage.Labels[c.Topic] + " | " + Date(c));
+                var heading = c.SystemIntegrity ? BenchPolicy.IntegrityTitle : Triage.Labels[c.Topic];
+                text.AppendLine().AppendLine((i + 1).ToString(CultureInfo.InvariantCulture) + ". " + heading + " | " + Date(c));
                 if (c.Topic == "drivers" && Scope(c) != "") text.AppendLine("Classe richiesta · " + DriverClasses.Label(c.Scope));
                 if (c.Baseline != null) {
                     text.AppendLine("Riferimento storico del " + Date(c.Baseline));
@@ -421,7 +423,8 @@ namespace KernAid.Portable
             }
             CaseFile last = cases[cases.Count - 1];
             if (last.Archived || !last.Verified || !last.Functional)
-                text.AppendLine().AppendLine("Prossima verifica").AppendLine(Next(last.Topic));
+                text.AppendLine().AppendLine("Prossima verifica").AppendLine(last.SystemIntegrity ?
+                    "Controlla l’esito di Manutenzione e riprova il sintomo segnalato prima di chiudere la pratica." : Next(last.Topic));
             return text.ToString();
         }
     }

@@ -12,8 +12,61 @@ namespace KernAid.Portable
             Console.WriteLine("PASS work order · "+what);
         }
 
+        static void IntegrityReviews()
+        {
+            MaintenanceLinkTests.CheckIntegrityNotices();
+            var time=DateTime.UtcNow;
+            foreach(var pair in new[]{
+                new[]{"Ripara i file di sistema con SFC e DISM.","integrity_both"},
+                new[]{"Ripara Windows con DISM e SFC","integrity_both"},
+                new[]{"Ripara Windows con DISM e SFC, con backup e rollback.","integrity_both"},
+                new[]{"Esegui SFC con backup di sistema.","integrity_sfc"},
+                new[]{"Esegui DISM e poi SFC","integrity_both"},
+                new[]{"SFC /scannow","integrity_sfc"},
+                new[]{"Usa SFC per ripristinare i file protetti.","integrity_sfc"},
+                new[]{"DISM.exe /Online /Cleanup-Image /RestoreHealth","integrity_dism"},
+                new[]{"Ripara l’archivio dei componenti con DISM.","integrity_dism"}}) {
+                var order=new WorkOrder(pair[0],WorkMode.Automatic,"drivers",false);
+                var sample=new CaseFile {Question=order.Question,Topic="generic",Mode=order.Mode,ObservedUtc=time};
+                var disk=new Evidence("physical","info","","","disks=1 health_warning=0 unhealthy=0 health_unknown=0 complete=0");
+                if(BenchPolicy.MayOpenIntegrity(order,sample,time))throw new Exception("Missing physical status.");
+                sample.Items.Add(disk);
+                if(BenchPolicy.IntegrityView(order)!=pair[1] || !BenchPolicy.MayOpenIntegrity(order,sample,time) ||
+                    WorkOrder.View(sample,time)!="" || BenchPolicy.MayOpenIntegrity(order,sample,time.AddMinutes(16)) ||
+                    (pair[1]=="integrity_both" && BenchPolicy.IntegrityScope(order)!=BenchPolicy.IntegritySubject.Unspecified))
+                    throw new Exception("Wrong local plan for "+pair[0]);
+                var assist=new WorkOrder(pair[0],WorkMode.Assisted,"",false);
+                if(BenchPolicy.IntegrityView(assist)!=pair[1] || BenchPolicy.MayOpenIntegrity(assist,sample,time) ||
+                    BenchPolicy.IntegrityView(new WorkOrder(pair[0],WorkMode.Diagnosis,"",false))!="" ||
+                    BenchPolicy.IntegrityView(new WorkOrder(pair[0],order.Mode,"",true))!="image_backup")
+                    throw new Exception("Mode or copy prerequisite ignored.");
+                foreach(Action<CaseFile> change in new Action<CaseFile>[] {c=>c.Superseded=true,c=>c.Archived=true,
+                    c=>c.Question="Esegui SFC?",c=>c.BenchNote="earlier",c=>c.Receipt="Applied",c=>c.ExecutionLog="earlier",
+                    c=>c.Mode=WorkMode.Assisted,c=>c.ObservedUtc=time.AddMinutes(1),c=>c.Verified=true}){
+                    var invalid=new CaseFile {Question=order.Question,Topic="generic",Mode=order.Mode,ObservedUtc=time};
+                    invalid.Items.Add(disk);
+                    change(invalid);
+                    if(BenchPolicy.MayOpenIntegrity(order,invalid,time))throw new Exception("Unexpected automatic review.");
+                }
+            }
+            foreach(var request in new[]{"Non riparare i file di sistema con SFC.","Come si esegue DISM?",
+                "SFC /verifyonly","Esegui SFC e poi DISM","SFC /scannow & riavvia","Esegui DISM da C:\\esempio",
+                "Controlla SFC e DISM","Ripara la rete e poi esegui SFC","Prima salva i PDF, poi ripara Windows con DISM",
+                "Ripristina l’archivio dei componenti","CHKDSK /f","Esegui SFC senza backup"}) {
+                var order=new WorkOrder(request,WorkMode.Automatic,"",false);
+                if(BenchPolicy.IntegrityView(order)!="image_backup")throw new Exception("Escalated ambiguous request · "+request);
+            }
+            foreach(var request in new[]{"Salva i PDF e poi ripara Windows con DISM e SFC con backup e rollback.",
+                "Esegui SFC con backup di sistema e dei PDF.","Ripara Windows con DISM e SFC con backup dell’app."}) {
+                var order=new WorkOrder(request,WorkMode.Automatic,"",false);
+                if(!order.Backup || order.Topics.First()!="data" || BenchPolicy.IntegrityView(order)!="image_backup")
+                    throw new Exception("Lost separate copy prerequisite.");
+            }
+            Check(true,"typed plans for SFC, DISM and combined checks, independent image recovery notices and replay gates");
+        }
         internal static void Run()
         {
+            IntegrityReviews();
             var auto=WorkMode.Automatic;
             var multi=new WorkOrder("Non va il Wi-Fi e non sento l’audio. Trova la causa e risolvi.",auto,"",false);
             var media=new WorkOrder("Salva foto e video su questa chiavetta e poi risolvi il problema",auto,"audio",false);

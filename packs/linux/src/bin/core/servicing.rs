@@ -1,7 +1,7 @@
 //! Interpret a servicing preflight. Evidence is advisory: historic CBS
 //! errors, the presence of files and model replies cannot authorize writes.
 use super::{OFFLINE, Opinion};
-pub(super) const LIMITS: &str = "Sono indizi storici, non un esito di SFC o DISM. Rescue ha letto il disco senza modificarlo. Per la verifica completa serve un ambiente Windows. Prima di ogni riparazione verifica una copia ripristinabile del sistema.";
+pub(super) const LIMITS: &str = "Rescue ha letto il disco senza modificarlo. I registri possono contenere errori storici. SFC e DISM non sono stati eseguiti. Per i controlli nativi con KernAid serve Windows avviato.";
 pub(super) fn relevant(summary: &str, count: usize) -> bool {
     summary
         .lines()

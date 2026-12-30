@@ -15,6 +15,25 @@ namespace KernAid.Portable
                    !response.Note.Contains("Nessuna riparazione richiesta.") || response.Note.Contains("Nessun danno")!=(code%100==1))
                     throw new Exception("An integrity probe was promoted to a repair or misreported.");
             }
+            foreach(var view in new[]{"integrity_sfc","integrity_dism","integrity_both","image_backup"}) {
+                string arg=view=="image_backup" ? "--review-integrity-backup" : "--review-"+view.Replace('_','-');
+                if(MaintenanceLink.ViewArgument(view)!=arg || MaintenanceLink.AutoView(view)!=0 ||
+                    MaintenanceLink.ViewArgument(view+" --apply")!=null || MaintenanceLink.Decode(view,0).Invalidate ||
+                    !MaintenanceLink.Decode(view,89003).Uncertain)throw new Exception("Unexpected write route for image review.");
+                foreach(int basis in new[]{89300,89400,89500}) {
+                    for(int i=1;i<=6;i++){
+                        var receipt=MaintenanceLink.Decode(view,basis+i);
+                        if(receipt.Matched || receipt.Result!="" || receipt.Invalidate!=(i>=3) || receipt.Uncertain!=(i==3) ||
+                            receipt.IntegrityHeadline=="" || !receipt.Note.StartsWith(basis==89300 ? "SFC · " : basis==89400 ? "DISM · " : "DISM e SFC · ") ||
+                            (i==4)!=receipt.Note.Contains("WinRE") || (i==5)!=receipt.Note.Contains("Riavvia") ||
+                            (i==6)!=receipt.Note.Contains("verificato l’intervento precedente"))
+                            throw new Exception("Unbound integrity notice attributed to this case, or wrong recovery guidance.");
+                    }
+                }
+                foreach(int code in new[]{-1,71,76,89072,89105,89200,89300,89307,89407,89507,89606})
+                    if(!MaintenanceLink.Decode(view,code).Uncertain || MaintenanceLink.Decode(view,code).Matched)
+                        throw new Exception("Unknown integrity result accepted.");
+            }
         }
         public static int Main(string[] args)
         {

@@ -129,7 +129,7 @@ try {
     $signature=Get-AuthenticodeSignature -LiteralPath $exe.FullName
     Assert-KernAidPublisher $signature $policy
     $version=[Diagnostics.FileVersionInfo]::GetVersionInfo($exe.FullName).FileVersion
-    if ($version -cnotin '0.3.0.91','0.3.0.92','0.3.0.93','0.3.0.94') {throw 'Unexpected launcher file version.'}
+    if ($version -cnotin '0.3.0.91','0.3.0.92','0.3.0.93','0.3.0.94','0.3.0.95') {throw 'Unexpected launcher file version.'}
     $archiveStream=[IO.File]::OpenRead($zip.FullName)
     try {
         $reader=[System.Reflection.PortableExecutable.PEReader]::new($stream,[System.Reflection.PortableExecutable.PEStreamOptions]::LeaveOpen)

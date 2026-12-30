@@ -15,15 +15,16 @@ using Microsoft.Win32.SafeHandles;
 
 namespace KernAid.Maintenance
 {
-    // One typed backup-only action under the console's Store.Lock. No plan
-    // argument, command line, destination path or approval from the provider.
-    // A readable image is evidence, never authority to run SFC or DISM.
+    // One typed backup under the console's Store.Lock. An existing image is
+    // evidence only. A repair callback can run only inside the same attempt
+    // that created, read back and durably recorded a fresh image.
     internal sealed class IntegrityBackup
     {
         const string Unsupported="Servono Windows x64, Backup di Windows e un solo disco GPT interno con avvio e sistema sullo stesso disco.";
-        const string Target="Serve un disco USB fisico separato, sano, GPT con un solo volume dati NTFS e BitLocker sbloccato.";
-        const string Encrypted="Il disco USB deve essere completamente cifrato con BitLocker, con protezione attiva e volume sbloccato.";
-        const string Occupied="Il disco USB contiene già dati. Per una nuova copia scegli un disco vuoto. Se hai già creato un’immagine, usa «Verifica immagine esistente».";
+        const string Target="Serve un disco separato e dedicato, sano, GPT con un solo volume dati NTFS, non condiviso e BitLocker sbloccato.";
+        const string Encrypted="Il disco deve essere completamente cifrato con BitLocker, con protezione attiva e volume sbloccato.";
+        const string RecoveryKey="Serve una password di ripristino BitLocker già configurata e custodita a parte. Non comunicarla a KernAid.";
+        const string Occupied="Il disco contiene già dati. Per una nuova copia scegli un disco vuoto. Se hai già creato un’immagine, usa «Verifica immagine esistente».";
         const string Missing="Manca una ricevuta completa su questo PC. Se la copia è stata interrotta, conserva il disco e controlla Backup di Windows.";
         const string Mismatch="La copia non corrisponde alla ricevuta originale. Conserva il supporto e verifica il backup prima di intervenire.";
         const string Drift="Computer, programma o disco cambiato. Nessun nuovo tentativo automatico.";
@@ -33,10 +34,15 @@ namespace KernAid.Maintenance
         const string Reserved="E3C9E316-0B5C-4DB8-817D-F92DF00215AE";
         const long GiB=1024L*1024L*1024L;
         readonly string id,key,toolDigest,computer,targetId,source,arguments,stamp,medium,origin;
+        readonly string recoverySet;
         readonly char letter;
         readonly long at;
         int consumed;
+        Action liveRecheck;
+        int ownerThread;
         internal readonly string Review;
+        internal string BackupId {get{return ContentHash(Review);}}
+        static string ContentHash(string text){return Check.Digest(Encoding.UTF8.GetBytes(text));}
 
         [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
         static extern bool GetVolumeNameForVolumeMountPoint(string path,StringBuilder result,int length);
@@ -79,8 +85,10 @@ namespace KernAid.Maintenance
         static string Digest(Stream stream) {using(var sha=SHA256.Create())return Check.Hex(sha.ComputeHash(stream));}
         static FileStream OpenTool()
         {
-            Check.Require(File.Exists(Tool) && Path.IsPathRooted(Tool),Unsupported);
-            Store.Plain(Environment.SystemDirectory);Store.Plain(Tool);
+            Check.Require(Environment.Is64BitProcess && File.Exists(Tool) && Path.IsPathRooted(Tool) &&
+                String.Equals(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"System32"),
+                    Environment.SystemDirectory,StringComparison.OrdinalIgnoreCase),Unsupported);
+            Store.Plain(Directory.GetParent(Environment.SystemDirectory).FullName);Store.Plain(Environment.SystemDirectory);Store.Plain(Tool);
             var lease=new FileStream(Tool,FileMode.Open,FileAccess.Read,FileShare.Read);
             try {
                 var owner=File.GetAccessControl(Tool).GetOwner(typeof(SecurityIdentifier)).Value;
@@ -112,7 +120,7 @@ namespace KernAid.Maintenance
         {
             internal uint Index,Bus;
             internal string Unique,Guid;
-            internal bool System,Boot;
+            internal bool System,Boot,VirtualScsi;
             internal long Capacity;
             internal string Key {get{return Check.Join(Number(Index),Number(Bus),Unique,Guid,Number(Capacity));}}
         }
@@ -122,12 +130,14 @@ namespace KernAid.Maintenance
             string requirement=external?Target:Unsupported;
             Query(Storage,"SELECT * FROM MSFT_Disk WHERE Number="+Number(index),row=>{
                 Check.Require(disk==null && N(row,"Number")==index && N(row,"HealthStatus")==0 &&
-                    N(row,"PartitionStyle")==2 && !Flag(row,"IsReadOnly") && !Flag(row,"IsOffline"),requirement);
+                    N(row,"PartitionStyle")==2 && !Flag(row,"IsReadOnly") && !Flag(row,"IsOffline") &&
+                    !Flag(row,"IsClustered"),requirement);
                 Guid guid;
                 string unique=(row["UniqueId"] as string??"").Trim();
                 if(unique.Length==0 || !Guid.TryParse(row["Guid"] as string,out guid) || guid==Guid.Empty)throw new Refusal(requirement);
                 disk=new Disk { Index=index, Bus=N(row,"BusType"), Unique=unique, Guid=guid.ToString("N"),
                     System=Flag(row,"IsSystem"), Boot=Flag(row,"IsBoot"), Capacity=checked((long)(ulong)row["Size"])};
+                disk.VirtualScsi=VirtualScsiDisk(disk.Bus,row["FriendlyName"] as string);
             });
             Check.Require(disk!=null,requirement);
             return disk;
@@ -140,12 +150,14 @@ namespace KernAid.Maintenance
                 if(paths==null || !paths.Contains(volume+"\\",StringComparer.OrdinalIgnoreCase))return;
                 Check.Require(!parent.HasValue && Convert.ToChar(row["DriveLetter"],CultureInfo.InvariantCulture)==drive &&
                     !Flag(row,"IsReadOnly") && !Flag(row,"IsOffline"),Target);
+                if(external)Check.Require(paths.Length==2 && paths.Contains(drive+@":\",StringComparer.OrdinalIgnoreCase),Target);
                 parent=N(row,"DiskNumber");
             });
             if(!parent.HasValue)throw new Refusal(external?Target:Unsupported);
             var disk=ReadDisk(parent.Value,external);
             if(external) {
-                Check.Require(disk.Bus==7,"Il disco selezionato non risulta collegato via USB. Scegli un disco USB fisico separato.");
+                Check.Require(disk.Bus==7 || disk.VirtualScsi,
+                    "Scegli un disco USB esterno. Nelle macchine virtuali Hyper-V è ammesso anche un secondo disco SCSI o SAS virtuale dedicato.");
                 int data=0,msr=0;
                 Query(Storage,"SELECT * FROM MSFT_Partition WHERE DiskNumber="+Number(parent.Value),row=>{
                     Guid type;
@@ -158,25 +170,89 @@ namespace KernAid.Maintenance
             }
             return disk;
         }
-        static void RequireEncrypted(char drive,string volume)
+        internal static bool VirtualDiskName(string friendly)
+        {
+            return String.Equals((friendly??"").Trim(),"Msft Virtual Disk",StringComparison.OrdinalIgnoreCase);
+        }
+        internal static bool VirtualScsiDisk(uint bus,string friendly)
+        {
+            return (bus==1 || bus==10) && VirtualDiskName(friendly);
+        }
+        static void RequireHyperV()
         {
             int matches=0;
+            Query(@"root\cimv2","SELECT * FROM Win32_ComputerSystem",row=>{
+                Check.Require(++matches==1 && Flag(row,"HypervisorPresent") &&
+                    String.Equals(row["Manufacturer"] as string,"Microsoft Corporation",StringComparison.OrdinalIgnoreCase) &&
+                    String.Equals(row["Model"] as string,"Virtual Machine",StringComparison.OrdinalIgnoreCase),Target);
+            });
+            Check.Require(matches==1,Target);
+        }
+        internal static void RequirePrivateShare(char drive,string name,string path,uint type)
+        {
+            // Temporary and administrative flags can both decorate disk shares.
+            // Ignore printers, devices and IPC only. An unresolved disk path
+            // cannot prove that the share is outside the chosen volume.
+            uint kind=type&0xffu;
+            if(kind>=1 && kind<=3)return;
+            Check.Require(kind==0 && Regex.IsMatch(path??"",@"\A[A-Za-z]:\\"),Target);
+            if(!path.StartsWith(drive+":",StringComparison.OrdinalIgnoreCase))return;
+            Check.Require(type==0x80000000u && String.Equals(name,drive+"$",StringComparison.OrdinalIgnoreCase) &&
+                String.Equals(path,drive+@":\",StringComparison.OrdinalIgnoreCase),Target);
+        }
+        static void RequireUnshared(char drive)
+        {
+            Query(@"root\cimv2","SELECT * FROM Win32_Share",row=>{
+                RequirePrivateShare(drive,row["Name"] as string,row["Path"] as string,N(row,"Type"));
+            });
+        }
+        // Query opaque protector identifiers only. No password, recovery key
+        // material or protector identifier is persisted in clear text.
+        internal static string ProtectorSet(string[] ids)
+        {
+            Check.Require(ids!=null && ids.Length>=1 && ids.Length<=64,RecoveryKey);
+            var canonical=new SortedSet<string>(StringComparer.Ordinal);
+            foreach(var id in ids) {
+                Guid guid;
+                Check.Require(Guid.TryParseExact(id,"B",out guid) && guid!=Guid.Empty &&
+                    canonical.Add(guid.ToString("N")),RecoveryKey);
+            }
+            return Check.Join(canonical.ToArray());
+        }
+        static string RequireEncrypted(char drive,string volume)
+        {
+            int matches=0;
+            string recovery=null;
             Query(@"root\cimv2\Security\MicrosoftVolumeEncryption",
                 "SELECT * FROM Win32_EncryptableVolume WHERE DriveLetter='"+drive+":'",row=>{
                     Check.Require(++matches==1 && Canonical(row["DeviceID"] as string)==volume && N(row,"ProtectionStatus")==1,Encrypted);
                     using(var result=row.InvokeMethod("GetConversionStatus",null,new InvokeMethodOptions{Timeout=TimeSpan.FromSeconds(15)}))
                         Check.Require(N(result,"ReturnValue")==0 && N(result,"ConversionStatus")==1 && N(result,"EncryptionPercentage")==100,Encrypted);
+                    using(var input=row.GetMethodParameters("GetKeyProtectors")) {
+                        input["KeyProtectorType"]=3u;
+                        using(var result=row.InvokeMethod("GetKeyProtectors",input,new InvokeMethodOptions{Timeout=TimeSpan.FromSeconds(15)})) {
+                            Check.Require(N(result,"ReturnValue")==0,RecoveryKey);
+                            var ids=result["VolumeKeyProtectorID"] as string[];
+                            if(ids!=null && ids.Length!=0)recovery=ProtectorSet(ids);
+                        }
+                    }
                 });
             Check.Require(matches==1,Encrypted);
+            return recovery;
         }
         internal static long Space(Disk os,Disk usb,long available)
         {
             Check.Require(os.System && os.Boot && os.Capacity>GiB,Unsupported);
-            Check.Require(new uint[]{3,10,11,17}.Contains(os.Bus),"Tipo di disco Windows non supportato. Serve un disco fisico interno IDE, SAS, SATA o NVMe.");
-            Check.Require(usb.Bus==7 && !usb.System && !usb.Boot && os.Index!=usb.Index && usb.Guid!=os.Guid &&
+            bool virtualPair=(os.Bus==1 || os.Bus==10) && os.VirtualScsi && usb.Bus==os.Bus && usb.VirtualScsi;
+            Check.Require(virtualPair || new uint[]{3,10,11,17}.Contains(os.Bus),
+                "Serve Windows su disco IDE, SAS, SATA, NVMe o su una coppia di dischi virtuali SCSI o SAS Hyper-V.");
+            Check.Require((usb.Bus==7 || virtualPair) && !usb.System && !usb.Boot && os.Index!=usb.Index &&
+                !String.IsNullOrWhiteSpace(os.Guid) && !String.IsNullOrWhiteSpace(usb.Guid) &&
+                !String.IsNullOrWhiteSpace(os.Unique) && !String.IsNullOrWhiteSpace(usb.Unique) &&
+                !String.Equals(os.Guid,usb.Guid,StringComparison.OrdinalIgnoreCase) &&
                 !String.Equals(os.Unique,usb.Unique,StringComparison.OrdinalIgnoreCase),Target);
             long bound=checked(os.Capacity+Math.Max(8*GiB,os.Capacity/10));
-            Check.Require(available<=usb.Capacity && available>=bound,"Spazio insufficiente. Servono almeno "+Number((bound+GiB-1)/GiB)+" GiB disponibili sul disco USB.");
+            Check.Require(available<=usb.Capacity && available>=bound,"Spazio insufficiente. Servono almeno "+Number((bound+GiB-1)/GiB)+" GiB disponibili sul disco di backup.");
             return bound;
         }
         static void Blank(string root)
@@ -212,11 +288,17 @@ namespace KernAid.Maintenance
             Check.Require(targetId!=windowsVolume,"La lettera selezionata rimanda al volume di Windows. Scegli un disco USB fisico separato.");
             var info=new DriveInfo(letter+@":\");
             Check.Require(info.IsReady,"Volume non disponibile. Controlla il collegamento e lo sblocco di BitLocker.");
-            Check.Require(info.DriveType==DriveType.Fixed,"Windows deve riconoscere il supporto USB come disco fisso. Usa un disco esterno dedicato.");
+            Check.Require(info.DriveType==DriveType.Fixed,"Windows deve riconoscere la destinazione come disco fisso. Usa un disco dedicato.");
             Check.Require(info.DriveFormat=="NTFS","Il disco selezionato non è NTFS. Scegli un disco esterno già preparato.");
             var disk=Parent(windows[0],windowsVolume,false);
             var usb=Parent(letter,targetId,true);
-            RequireEncrypted(letter,targetId);
+            if(usb.VirtualScsi) {
+                RequireHyperV();
+                Check.Require(info.VolumeLabel=="KERNAIDIMAGE","Per Hyper-V serve un secondo disco virtuale con etichetta KERNAIDIMAGE.");
+            }
+            RequireUnshared(letter);
+            recoverySet=RequireEncrypted(letter,targetId);
+            if(blank)Check.Require(recoverySet!=null,RecoveryKey);
             long bound=Space(disk,usb,blank?info.AvailableFreeSpace:usb.Capacity);
             if(blank)Blank(info.Name);
             arguments=Command(source,targetId);
@@ -228,17 +310,18 @@ namespace KernAid.Maintenance
             origin=Check.Join("KernAid.Image.Origin.2",computer,windowsVolume,disk.Guid,disk.Unique,
                 Number(disk.Capacity),medium,Number(usb.Capacity));
             key=Check.Join("KernAid.Image.1",Store.Host(),Hardware.Boot(),computer,windowsVolume,disk.Key,
-                targetId,usb.Key,letter.ToString(),arguments,toolDigest);
+                targetId,usb.Key,letter.ToString(),arguments,toolDigest,recoverySet??"");
             string review="Immagine di sistema prima di SFC o DISM\r\n\r\n"+
                 "Computer   "+computer+"     Windows   "+source+"     Disco "+Number(disk.Index)+"\r\n"+
-                "Destinazione   "+letter+":     USB "+Number(usb.Index)+"     "+Number(usb.Capacity/GiB)+" GiB\r\n"+
+                "Destinazione   "+letter+":     "+(usb.VirtualScsi?(usb.Bus==10?"SAS":"SCSI")+" virtuale KERNAIDIMAGE ":"USB ")+Number(usb.Index)+"     "+Number(usb.Capacity/GiB)+" GiB\r\n"+
                 "Volume   "+targetId+"\r\n\r\n"+
-                "Evidenza   Backup di Windows disponibile. Disco separato con BitLocker e NTFS. Nessuna immagine precedente ammessa.\r\n"+
+                "Evidenza   Backup di Windows disponibile. Disco distinto con BitLocker e NTFS. Nessuna immagine precedente ammessa.\r\n"+
+                (usb.VirtualScsi?"Attenzione   I due dischi virtuali possono dipendere dallo stesso disco fisico. Controlla la separazione sul sistema host.\r\n":"")+
                 "Requisiti   Alimentazione stabile, disco dedicato e chiave di recupero BitLocker già custodita separatamente. Non scollegare il disco. Annulla prima dell’avvio.\r\n"+
                 "Rischio   La copia può contenere dati personali e occupare molte ore. Windows aggiorna il catalogo locale. Le nuove copie restano anche in caso di errore.\r\n"+
                 "Backup   Windows e volumi critici usando VSS. Spazio minimo stimato "+Number((bound+GiB-1)/GiB)+" GiB. Le altre unità dati non sono incluse.\r\n"+
                 "Verifica   Esito di Windows, versione, inventario e lettura delle immagini con SHA-256.\r\n"+
-                "Ripristino   La creazione della copia non prevede annullamento o cancellazione automatica. Prima di riparare serve una prova separata di ripristino e avvio. Il piano non avvia SFC o DISM.\r\n"+
+                "Ripristino   Conserva la copia anche in caso di errore. Controlla prima di intervenire che WinRE offra il ripristino da immagine. Il ripristino integrale può sovrascrivere cambiamenti successivi e richiede una decisione separata. Questa fase crea solo la copia.\r\n"+
                 "Operazione   "+id;
             stamp=Check.Join(key,id,Number(at),review);
             Review=review+"\r\nImpronta   "+stamp;
@@ -361,9 +444,11 @@ namespace KernAid.Maintenance
                 items.All(x=>Regex.IsMatch(x??"", @"\A[a-f0-9]{64}\z")),Unproved);
             return header+String.Join("\n",items);
         }
-        // All image handles deny write/delete sharing through final validation
-        // and publication. Hold the same tool lease throughout (caller).
-        string Examine(string pending,string plan,Action<string> finish)
+        // All image handles deny write/delete sharing through final validation,
+        // publication and the synchronous repair callback. The caller also
+        // retains wbadmin.exe. Re-open by path before every mutation so that
+        // unplugging or remapping a drive cannot satisfy a stale handle check.
+        string Examine(string pending,string plan,Action<string,Action> finish)
         {
             Check.Require(new IntegrityBackup(letter,false).key==key,Drift);
             string version;
@@ -383,13 +468,21 @@ namespace KernAid.Maintenance
                 var hashes=new List<string>();
                 for(int i=0;i<paths.Length;i++)
                     hashes.Add(ImageDigest(handles[i],paths[i].Substring(2),identities[i]));
-                string finalVersion;
-                Check.Require(Inventory(out finalVersion)==catalog && finalVersion==version,Drift);
-                Check.Require(new IntegrityBackup(letter,false).key==key && ReadRecord(pending)==plan,Drift);
-                Check.Require(Images().SequenceEqual(paths),Drift);
-                for(int i=0;i<paths.Length;i++)
-                    Check.Require(CheckFile(handles[i],paths[i])==identities[i],Drift);
-                finish(Receipt(header,hashes));
+                Action recheck=()=>{
+                    Check.Require(new IntegrityBackup(letter,false).key==key && ReadRecord(pending)==plan,Drift);
+                    string finalVersion;
+                    Check.Require(Inventory(out finalVersion)==catalog && finalVersion==version,Drift);
+                    Check.Require(Images().SequenceEqual(paths),Drift);
+                    for(int i=0;i<paths.Length;i++) {
+                        Store.Plain(paths[i]);
+                        using(var current=new FileStream(paths[i],FileMode.Open,FileAccess.Read,FileShare.Read))
+                            Check.Require(CheckFile(handles[i],paths[i])==identities[i] &&
+                                CheckFile(current,paths[i])==identities[i] && current.Length==handles[i].Length,Drift);
+                    }
+                    Check.Require(Volume(letter)==targetId,Drift);
+                };
+                recheck();
+                finish(Receipt(header,hashes),recheck);
                 return version;
             } finally {foreach(var stream in handles)stream.Dispose();}
         }
@@ -407,6 +500,31 @@ namespace KernAid.Maintenance
         internal static string VerifyExisting(char drive)
         {
             Operations.CheckOutstanding();
+            return VerifyImage(drive,null,null);
+        }
+        static bool Fingerprint(string value)
+        {
+            return Regex.IsMatch(value??"",@"\A[a-f0-9]{64}\z",RegexOptions.CultureInvariant);
+        }
+        internal static void RequireRecoveryReceipt(string origin,string plan,string receipt,string backupId,string receiptDigest)
+        {
+            Check.Require(Fingerprint(backupId) && Fingerprint(receiptDigest),Mismatch);
+            RequireBinding(receipt,origin,plan);
+            Check.Require(ContentHash(plan)==backupId && ContentHash(receipt)==receiptDigest,Mismatch);
+            var parts=receipt.Split('\n');
+            Check.Require(parts.Length>=5 && parts.Length<=36 &&
+                Receipt(ReceiptHeader(origin,plan,parts[2],parts[3]),parts.Skip(4))==receipt,Mismatch);
+        }
+        // The caller already holds Store.Lock and has opened the specific
+        // pending journal. Recovery is a read-only comparison. Never feed an
+        // existing backup into the write path or run a system recovery command.
+        internal static string VerifyForRecovery(char drive,string backupId,string receiptDigest)
+        {
+            Check.Require(Fingerprint(backupId) && Fingerprint(receiptDigest),Mismatch);
+            return VerifyImage(drive,backupId,receiptDigest);
+        }
+        static string VerifyImage(char drive,string backupId,string receiptDigest)
+        {
             try {
                 var image=new IntegrityBackup(drive,false);
                 string folder=Path.Combine(Store.Home,"SystemImages");
@@ -417,12 +535,22 @@ namespace KernAid.Maintenance
                 string plan=ReadRecord(pending);
                 string expected=ReadRecord(readable);
                 RequireBinding(expected,image.origin,plan);
+                if(backupId!=null) {
+                    Check.Require(image.recoverySet!=null,RecoveryKey);
+                    RequireRecoveryReceipt(image.origin,plan,expected,backupId,receiptDigest);
+                }
                 using(var executable=OpenTool()) {
                     Check.Require(Digest(executable)==image.toolDigest,Drift);
-                    string version=image.Examine(pending,plan,actual=>{
+                    string version=image.Examine(pending,plan,(actual,recheck)=>{
                         Check.Require(ReadRecord(readable)==expected,Drift);
                         Check.Require(expected==actual,Mismatch);
                     });
+                    if(backupId!=null)
+                        return "Copia verificata per "+image.computer+" · versione "+version+" · volume "+image.targetId+".\r\n"+
+                            "Annota questi dati e salva separatamente le modifiche successive. Il ripristino integrale può sovrascriverle.\r\n"+
+                            "Avvia il supporto di ripristino di Windows. In Risoluzione dei problemi → Opzioni avanzate scegli Ripristino immagine del sistema, se disponibile. "+
+                            "Sblocca il backup con BitLocker. La lettera del disco può cambiare. Verifica computer, versione dell’immagine e disco di destinazione prima di confermare. "+
+                            "Se non coincidono, fermati. Dopo il ripristino controlla avvio, file e applicazioni. Nessun ripristino è stato eseguito da KernAid.";
                     return "Immagine riletta su "+image.letter+": · versione "+version+
                         ". Catalogo e impronte VHDX corrispondono alla ricevuta. Verifica ripristino e avvio su un disco di prova. SFC e DISM restano sospesi.";
                 }
@@ -431,6 +559,23 @@ namespace KernAid.Maintenance
             catch {throw new Refusal(Unproved);}
         }
         internal string Create()
+        {
+            return CreateCore(null);
+        }
+        internal string CreateForRepair(Action<string> withValidatedImage)
+        {
+            Check.Require(withValidatedImage!=null && recoverySet!=null,RecoveryKey);
+            return CreateCore(withValidatedImage);
+        }
+        internal void RecheckForRepair()
+        {
+            Action verify=liveRecheck;
+            Check.Require(verify!=null && ownerThread==Thread.CurrentThread.ManagedThreadId,Drift);
+            try {verify();}
+            catch(Refusal){throw;}
+            catch {throw new Refusal(Unproved);}
+        }
+        string CreateCore(Action<string> withValidatedImage)
         {
             Check.Require(Interlocked.Exchange(ref consumed,1)==0,Drift);
             long age=DateTime.UtcNow.Ticks-at;
@@ -446,13 +591,38 @@ namespace KernAid.Maintenance
             using(var executable=OpenTool()) {
                 Check.Require(Digest(executable)==toolDigest && Preview(letter).key==key,Drift);
                 Record(pending,Review);
+                bool dispatched=false;
                 try {
                     Check.Require(Preview(letter).key==key && Volume(letter)==targetId,Drift);
                     Invoke(arguments,true);
-                    string version=Examine(pending,Review,body=>Record(readable,body));
+                    string version=Examine(pending,Review,(body,recheck)=>{
+                        Record(readable,body);
+                        if(withValidatedImage==null)return;
+                        var receiptDigest=ContentHash(body);
+                        ownerThread=Thread.CurrentThread.ManagedThreadId;
+                        liveRecheck=()=>{
+                            recheck();
+                            RequireRecoveryReceipt(origin,Review,ReadRecord(readable),BackupId,receiptDigest);
+                        };
+                        try {
+                            RecheckForRepair();
+                            dispatched=true;
+                            withValidatedImage(body);
+                        } finally {
+                            liveRecheck=null;
+                            ownerThread=0;
+                        }
+                    });
+                    if(dispatched)return "Immagine verificata su "+letter+": · versione "+version+
+                        ". Conserva il supporto per il ripristino, con la chiave BitLocker custodita a parte.";
                     return "Immagine creata e riletta su "+letter+": · versione "+version+
                         ". Conserva separatamente la chiave BitLocker. Avvio e ripristino da verificare su un disco di prova. SFC e DISM restano sospesi.";
-                } catch {throw new Refusal(Unproved+" Se Windows sta ancora scrivendo, non staccare il disco.");}
+                } catch {
+                    // The repair journal owns its own failure/reconciliation
+                    // state. Do not mask an operation that may already have run.
+                    if(dispatched)throw;
+                    throw new Refusal(Unproved+" Se Windows sta ancora scrivendo, non staccare il disco.");
+                }
             }
         }
     }

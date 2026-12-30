@@ -16,10 +16,10 @@ $app=[IO.Path]::GetFullPath("$PSScriptRoot\..\..\apps\portable-windows")
 $policy=Read-KernAidSigningProfile $ArtifactSigningProfile
 $edition=if($PrivateTesting){'Privata'}else{'Senza-chiave'}
 $target="$Folder\Singolo\$edition"
-$controlled=$Folder -ceq 'D:\ailab\KernAid-RC13-Lab\Controlled\KernAid-Windows-P94'
-if([bool]$PrivateTesting -ne $controlled){throw 'The P94 private edition requires its own controlled reference.'}
-if((Test-Path -LiteralPath $target) -or $Folder -cnotmatch '\\KernAid-Windows-P94\z'){
-    throw 'Select an unused P94 target.'
+$controlled=$Folder -ceq 'D:\ailab\KernAid-RC14-Lab\Controlled\KernAid-Windows-P95'
+if([bool]$PrivateTesting -ne $controlled){throw 'The P95 private edition requires its own controlled reference.'}
+if((Test-Path -LiteralPath $target) -or $Folder -cnotmatch '\\KernAid-Windows-P95\z'){
+    throw 'Select an unused P95 target.'
 }
 
 # Build-PortableZip enforces the lab ACL, checks publisher, engine, notices,
@@ -47,7 +47,7 @@ try{
     New-Item -ItemType Directory -Path $work|Out-Null
     $source=@"
 using System.Collections.Generic;
-[assembly:System.Reflection.AssemblyFileVersion("0.3.0.94")]
+[assembly:System.Reflection.AssemblyFileVersion("0.3.0.95")]
 namespace KernAid.Single {
     internal static class Bundle {
         internal const string Digest="$($archive.SHA256)";

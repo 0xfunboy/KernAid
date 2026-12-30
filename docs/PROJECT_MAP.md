@@ -6,16 +6,16 @@
 
 | Attività | Guida |
 | --- | --- |
-| Preparare la chiavetta e intervenire su un PC che non si avvia | [Guida RC13](../tools/rescue-core/INIZIA-QUI-RC13.html) e [prove della build](RESCUE_AI_RC13.md) |
+| Preparare la chiavetta e intervenire su un PC che non si avvia | [Guida RC14](../tools/rescue-core/INIZIA-QUI-RC14.html) e [prove della build](RESCUE_AI_RC14.md) |
 | Verificare le prove di avvio precedenti | [RC8 B3, BCD e WinRE](RESCUE_AI_RC8.md) |
-| Aprire l’app portatile da Windows | [KernAid.exe P94](RESCUE_AI_RC13.md) e [modalità di lavoro](../apps/portable-windows/README.md) |
+| Aprire l’app portatile da Windows | [KernAid.exe P95](RESCUE_AI_RC14.md) e [modalità di lavoro](../apps/portable-windows/README.md) |
 | Diagnosi, rete, servizi e Windows Update | [Strumenti Windows](windows-bench-tools.md) e [casi ricorrenti](windows-lab-knowledge.md) |
 | Cercare minacce e gestire la quarantena Windows | [ClamAV](windows-clamav.md) |
 | Verificare backup, riparazioni e annullamento | [Manutenzione](../apps/portable-windows/maintenance/README.md), [protezione dei file](windows-file-protection.md) e [immagini di sistema](windows-integrity-images.md) |
 
 ## Qualifica delle prove
 
-- [Verifiche SFC e DISM in Windows](windows-integrity-images.md) e [controller di riparazione in VM](../tools/windows-lab/rc12-integrity/README.md)
+- [Riparazioni SFC e DISM da Windows e ripristino da immagine](windows-integrity-images.md) e [controller di riparazione in VM](../tools/windows-lab/rc12-integrity/README.md)
 - [Rete e Windows Update in Windows 11](RESCUE_AI_RC11.md) e [metodo di prova](../tools/windows-lab/rc11-link/README.md)
 - [Stampa e ricerca in Windows 11](../tools/windows-lab/rc10-services/README.md) e [prova precedente su NTFS ridotto](RESCUE_AI_RC9.md)
 
@@ -26,7 +26,7 @@
 
 ## Sviluppo e altre edizioni
 
-Le specifiche progettuali descrivono anche funzionalità proposte. Per decidere cosa è stato realmente verificato su RC13 consulta il [verbale di collaudo](RESCUE_AI_RC13.md).
+Le specifiche progettuali descrivono anche funzionalità proposte. Per decidere cosa è stato realmente verificato su RC14 consulta il [verbale di collaudo](RESCUE_AI_RC14.md).
 
 - [Architettura di riferimento](MASTERPLAN.md), [ricerca di prodotto](ricerca-banco-p31.md) e [proposta di integrazione Birdesk](windows-birdesk-proposal-it.md)
 - [Desk e profilo diagnostico](architecture/phase-0.md), [guida operativa](operator-guide.md) e [matrice desktop](support-matrix/desktop.md)

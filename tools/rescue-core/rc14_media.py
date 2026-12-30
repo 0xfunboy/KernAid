@@ -1,0 +1,146 @@
+r"""Audit RC14 USB media offline. Require SHA256 from an independent build receipt.
+
+--build H1 --private-sha256 ... checks a single lab image.
+--final D:\ailab\KernAid-RC14 --private-sha256 ... --keyless-sha256 ... checks both editions.
+No execution, extraction, profile inspection, network or filesystem writes.
+"""
+import argparse
+import hashlib
+import json
+import mmap
+from pathlib import Path
+import re
+import stat
+import struct
+import zlib
+
+import usb
+from usb import require, sha
+from usb_single import LAYOUT
+from rc10_media import (SO, TAG, INDEX, CORE, DOC, RUNTIME, USB_TEMPLATE,
+                        definitions, launcher, rescue, verify_wof)
+
+LAB = Path("D:/ailab/KernAid-RC14-Lab")
+PRIVATE = "KernAid-USB-PRIVATE-RC14-P95-x64.img"
+KEYLESS = "KernAid-USB-RC14-P95-x64.img"
+
+
+def initrd(image, private):
+    start, size = usb.INITRD
+    gz = zlib.decompressobj(31)
+    archive = gz.decompress(image[start:start+size], 192 << 20)
+    require(gz.eof and not any(gz.unused_data), "bad archive compression")
+    wanted = {SO, TAG, INDEX, CORE, "init", "lib/libntfs-3g.so.89",
+              *(DOC + f for f in ("BUILD.txt", "README.md", "COPYING", "config.h", "sources.json"))}
+    names, files, pos = set(), {}, 0
+    while True:
+        header = archive[pos:pos+110]
+        require(re.fullmatch(rb"070701[0-9a-f]{104}", header), "invalid newc header")
+        mode, length, count = (int(header[i:i+8], 16) for i in (14, 54, 94))
+        require(1 < count <= 1024 and len(names) < 10000, "invalid newc member")
+        name = archive[pos+110:pos+110+count]
+        require(len(name) == count and name[-1] == 0 and b"\0" not in name[:-1], "invalid newc path")
+        name = name[:-1].decode("ascii")
+        require(name not in names and not {"", ".", ".."}.intersection(name.split("/")), "duplicate or unsafe path")
+        data = (pos+110+count+3) & ~3
+        pos = (data+length+3) & ~3
+        require(pos <= len(archive), "out-of-range newc member")
+        if name == "TRAILER!!!":
+            require(length == 0 and pos == len(archive), "bad newc trailer")
+            break
+        names.add(name)
+        if name == usb.PROFILE_MEMBER.decode("ascii"):
+            require(private and mode == 0o100400 and 0 < length <= 4096, "wrong private edition")
+        else:
+            require(not name.lower().endswith((".key", ".private")), "unexpected private file")
+        if name in wanted:
+            require(stat.S_ISREG(mode) and length > 0, "missing regular file")
+            files[name] = archive[data:data+length]
+    require(set(files) == wanted and (usb.PROFILE_MEMBER.decode("ascii") in names) == private, "wrong initrd")
+    app = files[CORE]
+    require(b"RESCUE   /   RC14" in app and b"KERNAID_SPECIALISTS_OK" in app and b"KERNAID_OFFLINE" in app and
+            b"KERNAID_BCD_INSPECT_OK" in app and b"winload.efi" in app and
+            b"KERNAID_LAB_PREVIEW" not in app and (b"KA_RC6_WRITER" in app) == private, "wrong RC14 agent")
+    for capability in ("BOOT", "BCD", "SERVICE", "SEARCH", "ETHERNET", "PROXY"):
+        for verb in ("APPLY", "UNDO"):
+            marker = f"KERNAID_{capability}_{verb}_OK".encode("ascii")
+            require((marker in app) == private, "unexpected offline operation for edition")
+    for op in ("EXPORT_PLANNED", "EXPORT_PENDING", "EXPORT_STAGED", "EXPORT_VERIFIED",
+               "QUARANTINE_BACKUP_VERIFIED", "QUARANTINE_VERIFIED", "QUARANTINE_RESTORED"):
+        require((("KERNAID_" + op).encode("ascii") in app) == private,
+                "unexpected selective export or quarantine operation for edition")
+    require(sha(files["lib/libntfs-3g.so.89"]) == RUNTIME["lib/libntfs-3g.so.89"], "wrong NTFS library")
+    return files
+
+
+def scan(image, digest, private, proofs=None):
+    require(len(image) == 1 << 30 and sha(image) == digest, "wrong USB SHA256 or length")
+    fixed, previous = hashlib.sha256(), 0
+    for offset, length in usb.MUTABLE:
+        fixed.update(image[previous:offset])
+        fixed.update(bytes(length))
+        previous = offset + length
+    fixed.update(image[previous:usb.ISO_SIZE])
+    require(fixed.hexdigest() == USB_TEMPLATE, "unexpected USB kernel, BIOS, MBR or EFI layout")
+    usb.extract_efi(image)
+    volume = image[usb.ISO_SIZE:]
+    root = volume[LAYOUT.root*512:LAYOUT.data*512]
+    files, offsets = {}, {}
+    for i, name in ((64, "KernAid.exe"), (128, usb.RESCUE_TOOLS)):
+        require(root[i:i+11] == usb.ALIASES[name], "unexpected FAT16 layout")
+        first, length = struct.unpack_from("<HI", root, i+26)
+        at = LAYOUT.data*512 + (first-2)*LAYOUT.cluster
+        require(2 <= first and 0 < length < 400 << 20 and at+length <= len(volume), "bad FAT16 bounds")
+        files[name] = volume[at:at+length]
+        offsets[name] = at
+    # Walk both FATs and every root and EFI cluster chain, checking against
+    # the contiguous extents the boot agent actually consumes.
+    usb.verify_fat16(volume, files, LAYOUT)
+    staged = initrd(image, private)
+    offset, entries = json.loads(staged[INDEX])
+    require(offset == offsets[usb.RESCUE_TOOLS], "wrong initramfs rescue tools offset")
+    defs = definitions()
+    return dict(private=private, sha256=digest, linux_core_sha256=sha(staged[CORE]),
+                ethernet_proxy_write_markers=private, export_quarantine_write_markers=private,
+                wof=verify_wof(staged), p95=launcher(bytes(files["KernAid.exe"]), private, defs, p95=True),
+                linux=rescue(files[usb.RESCUE_TOOLS], entries, private, defs, proofs))
+
+
+def audit(path, digest, private, proofs=None):
+    require(re.fullmatch("[0-9a-fA-F]{64}", digest), "missing trusted SHA256")
+    with usb.ordinary(path).open("rb") as stream:
+        require(stream.seek(0, 2) == 1 << 30, "unexpected image size")
+        image = mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ)
+        report = scan(memoryview(image), digest.lower(), private, proofs)
+        image.close()
+        return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--build")
+    mode.add_argument("--final", type=Path)
+    parser.add_argument("--private-sha256", required=True)
+    parser.add_argument("--keyless-sha256")
+    args = parser.parse_args()
+    if args.build is not None:
+        require(re.fullmatch(r"H[1-9][0-9]?", args.build) and not args.keyless_sha256, "invalid RC14 build")
+        reports = [audit(LAB / args.build / PRIVATE, args.private_sha256, True)]
+    else:
+        root = usb.ordinary(args.final, directory=True)
+        require(root == LAB.parent / "KernAid-RC14" and args.keyless_sha256,
+                "supply the RC14 release folder and both independent SHA256 pins")
+        reports = [audit(root / "Laboratorio-PRIVATO" / PRIVATE, args.private_sha256, True, root / "Prove"),
+                   audit(root / "Senza-chiave" / KEYLESS, args.keyless_sha256, False)]
+        require(reports[0]["wof"] == reports[1]["wof"], "different WOF payloads")
+    print(json.dumps(reports, indent=2))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        # Never pass guest-controlled paths or profile content to the console.
+        reason = str(error) if type(error) is ValueError else type(error).__name__
+        raise SystemExit("Media audit failed: " + reason)

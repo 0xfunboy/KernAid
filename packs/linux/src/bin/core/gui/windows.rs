@@ -19,7 +19,7 @@ pub(super) fn volumes(c: &mut Canvas, app: &mut App, r: Rect) {
     let scope_text;
     let text = match app.desk.intent {
         Intent::Integrity => {
-            "Scegli il volume NTFS per controllare i segnali di integrità. Nessuna riparazione."
+            "NTFS per la diagnosi. Per SFC e DISM apri KernAid.exe dalla USB in Windows."
         }
         Intent::Inventory(scope) => {
             scope_text = if scope.protect && cfg!(feature = "rescue-windows-offline-lab") {
@@ -468,16 +468,16 @@ pub(super) fn workbench(c: &mut Canvas, app: &mut App, r: Rect) {
         } else if intent == Intent::Integrity {
             [
                 (
-                    "Integrità di Windows",
-                    "D legge gli indicatori disponibili sul volume Windows.",
+                    "Diagnosi in sola lettura",
+                    "D legge i registri. Premi G per il parere sui risultati.",
                 ),
                 (
-                    "Solo diagnosi",
-                    "SFC e DISM non vengono eseguiti da Rescue.",
+                    "SFC e DISM richiedono Windows avviato",
+                    "Apri KernAid.exe dalla stessa chiavetta in Windows.",
                 ),
                 (
-                    "Approfondimento",
-                    "Dopo la verifica usa G per chiedere un parere sui risultati.",
+                    "P95 · Controllo e riparazione",
+                    "Scrivi «Controlla SFC e DISM». Per riparare serve un disco separato.",
                 ),
             ]
         } else if app.desk.service_pending {

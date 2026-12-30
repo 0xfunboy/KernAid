@@ -152,7 +152,7 @@ namespace KernAid.Portable
                 default: return "";
             }
         }
-        // A technician can open a specific read-only check. Never interpolate
+        // A technician can open a specific review. Never interpolate
         // the request, an observed service name, or any provider response.
         internal static string ViewArgument(string view)
         {
@@ -167,6 +167,9 @@ namespace KernAid.Portable
                 case "enable_link": return "--review-ethernet";
                 case "update_proxy": return "--review-update-proxy";
                 case "image_backup": return "--review-integrity-backup";
+                case "integrity_sfc": return "--review-integrity-sfc";
+                case "integrity_dism": return "--review-integrity-dism";
+                case "integrity_both": return "--review-integrity-both";
                 case "drivers": return "--review-driver-cache";
                 case "online": return "--review-driver-online";
                 default: return null;
@@ -176,12 +179,14 @@ namespace KernAid.Portable
         // other operation. Never turn its exit status into an authorization.
         internal sealed class Handoff
         {
-            public readonly string Result,Note;
+            public readonly string Result,Note,IntegrityHeadline;
             public readonly bool Matched,Uncertain;
-            internal bool Invalidate {get{return Uncertain || Result!="";}}
-            internal Handoff(string result="",bool matched=false,string note="",bool uncertain=false)
+            internal readonly bool Invalidate;
+            internal Handoff(string result="",bool matched=false,string note="",bool uncertain=false,
+                string integrityHeadline="",bool invalidate=false)
             {
                 Result=result;Matched=matched;Note=note;Uncertain=uncertain;
+                IntegrityHeadline=integrityHeadline;Invalidate=invalidate || Uncertain || Result!="";
             }
         }
         static Handoff Unconfirmed()
@@ -310,6 +315,42 @@ namespace KernAid.Portable
             // the authorization branch and must never hold the UI open.
             try {await pending.ConfigureAwait(false);} catch(Exception){}
         }
+        // This is a notice from a manual console, not a case-bound receipt.
+        // Recovery can resume a different scope. Use the original operation
+        // reported by the child, never the one requested in the current turn.
+        static Handoff IntegrityNotice(int status)
+        {
+            if(status==0)return new Handoff(integrityHeadline:"Manutenzione chiusa",note:"Nessun nuovo esito comunicato. Se c’è un intervento in sospeso, controlla il registro prima di riprovare.");
+            if(status==89003)return new Handoff(integrityHeadline:"Intervento precedente da controllare",uncertain:true,
+                note:"Conserva il disco di backup e salva il rapporto tecnico. Riapri KernAid e controlla il registro in Manutenzione prima di intervenire.");
+            if(status==89071 || status==89076)return new Handoff(integrityHeadline:"Immagine di sistema · solo backup",
+                note:(status==89071 ? "Immagine di sistema creata." : "Immagine esistente riletta.")+
+                    " Verifica ripristino e avvio in un ambiente separato. Nessuna riparazione richiesta.");
+            if(status>=89101 && status<=89104 || status>=89201 && status<=89204){
+                var subject=status<89200 ? "File protetti · SFC" : "Archivio componenti · DISM";
+                string finding=status%100==1 ? "Nessun danno rilevato dal controllo." :
+                    status%100==2 ? "Rilevati danni. Per correggerli prepara il disco di backup e verifica il piano." :
+                    status%100==3 ? "È richiesto un riavvio. Ripeti la verifica in una nuova sessione." :
+                    "Esito non confermato. Controlla i registri di Windows prima di riprovare.";
+                return new Handoff(integrityHeadline:"Solo controllo · "+subject,note:finding+" "+subject+". Nessuna riparazione richiesta.");
+            }
+            if(status>=89301 && status<=89506){
+                string subject=status<89400 ? "SFC" : status<89500 ? "DISM" : "DISM e SFC";
+                switch(status%100){
+                    case 1:return new Handoff(integrityHeadline:"Nessuna riparazione necessaria",note:subject+" · Il controllo più recente non rileva danni. Nessuna riparazione avviata.");
+                    case 2:return new Handoff(integrityHeadline:"Riparazione non avviata",note:subject+" · Piano non confermato o prerequisiti insufficienti. Controlla le indicazioni in Manutenzione.");
+                    case 3:return new Handoff(integrityHeadline:"Esito da accertare",uncertain:true,
+                        note:subject+" · Conserva l’immagine e salva il rapporto tecnico. Riapri KernAid e verifica il registro in Manutenzione prima di riprovare.");
+                    case 4:return new Handoff(integrityHeadline:"Ripristino necessario",invalidate:true,
+                        note:subject+" · Conserva il disco di backup e salva il rapporto tecnico. Riapri KernAid e verifica l’immagine originale in Manutenzione. Salva i dati più recenti prima del ripristino manuale in WinRE.");
+                    case 5:return new Handoff(integrityHeadline:"Riavvio e verifica richiesti",invalidate:true,
+                        note:subject+" · L’intervento resta aperto. Salva il rapporto tecnico. Riavvia Windows, ricollega e sblocca il disco dell’immagine e riapri Manutenzione dalla chiavetta per verificare il risultato.");
+                    case 6:return new Handoff(integrityHeadline:"Verifica dopo il riavvio completata",invalidate:true,
+                        note:subject+" · Manutenzione ha verificato l’intervento precedente dopo il riavvio. Prova la funzione che dava problemi. Conserva l’immagine.");
+                }
+            }
+            return Unconfirmed();
+        }
         internal static Handoff Decode(string view,int status)
         {
             if(ViewArgument(view)==null)return new Handoff();
@@ -319,18 +360,8 @@ namespace KernAid.Portable
                 if(status==start+4)return new Handoff(note:"Piano non applicato. Configurazione invariata.");
                 return Unconfirmed();
             }
-            if(view=="image_backup" && (status>=89101 && status<=89104 || status>=89201 && status<=89204)){
-                var subject=status<89200 ? "File protetti · SFC" : "Archivio componenti · DISM";
-                string finding=status%100==1 ? "Nessun danno rilevato dal controllo." :
-                    status%100==2 ? "Rilevati danni. Verifica la possibilità di recupero su una copia." :
-                    status%100==3 ? "È richiesto un riavvio. Ripeti la verifica in una nuova sessione." :
-                    "Esito non confermato. Controlla i registri di Windows prima di riprovare.";
-                return new Handoff(note:subject+" · "+finding+" Nessuna riparazione richiesta.");
-            }
-            if(view=="image_backup")return new Handoff(note:status==89071 ?
-                "Immagine di sistema creata. Verifica il ripristino su un ambiente separato. Riparazioni SFC e DISM sospese." :
-                status==89076 ? "Immagine esistente riletta. Verifica il ripristino e l’avvio su un ambiente separato. Riparazioni SFC e DISM sospese." :
-                "Immagine di sistema non verificata. Riparazioni SFC e DISM sospese.");
+            if(view=="image_backup" || view=="integrity_sfc" || view=="integrity_dism" || view=="integrity_both")
+                return IntegrityNotice(status);
             if(view=="audio" || view=="scanner" || view=="search" || view=="resume_search" || view=="resume_audio" || view=="resume_spooler") {
                 int basis=view=="audio"?81000:view=="scanner"?82000:view=="search"?83000:view=="resume_search"?84000:view=="resume_audio"?85000:86000;
                 if(status>=basis+71 && status<=basis+76)
@@ -372,8 +403,15 @@ namespace KernAid.Portable
                 if(!Path.IsPathRooted(path) || path.StartsWith(@"\\")) throw new InvalidDataException();
                 using(var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)) {
                     Verify(path,file);
-                    using(var proc=Process.Start(new ProcessStartInfo {FileName=path,Arguments=argument,UseShellExecute=true,
-                        WorkingDirectory=Environment.SystemDirectory,Verb="runas"})) {
+                    var info=new ProcessStartInfo {FileName=path,Arguments=argument,UseShellExecute=true,
+                        WorkingDirectory=Environment.SystemDirectory,Verb="runas"};
+                    bool signedReview=direct && (view=="integrity_sfc" || view=="integrity_dism" || view=="integrity_both");
+#if KERNAID_DIAGNOSIS_ONLY
+                    if(signedReview)return new Handoff(note:"Questa edizione è riservata alla diagnosi.");
+                    using(var proc=Process.Start(info)) {
+#else
+                    using(var proc=signedReview ? WithSignedPair(()=>Process.Start(info)) : Process.Start(info)) {
+#endif
                         started=true;
                         owner.IsEnabled=false;
                         try {

@@ -1,91 +1,166 @@
-# Immagini prima della manutenzione Windows
+# SFC e DISM dalla chiavetta con immagine di sistema
 
-## Verifiche nell’app
+**Usa questa procedura se Windows x64 si avvia.** Avvia `KernAid.exe` dalla
+chiavetta sul PC da riparare. SFC e DISM lavorano sul Windows in esecuzione.
+Se Windows non parte, passa alla [procedura di recupero](#ripristino-in-winre)
+solo se hai già un’immagine di quel PC. La sessione Linux della chiavetta
+e il ripristino di un Windows offline seguono percorsi separati.
 
-Nel candidato di manutenzione apri `KernAid.exe`, scrivi «Ripara i file
-di sistema con SFC» e usa **Crea o verifica immagine USB · Controlla SFC
-e DISM** in Assistita o Full Auto. Per le sole verifiche lascia vuota la
-lettera del disco.
+> **Versione candidata.** Prima di usarla sui dati di un cliente, collauda
+> creazione, ripristino e avvio su un disco di prova separato. La verifica
+> del catalogo e dei file dimostra che la copia è leggibile. Per sapere
+> se Windows riparte serve la prova di ripristino.
 
-- **File protetti · SFC** avvia `/verifyonly` sul Windows in esecuzione.
-- **Archivio componenti · DISM** avvia `/ScanHealth` sullo stesso sistema.
+## Scegli il lavoro
 
-Controlla l’operazione e scegli **Avvia il controllo**. Windows può
-aggiornare i registri e lo stato diagnostico. Il riepilogo distingue
-danno rilevato, nessun danno rilevato, riavvio richiesto ed esito
-inconclusivo. Un timeout lascia terminare il processo Windows. Evita di
-avviarne un altro prima di averne controllato lo stato.
+| Obiettivo | Cosa fare |
+| --- | --- |
+| Controllare soltanto | In **Integrità e backup di Windows** lascia vuota la lettera del disco, scegli **File protetti · SFC** oppure **Archivio componenti · DISM** e premi **Avvia il controllo**. |
+| Riparare i file protetti | Scrivi «Ripara i file di sistema con SFC» oppure scegli **Ripara con SFC**. |
+| Riparare l’archivio componenti | Scrivi «Ripara con DISM» oppure scegli **Ripara con DISM**. |
+| Verificare e riparare entrambi | Scrivi «Esegui DISM e poi SFC» oppure scegli **DISM e poi SFC**. Il piano prevede un’unica immagine, prima di entrambi gli strumenti. |
+| Concludere un intervento dopo un riavvio | Scegli **Riprendi o ripristina** e usa il disco originale. Evita di aprire un nuovo piano. |
 
-Il componente distribuito non abilita `/scannow` o `/RestoreHealth`.
-La [procedura dedicata a KernAid-LAB](../tools/windows-lab/rc12-integrity/README.md)
-ha vincoli separati per la copia integrale, il ripristino e l’avvio
-verificati. Le prove del laboratorio non abilitano scritture sui PC dei
-clienti.
+In chat usa **Assistita** o **Full Auto** per aprire il piano proposto.
+Windows può chiedere l’elevazione della manutenzione. Tieni disponibile
+lo stesso account amministrativo per le verifiche successive.
+La sola verifica usa [SFC `/verifyonly`](https://learn.microsoft.com/it-it/windows-server/administration/windows-commands/sfc)
+o [DISM `/ScanHealth`](https://learn.microsoft.com/it-it/windows-hardware/manufacture/desktop/repair-a-windows-image?view=windows-11).
+Windows può aggiornare i registri diagnostici.
 
-## Immagine di sistema su USB
+## Prima della riparazione
 
-Il modulo [IntegrityBackup](../apps/portable-windows/maintenance/IntegrityBackup.cs)
-prepara esclusivamente una copia di Windows e dei volumi critici usando
-[Windows Backup](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/wbadmin-start-backup).
-La procedura è sperimentale. La creazione e il ripristino su hardware
-fisico richiedono ancora una prova completa.
+1. **Proteggi i dati.** Salva a parte i file insostituibili e quelli sugli
+   altri volumi. Se il disco segnala errori di lettura o si disconnette,
+   fermati e dai priorità al recupero dati. Collega l’alimentazione.
+2. **Controlla il PC.** Servono almeno 8 GiB liberi sul volume di Windows,
+   Backup di Windows (`wbadmin`), avvio e sistema sullo stesso disco GPT
+   interno sano (IDE, SAS, SATA o NVMe). Concludi eventuali aggiornamenti
+   o interventi in sospeso. Verifica prima di iniziare che in WinRE sia
+   disponibile **Ripristino dell’immagine di sistema** e che il supporto
+   di recupero riconosca i dischi.
+3. **Prepara un secondo disco USB dedicato.** Windows deve identificarlo
+   come disco fisso, sano, GPT, con un solo volume dati NTFS, vuoto,
+   senza condivisioni personalizzate o altri punti di montaggio.
+   Tieni separata la chiavetta KernAid. Lo spazio **libero** richiesto è
+   la capacità dell’intero disco Windows più il maggiore tra 8 GiB e il
+   10% di tale capacità. Per un disco da 500 GiB servono almeno 550 GiB
+   liberi sulla destinazione, anche se Windows occupa solo 80 GiB.
+4. **Verifica BitLocker.** Il backup richiede [cifratura completata](https://learn.microsoft.com/en-us/windows/win32/secprov/getconversionstatus-win32-encryptablevolume),
+   protezione attiva, volume sbloccato e una [password numerica di ripristino](https://learn.microsoft.com/en-us/windows/win32/secprov/getkeyprotectors-win32-encryptablevolume)
+   configurata. Verifica di poter recuperare sia la chiave del backup
+   sia quella del PC, se cifrato. Custodiscile separatamente. KernAid
+   controlla la presenza del metodo di recupero. Non digitare chiavi
+   nella chat o nel rapporto.
+5. **Scegli l’eventuale origine DISM.** Lascia il campo vuoto per usare le
+   origini di riparazione locali configurate da Windows. KernAid imposta
+   [`/LimitAccess`](https://learn.microsoft.com/it-it/windows-hardware/manufacture/desktop/repair-a-windows-image?view=windows-11)
+   per escludere Windows Update. Se occorrono file esterni, indica la lettera
+   di un DVD Microsoft o di una ISO attendibile montata come unità ottica
+   UDF distinta dal backup. In `\sources\install.wim` deve esserci un solo
+   indice compatibile con Windows client x64, edizione, lingua di
+   installazione, build e revisione esatte. File ESD e WIM suddivisi
+   restano esclusi. Controlla la provenienza del supporto e l’impronta
+   del file WIM mostrata nel piano.
 
-1. Preparare separatamente un disco USB dedicato, fisso, vuoto, GPT,
-   con una sola partizione dati NTFS, BitLocker attivo, cifratura completa
-   e volume sbloccato. Custodire la chiave di ripristino fuori dal PC e
-   dal disco USB. KernAid non la chiede, non formatta e non inizializza il
-   supporto. Non usare la chiavetta con cui si avvia KernAid.
-2. Dalla schermata di integrità inserire la sola lettera del disco di
-   destinazione e scegliere **Controlla destinazione**. Controllare
-   nel piano lettera, numero disco, volume e impronta. Il disco deve essere
-   distinto da quello di avvio e di sistema. La riserva minima comprende
-   la capacità del disco di Windows più il maggiore fra il 10% e 8 GiB.
-   La procedura rifiuta configurazioni ambigue, unità dati presenti,
-   immagini precedenti e Windows privo del componente richiesto.
-3. Approvare il piano solo dopo aver verificato i dati. È possibile
-   annullare prima della creazione. Durante il backup lasciare collegati
-   il disco e l'alimentazione. L'operazione può occupare diverse ore.
-   Il servizio di Windows può continuare anche se il client si arresta.
-4. Verificare l'esito. Il modulo controlla l'unica versione sul supporto
-   con [get versions](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/wbadmin-get-versions),
-   cerca il volume Windows nel [catalogo](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/wbadmin-get-items)
-   e legge le immagini VHDX con SHA-256. Un catalogo ambiguo o illeggibile
-   blocca la conferma. La riuscita della lettura non dimostra l'avvio.
-5. Per rileggere una copia creata dalla P57 in poi tornare sullo stesso
-   PC con lo stesso account.
-   Selezionare **Verifica immagine esistente**. La lettera può
-   cambiare. Il supporto, il volume di Windows e la ricevuta locale della
-   versione devono corrispondere. Il controllo rilegge catalogo e VHDX.
-   Di fronte a un errore conservare la copia e la ricevuta. Evitare di
-   ricreare l'immagine o di inizializzare il disco.
+## Esecuzione e controllo
 
-La destinazione viene risolta tramite identità del disco e GUID del volume.
-Il [controllo di cifratura](https://learn.microsoft.com/en-us/windows/win32/secprov/getconversionstatus-win32-encryptablevolume)
-richiede anche la protezione attiva. Le sole lettere di unità o la
-percentuale di cifratura non sono sufficienti. Il processo di manutenzione
-apre l'eseguibile protetto di sistema, vincola l'impronta al piano e usa
-argomenti fissi per includere il volume Windows e i volumi critici in una
-copia VSS. Nessun programma, percorso o argomento del modello è ammesso.
+1. Nella schermata di riparazione indica la sola lettera del backup, per
+   esempio `G`. Premi **Controlla e prepara il piano**. Se Windows è sano
+   o la diagnosi è incerta, KernAid si ferma prima della copia.
+2. Confronta PC, numero e capacità dei dischi, identificativo del volume,
+   eventuale origine DISM e operazioni previste. Se coincidono, scegli
+   **Approvo il backup e la riparazione** entro 10 minuti. Il piano vale
+   una sola volta. Tieni collegati supporti e alimentazione per tutta la
+   procedura, che può durare ore.
+3. KernAid crea una [copia VSS di Windows e dei volumi critici](https://learn.microsoft.com/it-it/windows-server/administration/windows-commands/wbadmin-start-backup).
+   Verifica che ci sia [una sola versione](https://learn.microsoft.com/it-it/windows-server/administration/windows-commands/wbadmin-get-versions),
+   cerca il volume Windows nel [catalogo](https://learn.microsoft.com/it-it/windows-server/administration/windows-commands/wbadmin-get-items)
+   e legge i VHDX per registrarne le impronte SHA-256. Mantiene aperti
+   i file durante l’intervento. Se la verifica fallisce, la riparazione
+   resta bloccata.
+4. Prima di ogni modifica KernAid ricontrolla immagine e danno, registra
+   l’intervento e avvia solo lo strumento previsto dal piano se il danno
+   persiste. Nel piano combinato DISM `/RestoreHealth` precede SFC
+   `/scannow`. Un esito incerto interrompe la sequenza. Annota nella
+   pratica il PC, il disco di origine, il volume del backup, la versione
+   dell’immagine e l’esito. Conserva questi riferimenti fuori dal PC.
+5. Se l’app chiede la verifica finale, scegli **Start → Riavvia**.
+   Rientra con lo stesso account, sblocca il backup e apri
+   **Riprendi o ripristina**. Inserisci la lettera attuale del disco,
+   anche se è cambiata, e premi **Verifica e mostra il ripristino**.
+   KernAid rilegge l’immagine e ripete i controlli previsti dopo il
+   riavvio. Alla conferma, riproduci il problema segnalato dal cliente
+   e verifica file e applicazioni prima di chiudere la pratica.
 
-Nella cartella locale protetta `KernAid Maintenance\SystemImages` la
-registrazione `.pending` riserva la destinazione prima dell'avvio e resta
-come prova anche a lavoro concluso. Il relativo documento `.readable`
-registra separatamente la versione e le impronte delle immagini lette.
-In caso di errore o interruzione, conservare i dati parziali, controllare
-lo stato in Backup di Windows e non riprovare sulla stessa destinazione.
-Il modulo non elimina copie e non sovrascrive un backup preesistente.
+### Quando fermarsi
 
-### Cosa resta da provare
+| Cosa osservi | Come procedere |
+| --- | --- |
+| Disco ambiguo, supporto già occupato, chiave irreperibile o WinRE privo del recupero da immagine | Annulla prima di avviare. Non inizializzare il disco e non disattivare BitLocker. |
+| Timeout, blocco dell’app o mancanza di alimentazione | Windows potrebbe essere ancora al lavoro. Non terminare i processi, non scollegare il disco e non rilanciare il comando. Appena possibile verifica lo stato del backup e riapri la pratica in sospeso. |
+| Copia parziale, catalogo assente o impronte diverse | Conserva supporto e registrazioni locali. Sospendi ogni scrittura. Fai verificare la copia prima di decidere come recuperare il sistema. |
+| Intervento interrotto o risultato non convalidato | Consulta `%windir%\Logs\CBS\CBS.log` e `%windir%\Logs\DISM\dism.log`. Usa **Riprendi o ripristina** per rileggere il backup. Un intervento incerto richiede valutazione tecnica. |
 
-Per qualificare una riparazione estesa occorre ancora ripristinare la
-copia su una destinazione sacrificabile separata e verificarne l'avvio,
-le risorse Windows e i dati. Il
-[ripristino di sistema di Windows](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/wbadmin-start-sysrecovery)
-richiede l'ambiente di recupero. Nessuna voce del registro autorizza SFC,
-DISM, il ripristino sul PC di origine o il riavvio del computer. Per le
-prove di sostituzione di singoli file vedere [i limiti del protocollo NTFS](windows-file-protection.md).
+## Ripristino in WinRE
+
+**Il ripristino integrale può sovrascrivere file, programmi e configurazioni
+successivi alla copia.** KernAid verifica il backup e mostra le indicazioni.
+Il tecnico decide separatamente se procedere al ripristino. L’immagine
+riporta il PC allo stato precedente, compreso l’eventuale guasto originale.
+
+1. Salva altrove le modifiche successive. Se Windows parte ancora, verifica
+   la copia da **Riprendi o ripristina** e annota computer, versione e volume.
+   Se Windows non parte, usa i riferimenti salvati nella pratica. Se non
+   puoi identificare con certezza la copia e il disco da ripristinare, fermati.
+2. Accedi all’[ambiente di ripristino Windows](https://support.microsoft.com/it-it/windows/ambiente-ripristino-windows-0eb14733-6301-41cb-8d26-06a12b42770b)
+   tenendo premuto **Maiusc** mentre scegli **Riavvia**. Se Windows non
+   si avvia, avvia il PC da un supporto Microsoft affidabile e scegli
+   **Ripristina il mio PC** nella schermata di installazione.
+3. In **Risoluzione dei problemi → Opzioni avanzate** cerca **Ripristino
+   dell’immagine di sistema**. Sblocca i volumi richiesti da BitLocker.
+   Se manca la voce o l’immagine non è visibile, fermati. Evita
+   **Reimposta il PC**, la reinstallazione e la formattazione.
+4. Confronta computer, data e ora della versione, disco di destinazione
+   e volumi interessati. Le lettere in WinRE possono cambiare. Se la
+   procedura coinvolge un disco estraneo o richiede di ripartizionare
+   dati ancora da salvare, annulla. Conferma solo dopo aver verificato
+   il perimetro del ripristino e le copie dei dati da mantenere.
+5. Al termine verifica l’avvio dal disco interno, lo stato di BitLocker,
+   i dati e le applicazioni. Ripeti i controlli di integrità e registra
+   il risultato. Conserva il supporto fino al collaudo.
+
+## Copia indipendente e ricevute locali
+
+Per creare solo l’immagine usa **Controlla destinazione** e poi
+**Approva e crea l’immagine**. Per rileggerla sullo stesso PC con lo
+stesso account usa **Verifica immagine esistente**. Ogni nuovo piano di
+riparazione crea una nuova copia su una destinazione vuota.
+Evita di creare una copia indipendente sul disco destinato al piano.
+
+Il percorso locale `%ProgramFiles%\KernAid Maintenance\SystemImages`
+contiene la prenotazione `.pending` e la ricevuta `.readable` della
+copia verificata. La prenotazione rimane anche a lavoro concluso.
+`IntegrityRepairs` registra le fasi della riparazione. Conserva i
+registri e la cartella `WindowsImageBackup` sul disco dedicato. Se
+l’account o le ricevute locali diventano indisponibili, KernAid può
+perdere la possibilità di confrontare la copia.
+
+Vedi [gestione dell’immagine](../apps/portable-windows/maintenance/IntegrityBackup.cs),
+[piano di riparazione](../apps/portable-windows/maintenance/IntegrityRepair.cs)
+e [selezione dell’origine DISM](../apps/portable-windows/maintenance/IntegrityMedia.cs).
 
 ## Laboratorio Hyper-V
+
+Nel guest Hyper-V il piano può usare due dischi virtuali Microsoft
+distinti identificati come `Msft Virtual Disk`, entrambi SCSI o entrambi
+SAS. Il secondo deve avere etichetta `KERNAIDIMAGE` e rispettare
+i requisiti di spazio, cifratura e isolamento della destinazione.
+Verifica la collocazione sul sistema host. Due dischi virtuali possono
+dipendere dallo stesso supporto fisico.
+
+<details>
+<summary>Prova separata di esportazione Hyper-V, riservata al laboratorio</summary>
 
 La prova [IntegrityImage.ps1](../tools/windows-lab/IntegrityImage.ps1)
 esercita un percorso diverso dal backup USB. Richiede KernAid-LAB già
@@ -167,3 +242,5 @@ dimensioni e impronte del gestore di avvio, del BCD e di Windows RE.
 Un volume con marcatore BitLocker rimane chiuso. In questo caso il risultato
 riporta `SystemFilesRead=false`. La leggibilità di queste risorse non dimostra
 il ripristino di Windows o la validità dei file protetti del volume cifrato.
+
+</details>

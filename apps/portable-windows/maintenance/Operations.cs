@@ -29,6 +29,7 @@ namespace KernAid.Maintenance
         }
         public static void CheckOutstanding(string except=null)
         {
+            IntegrityRepair.CheckOutstanding();
             Check.Require(!Journal.History().Any(j=>j.Item.Id!=except && !Stage.Closed(j.Last) && j.Last!=Stage.Verified && j.Last!=Stage.Ready),
                 "Risolvi prima l’operazione in sospeso nella scheda Ripristino.");
         }

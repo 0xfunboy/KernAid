@@ -1,13 +1,13 @@
 # KernAid Agent for Windows
 
-**P94 · 0.3.0.94 · Windows x64 · private lab evaluation**
+**P95 · 0.3.0.95 · Windows x64 · private lab evaluation**
 
-Open the P94 single-file `KernAid.exe` directly from trusted removable media
+Open the P95 single-file `KernAid.exe` directly from trusted removable media
 as a standard user on a disposable machine with .NET Framework 4.8.
 The [single-file launcher](../../tools/portable-single/Launcher.cs) checks
 the embedded package and prepares its components. The signed GUI and
 [maintenance process](maintenance/README.md) run separately. Windows
-controls elevation. See [P94 packaging and verification](../../tools/windows-lab/rc12-integrity/README.md)
+controls elevation. See [P95 packaging and verification](../../tools/windows-lab/rc12-integrity/Build-P95.ps1)
 and the [Italian operator guide](LEGGIMI.txt).
 
 The keyless edition requires an authorized profile for remote analysis.
@@ -257,11 +257,12 @@ separate application domain with its private profile, declining the AI preview.
 
 ### Private handling
 
-The [P94 release job](../../tools/windows-lab/rc12-integrity/Build-P94.ps1)
-builds and signs two distinct pairs and their launchers. Only the controlled
-private pair contains the pinned public key and guest servicing code for
-SFC and DISM. Adding a provider profile to an ordinary build cannot enable
-that code. Keep the controller's signing key on the lab host.
+The [P95 release job](../../tools/windows-lab/rc12-integrity/Build-P95.ps1)
+builds and signs two distinct pairs and their launchers. Both maintenance
+editions support technician review of a local integrity plan. Only the
+controlled private pair contains the pinned public key and guest controller
+code. Adding a provider profile cannot enable that controller. Keep its
+signing key on the lab host.
 
 The owner separately authorized a preconfigured Windows test folder.
 Use `build.ps1 -PrivateTesting -OutDir <new-local-path>` with
@@ -279,12 +280,57 @@ Open **Pratica → Da Rescue** to inspect local backup and journal evidence. Com
 
 ### Windows system files and component store
 
-On a PC started normally from Windows, open **Manutenzione** for
-[SFC verification, DISM health checks and image backup](../../docs/windows-integrity-images.md).
-An explicit repair request in Full Auto explains why servicing is blocked
-outside a signed lab session. The private launcher alone cannot authorize
-a protected-file replacement. A successful image copy or transfer check
-does not establish that Windows will boot from the restored image.
+Run the portable Windows app on a disposable PC that can start Windows.
+This path services the running installation. A PC that cannot start needs
+a separate rescue environment. The local chat flow does not send the
+question or measurements to GemRouter or web search.
+
+| Technician request | Local review |
+| --- | --- |
+| Ripara i file di sistema con SFC. | Protected Windows files |
+| Ripara l’archivio dei componenti con DISM. | Component store |
+| Ripara Windows con DISM e SFC, con backup e rollback. | DISM first, then SFC, with one new image |
+| Controlla SFC e DISM. | Choose a read-only check, backup or recovery in Manutenzione |
+
+**Diagnosi** collects local observations. **Assistita** and **Chiedi conferma**
+offer a button to open the plan. **Full Auto** may open a specific plan
+directly for a fresh, explicit request with healthy storage and a verified
+signed pair. A separate data copy takes priority. Windows controls elevation.
+The technician still selects the physical destination and approves the
+exact plan in the maintenance process. The model cannot select a disk, pass
+arguments, approve a replacement or trigger a restore.
+
+1. Prepare Windows x64 with Windows Backup available, boot and system
+   volumes on the same internal GPT disk, at least 8 GiB free on the system
+   volume and no pending restart. Check that WinRE and bootable recovery
+   media are available. Keep the machine on stable power.
+2. Use a separate, empty, fixed USB disk with a single NTFS data partition
+   on GPT. BitLocker must have completed encryption with protection active.
+   Unlock the disk and keep its recovery password separately. Allow free
+   space equal to the Windows disk capacity plus the larger of 10% and
+   8 GiB. Keep a separate copy of other data volumes. A lab Hyper-V guest
+   can use a dedicated second virtual SCSI disk labelled `KERNAIDIMAGE`
+   under the same backup constraints.
+3. Enter only the backup drive letter. DISM can use local files or a
+   matching original UDF Windows DVD with `sources\install.wim`. Edition,
+   install language, build and revision must match. This flow excludes
+   Windows Update. Review the measured damage before approving the plan.
+   KernAid creates and rereads the image of the critical volumes, checks
+   the evidence again and limits repairs to confirmed damage.
+4. Image validation, repair verification and boot testing are separate.
+   When asked, restart Windows, reconnect and unlock the same
+   backup disk, and use **Riprendi o ripristina** with the same account.
+   Verify the original intervention after boot and retest the symptom.
+   The technical report records the local notice. The case stays open
+   pending the functional check.
+
+If work is interrupted or verification fails, preserve the disk, inspect
+the maintenance journal and verify the original image. **Rollback is manual
+in WinRE.** Save any subsequent changes separately before restoring. Full
+image recovery can overwrite newer files on restored volumes. See the
+[image and recovery guide](../../docs/windows-integrity-images.md).
+
+### Isolated lab controller
 
 The [P94 controller](../../tools/windows-lab/rc12-integrity/README.md)
 accepts one explicit repair request at a time for the isolated Windows 11
@@ -303,8 +349,8 @@ interrupted cases, see [maintenance safeguards](maintenance/README.md#windows-in
 
 ## Release boundary
 
-P94 includes timestamped signatures on the launcher, agent and maintenance
-executable. The signatures identify the Windows build. Production release
+Check the timestamped signatures on the P95 launcher, agent and maintenance
+executable before testing. The signatures identify the Windows build. Production release
 still requires [physical USB qualification](../../docs/windows-usb-qualification-it.md),
 [OEM driver and rollback trials](../../docs/windows-oem-signing-it.md),
 testing with standard accounts and managed update policies, independent

@@ -1,7 +1,7 @@
-# Windows maintenance for KernAid P94
+# Windows maintenance for KernAid P95
 
 **Use disposable Windows x64 systems.** The signed maintenance executable
-ships inside the [P94 launcher](../README.md).
+ships inside the [P95 launcher](../README.md).
 See the [operator guide](PROVA.txt) for preparation and recovery, the
 [lab protocol](../../../tools/windows-lab/README.md#interruzione-e-ripristino)
 for interruption tests and the [qualification record](../../../docs/CURRENT_STATUS.md)
@@ -9,12 +9,90 @@ for release limits. The service tests do not qualify physical OEM driver updates
 
 ## Windows integrity
 
-Use [the integrity guide](../../../docs/windows-integrity-images.md) for
-checks and image backups on the running OS. Ordinary P94 builds exclude
-the SFC and DISM repair authority. The private release compiles
-`KERNAID_INTEGRITY_PRIVATE` into a separately signed pair. Both executables
-pin the public key for the lab controller. The ordinary maintenance window
-and local Full Auto service pipe cannot grant this authority.
+### Portable repair on running Windows
+
+Open **Manutenzione → Integrità** from the USB app. A request in chat can
+also open the review for **SFC**, **DISM** or **DISM e poi SFC**. Each
+review requires the technician to select the backup disk, read the
+measured plan and approve it locally. The Full Auto service pipe accepts
+none of these scopes. A launch argument can select a view only.
+
+1. Prepare an independent test image and check that Windows recovery
+   media offers **Ripristino immagine del sistema**. Keep the PC on mains
+   power. Leave 8 GiB free on the Windows volume. Finish pending Windows
+   updates and restarts first.
+2. Attach a separate blank fixed USB disk with GPT, a dedicated NTFS
+   volume and BitLocker enabled and unlocked. Keep its recovery password
+   separately. The available space must cover the entire system disk
+   capacity plus the larger of 10% or 8 GiB. Keep the KernAid USB drive
+   separate. An isolated Hyper-V test can use a dedicated second virtual
+   SCSI disk with volume label `KERNAIDIMAGE`. Both virtual disks may
+   depend on the same host storage.
+3. Enter the backup volume letter. For DISM, optionally supply the letter
+   of a trusted Windows DVD or mounted installation ISO. KernAid requires
+   an unspanned `sources\install.wim` on UDF and exactly one matching
+   Windows x64 client index by edition, language, build and revision.
+   Verify the media origin and the WIM SHA-256 shown in the plan.
+   Without a DVD, DISM uses local resources. Both cases use
+   `/LimitAccess /NoRestart`.
+4. Choose **Controlla e prepara il piano**. DISM runs `/ScanHealth` and
+   SFC runs `/verifyonly` for the requested scopes. An inconclusive,
+   unsupported or clean initial result cannot start a repair.
+   **Approvo il backup e la riparazione** authorizes the reviewed plan
+   once, within ten minutes. A fresh Windows image must pass catalog,
+   volume, receipt and VHDX checks before servicing. Reusing an old
+   image for another job is forbidden.
+5. The broker repeats each probe before the corresponding write. Only
+   damage seen both during review and at execution permits
+   `DISM /RestoreHealth` or `SFC /scannow`. The combined plan shares one
+   verified image and checks DISM before proceeding to SFC. A new fault
+   outside the reviewed findings stops work. If DISM has already resolved
+   the SFC finding, the broker skips the redundant write.
+6. Follow the result in the maintenance window. For **Riavvio richiesto**,
+   restart from the Windows Start menu, unlock the same backup disk and
+   reopen **Manutenzione → Integrità** with the same account. Under
+   **Riprendi o ripristina** enter its current letter. KernAid revalidates
+   the image and repeats the requested probes after a changed boot
+   identity. Check the original symptom even after a verified result.
+
+### Interruption and rollback
+
+The administrator process holds the operation lock across review and
+execution. It stores a restricted local ledger under
+`KernAid Maintenance\IntegrityRepairs` in Program Files. Each published
+record uses protected ACLs, machine DPAPI and a hash of the previous
+boundary. The image receipt separately requires the original user.
+The broker records the image identity, exact reviewed plan and pending
+step before running a servicing command. Neither a timeout nor a
+power loss permits a replay. Retain the image and any incomplete records.
+Windows can continue servicing after a timeout. Wait for it to finish
+before powering down.
+
+If the result is uncertain or the readback fails, reopen **Riprendi o
+ripristina** to verify the original image and read the recovery details.
+Save newer data separately. Start Windows recovery media and use
+**Risoluzione dei problemi → Opzioni avanzate → Ripristino immagine del
+sistema** where available. Unlock the backup and match the original PC,
+image version and destination disk. Stop on any mismatch. Full image
+restore can overwrite newer changes. Only the technician may initiate
+it in Windows recovery. KernAid never rewrites an entire disk
+automatically. A restored system can predate the final local image
+receipt. Verify boot, data and applications separately.
+
+Manual view selectors are `--review-integrity-backup`,
+`--review-integrity-dism`, `--review-integrity-sfc` and
+`--review-integrity-both`. A pending ledger takes precedence over a new
+request. Status codes use bases 89300 for SFC, 89400 for DISM and 89500 for
+both, plus 1 for a clean probe, 2 for refusal, 3 for uncertainty, 4 for
+recovery required, 5 for restart pending or 6 for verified after restart.
+An exit code grants no authority. See the [image guide](../../../docs/windows-integrity-images.md)
+and [qualification record](../../../docs/CURRENT_STATUS.md) for test limits.
+
+### Separate P94 lab controller
+
+The previous controlled build uses `KERNAID_INTEGRITY_PRIVATE` with
+a separately signed pair. Both executables pin the public key for
+the lab controller. The P95 portable image workflow runs independently.
 
 The [P94 controller](../../../tools/windows-lab/rc12-integrity/README.md)
 requires the dedicated offline KernAid-LAB guest, a measured full parent
