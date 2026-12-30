@@ -1,0 +1,61 @@
+{
+  "debian": {
+    "metadata": "rc6_packages.lock.json",
+    "archiveKey": "04B54C3CDCA79751B16BC6B5225629DF75B188BD",
+    "stableKey": "41587F7DB8C774BCCF131416762F67A0B2C39DE4",
+    "previousKey": "B8B80B5B623EAB6AD8775C45B7C5D7D6350947F8",
+    "version": "1:2022.10.3-5+deb13u3",
+    "dependencies": [
+      "ntfs-3g_2022.10.3-5+deb13u3_amd64.deb",
+      "libntfs-3g89t64_2022.10.3-5+deb13u3_amd64.deb",
+      "libc6_2.41-12+deb13u5_amd64.deb"
+    ]
+  },
+  "upstream": {
+    "release": "https://github.com/ebiggers/ntfs-3g-system-compression/releases/tag/v1.1",
+    "commit": "94d55d4196a62d257280e6405e0c4caca2f728e8",
+    "sourceDigestReference": "https://src.fedoraproject.org/rpms/ntfs-3g-system-compression/raw/rawhide/f/sources",
+    "tagSha512": "d383cc71e14a2ee25d9a6c458341e194710b822f449ce8e57040883d3843c48de91f0e64ddb686bbe30ddfe7de99d385a59279ea295a319cc716befbe01be3b9"
+  },
+  "files": {
+    "ntfs-plugin-80000017.so": {
+      "bytes": 21360,
+      "sha256": "7de020aa76279191b6897a18c765607f39286162ea1413ea6d0412e7a5b12582"
+    },
+    "sources/ntfs-3g-system-compression-1.1.tar.gz": {
+      "bytes": 391474,
+      "sha256": "8e5cfd24981ade0e1c8e39bb90b7423a01c3c80368f0fc770fbfcb9745d5fe6d",
+      "url": "https://github.com/ebiggers/ntfs-3g-system-compression/releases/download/v1.1/ntfs-3g-system-compression-1.1.tar.gz"
+    },
+    "sources/ntfs-3g-system-compression-v1.1.git.tar.gz": {
+      "bytes": 37735,
+      "sha256": "ac18aa1ccb926c8acbf8093084547bf11feae90c19541eef21116bab81973108",
+      "url": "https://codeload.github.com/ebiggers/ntfs-3g-system-compression/tar.gz/refs/tags/v1.1"
+    },
+    "ntfs-3g-dev_2022.10.3-5+deb13u3_amd64.deb": {
+      "bytes": 246216,
+      "sha256": "3bed457131c315533441970571a57d7c17dc8f928306a28077a5c34856a8d7d7",
+      "url": "https://deb.debian.org/debian/pool/main/n/ntfs-3g/ntfs-3g-dev_2022.10.3-5+deb13u3_amd64.deb"
+    },
+    "zig-x86_64-windows-0.15.2.zip": {
+      "bytes": 92614574,
+      "sha256": "3a0ed1e8799a2f8ce2a6e6290a9ff22e6906f8227865911fb7ddedc3cc14cb0c",
+      "url": "https://ziglang.org/download/0.15.2/zig-x86_64-windows-0.15.2.zip"
+    },
+    "trixie.asc": {
+      "bytes": 11861,
+      "sha256": "6f1d277429dd7ffedcc6f8688a7ad9a458859b1139ffa026d1eeaadcbffb0da7",
+      "url": "https://ftp-master.debian.org/keys/archive-key-13.asc"
+    },
+    "archive-key-12.asc": {
+      "bytes": 11861,
+      "sha256": "c2a9a16fde95e037bafd0fa6b7e31f41b4ff1e85851de5558f19a2a2f0e955e2",
+      "url": "https://ftp-master.debian.org/keys/archive-key-12.asc"
+    },
+    "release-13.asc": {
+      "bytes": 1384,
+      "sha256": "4d097bb93f83d731f475c5b92a0c2fcf108cfce1d4932792fca72d00b48d198b",
+      "url": "https://ftp-master.debian.org/keys/release-13.asc"
+    }
+  }
+}

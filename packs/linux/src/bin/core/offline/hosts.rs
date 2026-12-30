@@ -278,6 +278,7 @@ struct Target {
     etc: File,
     file: File,
     id: String,
+    logs: [Vec<u8>; 2],
 }
 
 fn windows_dir(root: &Path) -> Result<File> {
@@ -336,7 +337,32 @@ fn service_binary(root: &Path, kind: Kind) -> Result<()> {
         ),
     };
     let sys = directory(&windows_dir(root)?, "System32")?;
-    let bytes = data(&sys, name, 16 << 20)?;
+    // Component Store links are normal for these binaries. This read-only
+    // path pins the exact name, inode, device and bytes. Never use it to
+    // open a writer, a SYSTEM file, a log, or a backup.
+    let f = File::from(
+        fs::openat(
+            &sys,
+            name,
+            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+            Mode::empty(),
+        )
+        .map_err(|_| IO)?,
+    );
+    let meta = info(&f)?;
+    require(
+        meta.is_file() && meta.nlink() > 0 && meta.dev() == info(&sys)?.dev(),
+        STALE,
+    )?;
+    let bytes = read(&f, 16 << 20)?;
+    let entry = fs::statat(&sys, name, AtFlags::SYMLINK_NOFOLLOW).map_err(|_| STALE)?;
+    require(
+        entry.st_ino == meta.ino()
+            && entry.st_dev == meta.dev()
+            && entry.st_nlink == meta.nlink()
+            && FileType::from_raw_mode(entry.st_mode).is_file(),
+        STALE,
+    )?;
     require(
         hash(&bytes) == pin,
         "Eseguibile del servizio non riconosciuto.",
@@ -350,6 +376,7 @@ impl Target {
             STALE,
         )?;
         let mut etc = windows_dir(root)?;
+        let mut logs = [Vec::new(), Vec::new()];
         if kind == Kind::Hosts {
             for component in ["System32", "drivers", "etc"] {
                 etc = directory(&etc, component)?;
@@ -371,11 +398,18 @@ impl Target {
                 !matches!(journal_phase(&etc, peer)?, Some(b'A' | b'U')),
                 "Un altro servizio ha un intervento interrotto. Ripristinalo per primo.",
             )?;
-            for log in ["SYSTEM.LOG", "SYSTEM.LOG1", "SYSTEM.LOG2"] {
-                if exists(&etc, log)? {
+            if exists(&etc, "SYSTEM.LOG")? {
+                require(
+                    info(&regular(&etc, "SYSTEM.LOG", OFlags::RDONLY)?)?.len() == 0,
+                    "Registro legacy presente. Usa il ripristino di Windows.",
+                )?;
+            }
+            for (slot, name) in logs.iter_mut().zip(["SYSTEM.LOG1", "SYSTEM.LOG2"]) {
+                if exists(&etc, name)? {
+                    *slot = data(&etc, name, 32 << 20)?;
                     require(
-                        info(&regular(&etc, log, OFlags::RDONLY)?)?.len() == 0,
-                        "Log del registro presenti. Usa il ripristino di Windows.",
+                        slot.is_empty() || (slot.len() >= 512 && slot.starts_with(b"regf")),
+                        "Formato del log SYSTEM non riconosciuto.",
                     )?;
                 }
             }
@@ -404,7 +438,71 @@ impl Target {
             etc,
             file,
             id,
+            logs,
         })
+    }
+
+    fn service_seal(
+        &self,
+        kind: Kind,
+        original: &[u8],
+        after: &[u8],
+        offset: usize,
+    ) -> Result<String> {
+        let mut seal = format!(
+            "KernAid.windows.service.v1\nfile={}\nbytes={}\nbefore={}\nafter={}\nservice={}\nstart_offset={}\n",
+            self.id,
+            original.len(),
+            hash(original),
+            hash(after),
+            kind.service()?,
+            offset
+        );
+        if self.logs.iter().any(|b| !b.is_empty()) {
+            seal.push_str(&format!(
+                "log1={}\nlog2={}\n",
+                hash(&self.logs[0]),
+                hash(&self.logs[1])
+            ));
+        }
+        Ok(seal)
+    }
+
+    fn check_hive_logs(&self, original: &[u8]) -> Result<()> {
+        let clean =
+            |hive: &[u8]| super::service_hive::logs_clean(hive, &self.logs[0], &self.logs[1]);
+        if clean(original) {
+            return Ok(());
+        }
+        // A previous KernAid change can differ from a committed log page by
+        // exactly one authorized byte. Require the previous full backup,
+        // verified terminal journal, exact same binding and identical logs.
+        let peer = if self.kind == Kind::Spooler {
+            Kind::Search
+        } else {
+            Kind::Spooler
+        };
+        require(
+            journal_phase(&self.etc, peer)? == Some(b'V'),
+            "Log SYSTEM non consolidati o non verificabili. Nessuna modifica.",
+        )?;
+        let dir = directory(&self.etc, peer.dir())?;
+        let before = data(&dir, peer.backup(), peer.limit())?;
+        require(clean(&before), STALE)?;
+        let (offset, start) =
+            super::service_hive::inspect(&before, peer.service()?).ok_or(STALE)?;
+        require(
+            start == 4 && before.get(offset..offset + 4) == Some(&4u32.to_le_bytes()[..]),
+            STALE,
+        )?;
+        let mut after = before.clone();
+        after[offset] = 2;
+        require(
+            after == original
+                && data(&dir, SEAL, 1024)?
+                    == self.service_seal(peer, &before, &after, offset)?.as_bytes(),
+            STALE,
+        )
     }
 
     fn current(&self) -> Result<Vec<u8>> {
@@ -466,6 +564,7 @@ impl State {
         let changes = if kind == Kind::Hosts {
             edits(&original)?
         } else {
+            t.check_hive_logs(&original)?;
             let (offset, start) = super::service_hive::inspect(&original, kind.service()?)
                 .ok_or("Configurazione SYSTEM non riconosciuta. Intervento bloccato.")?;
             require(
@@ -496,15 +595,12 @@ impl State {
                 changes.len(),
             )
         } else {
-            format!(
-                "KernAid.windows.service.v1\nfile={}\nbytes={}\nbefore={}\nafter={}\nservice={}\nstart_offset={}\n",
-                t.id,
-                original.len(),
-                hash(&original),
-                hash(&after),
-                kind.service()?,
-                changes.first().map_or(0, |e| e.offset)
-            )
+            t.service_seal(
+                kind,
+                &original,
+                &after,
+                changes.first().map_or(0, |e| e.offset),
+            )?
         };
         if let Some(ref dir) = store {
             if ready {
@@ -760,6 +856,7 @@ impl<'a> Transaction<'a> {
         let fresh = Target::open(self.root, self.identity, false, self.target.kind)?;
         require(
             fresh.id == self.target.id
+                && fresh.logs == self.target.logs
                 && info(&fresh.file)?.dev() == info(&self.target.file)?.dev(),
             STALE,
         )?;
@@ -892,6 +989,30 @@ mod tests {
         disk::write(path.join("hosts"), BEFORE).map_err(|_| IO)?;
         let token = inspect(temp.path(), ID)?.apply.ok_or(STALE)?;
         Ok((temp, path, token))
+    }
+
+    #[test]
+    fn uncommitted_hive_pages_and_untrusted_binary_are_blocked() -> Result<()> {
+        let (temp, _, _) = setup()?;
+        let windows = temp.path().join("Windows/System32");
+        let config = windows.join("config");
+        disk::create_dir(&config).map_err(|_| IO)?;
+        disk::write(config.join("SYSTEM"), b"regf").map_err(|_| IO)?;
+        let mut raw = vec![0; 512];
+        raw[..4].copy_from_slice(b"regf");
+        disk::write(config.join("SYSTEM.LOG1"), &raw).map_err(|_| IO)?;
+        let t = Target::open(temp.path(), ID, false, Kind::Spooler)?;
+        assert!(t.check_hive_logs(&raw).is_err());
+        let sealed = t.service_seal(Kind::Spooler, b"a", b"b", 32)?;
+        raw[144] = 1;
+        disk::write(config.join("SYSTEM.LOG1"), &raw).map_err(|_| IO)?;
+        let other = Target::open(temp.path(), ID, false, Kind::Spooler)?;
+        assert_ne!(other.service_seal(Kind::Spooler, b"a", b"b", 32)?, sealed);
+        disk::write(windows.join("not-a-service"), b"MZ").map_err(|_| IO)?;
+        disk::hard_link(windows.join("not-a-service"), windows.join("spoolsv.exe"))
+            .map_err(|_| IO)?;
+        assert!(service_binary(temp.path(), Kind::Spooler).is_err());
+        Ok(())
     }
 
     #[test]

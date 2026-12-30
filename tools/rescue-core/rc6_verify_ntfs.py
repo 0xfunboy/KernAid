@@ -237,6 +237,9 @@ def run(repair_path, rollback_path, evaluation=False, rc7_live=False):
     rc8 = fixture.ROOT.parent / "KernAid-USB-RC8-P91" / "Prove"
     if rc7_live and repair_path.absolute().is_relative_to(rc8):
         proofs = rc8
+    rc10 = fixture.ROOT.parent / "KernAid-RC10-Lab" / "Prove"
+    if rc7_live and repair_path.absolute().is_relative_to(rc10):
+        proofs = rc10
     repaired, release = read_trial(repair_path, "repair-live" if rc7_live else "repair", original, proofs)
     if rc7_live:
         record = json.loads(repair_path.with_name("receipt.json").read_text(encoding="utf-8"))
@@ -292,6 +295,6 @@ if __name__ == "__main__":
     parser.add_argument("--rollback", type=Path, required=True)
     parser.add_argument("--evaluation", action="store_true",
                         help="compare MS-Test trials with the local Windows Evaluation ISO")
-    parser.add_argument("--rc7-live", action="store_true", help="RC7/RC8 live repair + disconnected rollback")
+    parser.add_argument("--rc7-live", action="store_true", help="RC7 onward, live repair + disconnected rollback")
     arguments = parser.parse_args()
     run(arguments.repair, arguments.rollback, arguments.evaluation, arguments.rc7_live)

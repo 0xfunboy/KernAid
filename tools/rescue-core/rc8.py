@@ -9,7 +9,7 @@ from usb_single import LAYOUT,signed_launcher
 from rc7 import library
 
 def main(release="0.1.0-rc.8"):
-    require(release in ("0.1.0-rc.8", "0.1.0-rc.9"), "unknown image version")
+    require(release in ("0.1.0-rc.8", "0.1.0-rc.9", "0.1.0-rc.10"), "unknown image version")
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("source", "cache", "launcher", "definitions", "binary", "out"):
         parser.add_argument("--"+name, type=Path, required=True)
@@ -27,6 +27,9 @@ def main(release="0.1.0-rc.8"):
     require(not args.win10_esd or (private and not args.win10_iso), "ESD is private and exclusive")
     files = rc6.baseline(args.source)
     rc7_fat.add(files)
+    if release == '0.1.0-rc.10':
+        import rc10_wof
+        rc10_wof.add(files, args.cache)
     windows = signed_launcher(usb.ordinary(args.launcher), private)
     pack, pins = rc6.payload(args.cache, args.definitions, len(windows["KernAid.exe"]), library(args) if private else None)
     windows[usb.RESCUE_TOOLS] = pack
@@ -43,8 +46,9 @@ def main(release="0.1.0-rc.8"):
             and (b"KERNAID_BCD_UNDO_OK" in app) == private, "wrong BCD capability for edition")
     for marker in (b"KERNAID_SERVICE_APPLY_OK", b"KERNAID_SERVICE_UNDO_OK",
                    b"KERNAID_SEARCH_APPLY_OK", b"KERNAID_SEARCH_UNDO_OK"):
-        require((marker in app) == (private and release == "0.1.0-rc.9"),
+        require((marker in app) == (private and release != "0.1.0-rc.8"),
                 "wrong service capability for edition")
+    require((b"RESCUE   /   RC10" in app) == (release == "0.1.0-rc.10"), "wrong UI release")
     files["usr/bin/"+build.APP] = app
     files["init"] = (build.HERE/"init").read_bytes().replace(b"\r\n",b"\n")
     profile = None

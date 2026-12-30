@@ -1,7 +1,7 @@
-# Windows P91 sulla chiavetta Rescue RC8
+# Windows P91 sulla chiavetta Rescue RC10
 
 Apri `KernAid.exe` dal volume visibile in Windows come utente standard.
-La [guida RC8](../tools/rescue-core/INIZIA-QUI-RC8.html) descrive i due percorsi.
+La [guida RC10](../tools/rescue-core/INIZIA-QUI-RC10.html) descrive i due percorsi.
 Se avvii il PC dalla chiavetta, si apre Rescue Linux. Il programma P91 richiede
 una sessione Windows x64 con .NET Framework 4.8.
 
@@ -17,7 +17,7 @@ una sessione Windows x64 con .NET Framework 4.8.
 
 1. Preparare una nuova cartella P91 protetta con la coppia firmata, gli input privati autorizzati, i componenti ClamAV e i sorgenti già verificati. `tools/portable-single/Build-Single.ps1` invoca la validazione della distribuzione ZIP, senza accettare archivi arbitrari da firmare. Richiede Folder, ArtifactSigningProfile e ArtifactSigningDlib. Solo la prova privata usa PrivateTesting. Conservare materiale di firma, profilo privato e prodotti fuori dal repository.
 2. `tools/portable-single/Verify-Single.ps1` confronta l'unica risorsa gestita con l'archivio di riferimento, controlla il profilo di firma e le risorse grafiche senza eseguire il programma. `tools/portable-single/tests/Verify-Storage.ps1` usa solo file di prova nel laboratorio.
-3. [rc8.py](../tools/rescue-core/rc8.py) prepara il supporto combinato. Per le verifiche di laboratorio consulta il [protocollo Hyper-V](../tools/windows-lab/README.md). Il [verbale RC8 B3](RESCUE_AI_RC8.md) riporta i digest delle due immagini e i risultati del controllo dell’eseguibile dalla catena FAT.
+3. [rc10.py](../tools/rescue-core/rc10.py) prepara il supporto combinato. Per le verifiche di laboratorio consulta il [protocollo Hyper-V](../tools/windows-lab/README.md). Il [verbale RC10 D3](RESCUE_AI_RC10.md) riporta i digest delle due immagini e i risultati del controllo dell’eseguibile dalla catena FAT.
 
 ## Esiti delle prove sul programma P91
 

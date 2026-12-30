@@ -5,23 +5,23 @@ KernAid aiuta il tecnico a diagnosticare un guasto, controllare le prove e verif
 | Situazione | Come iniziare | Cosa puoi verificare |
 | --- | --- | --- |
 | Windows si avvia | Apri **KernAid.exe** dal volume USB come utente normale. Per P91 serve .NET Framework 4.8. | Stato dei servizi, rete, Windows Update, driver, salvataggi e scansioni ClamAV. |
-| Windows non si avvia | Avvia **Rescue RC9** dalla chiavetta. Premi **F3**, descrivi il problema e seleziona il volume. | File di avvio sulla EFI, installazione NTFS accessibile, avvio dei servizi di stampa e ricerca, blocchi in `hosts` e scansioni in lettura. |
+| Windows non si avvia | Avvia **Rescue RC10** dalla chiavetta. Premi **F3**, descrivi il problema e seleziona il volume. | File di avvio sulla EFI, installazione NTFS accessibile, avvio dei servizi di stampa e ricerca, blocchi in `hosts` e scansioni in lettura. |
 
-**RC9 C3 e Windows P91 sono versioni di laboratorio.** Usa macchine di prova ripristinabili e una copia indipendente del disco. La versione 1.0 richiede ancora [verifiche su hardware reale](docs/CURRENT_STATUS.md).
+**RC10 D3 e Windows P91 sono versioni di laboratorio.** Usa macchine di prova ripristinabili e una copia indipendente del disco. La versione 1.0 richiede ancora [verifiche su hardware reale](docs/CURRENT_STATUS.md).
 
-[Guida del tecnico](tools/rescue-core/INIZIA-QUI-RC9.html) · [Risultati e impronte SHA-256](docs/RESCUE_AI_RC9.md) · [Indice della documentazione](docs/PROJECT_MAP.md)
+[Guida del tecnico](tools/rescue-core/INIZIA-QUI-RC10.html) · [Risultati e impronte SHA-256](docs/RESCUE_AI_RC10.md) · [Indice della documentazione](docs/PROJECT_MAP.md)
 
 ## Preparare la chiavetta
 
 1. Scegli l’immagine raw x64 da 1 GiB. La versione **Senza-chiave** permette la diagnosi in Rescue. **Laboratorio-PRIVATO** abilita i piani offline supportati e contiene un profilo GemRouter di test riutilizzabile da chi accede al supporto. Tienila in laboratorio.
-2. Confronta lo SHA-256 del file `.img` con quello della stessa edizione nel [verbale RC9 C3](docs/RESCUE_AI_RC9.md). Usa una chiavetta dedicata e verifica con attenzione l’unità selezionata. **La scrittura cancella il contenuto della chiavetta.**
+2. Confronta lo SHA-256 del file `.img` con quello della stessa edizione nel [verbale RC10 D3](docs/RESCUE_AI_RC10.md). Usa una chiavetta dedicata e verifica con attenzione l’unità selezionata. **La scrittura cancella il contenuto della chiavetta.**
 3. Seleziona l’immagine in Rufus, premi **Avvia** e, se compare la scelta, seleziona **Immagine DD**. L’eseguibile Windows è già incluso. Non occorre copiare altre cartelle.
 
 ## Riparazione offline di un servizio
 
 Nella chat di Rescue scrivi **«Ripara servizio di stampa»** oppure **«Ripara servizio di ricerca»**. Scegli il volume NTFS. Se la configurazione è riconosciuta e l’avvio è disabilitato, premi **G** per il consulto facoltativo e **P** per esaminare il piano locale. Verifica che la disattivazione non sia una scelta aziendale. **S** autorizza il solo piano mostrato. Prima di avviare Windows puoi annullare con **U**, partendo dall’ultimo servizio modificato.
 
-La prova RC9 usa il registro di Windows 11 su una copia NTFS ridotta. Per confermare l’esito sul PC servono l’avvio di Windows e una prova di stampa o ricerca. Per i risultati già acquisiti sulla chiavetta precedente consulta il [verbale RC8](docs/RESCUE_AI_RC8.md).
+Per RC10 abbiamo interrotto e disabilitato entrambi i servizi in Windows 11 Enterprise Evaluation. Dopo gli interventi da Linux, Windows ha stampato una pagina PDF verificata e trovato un documento di prova nell’indice. La prova riguarda quella build, i due eseguibili riconosciuti e una stampante virtuale. Per il confronto con la prova su volume ridotto consulta il [verbale RC9](docs/RESCUE_AI_RC9.md).
 
 ## Esempio di diagnosi di avvio
 

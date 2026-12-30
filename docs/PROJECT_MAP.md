@@ -6,7 +6,7 @@
 
 | Attività | Guida |
 | --- | --- |
-| Preparare la chiavetta e intervenire su un PC che non si avvia | [Guida RC9](../tools/rescue-core/INIZIA-QUI-RC9.html) e [prove della build C3](RESCUE_AI_RC9.md) |
+| Preparare la chiavetta e intervenire su un PC che non si avvia | [Guida RC10](../tools/rescue-core/INIZIA-QUI-RC10.html) e [prove della build D3](RESCUE_AI_RC10.md) |
 | Verificare le prove di avvio precedenti | [RC8 B3, BCD e WinRE](RESCUE_AI_RC8.md) |
 | Aprire l’app portatile da Windows | [KernAid.exe P91](KERNAID_USB_P91.md) e [modalità di lavoro](../apps/portable-windows/README.md) |
 | Diagnosi, rete, servizi e Windows Update | [Strumenti Windows](windows-bench-tools.md) e [casi ricorrenti](windows-lab-knowledge.md) |
@@ -15,6 +15,8 @@
 
 ## Qualifica delle prove
 
+- [Stampa e ricerca in Windows 11](../tools/windows-lab/rc10-services/README.md) e [prova precedente su NTFS ridotto](RESCUE_AI_RC9.md)
+
 - [Protocollo Hyper-V e ricevute](../tools/windows-lab/README.md)
 - [Preparazione delle macchine di prova](physical-harness-it.md)
 - [Criteri di accettazione della chiavetta](windows-usb-qualification-it.md)
@@ -22,7 +24,7 @@
 
 ## Sviluppo e altre edizioni
 
-Le specifiche progettuali descrivono anche funzionalità proposte. Per decidere cosa è stato realmente verificato su RC9 consulta il [verbale di collaudo](RESCUE_AI_RC9.md).
+Le specifiche progettuali descrivono anche funzionalità proposte. Per decidere cosa è stato realmente verificato su RC10 consulta il [verbale di collaudo](RESCUE_AI_RC10.md).
 
 - [Architettura di riferimento](MASTERPLAN.md), [ricerca di prodotto](ricerca-banco-p31.md) e [proposta di integrazione Birdesk](windows-birdesk-proposal-it.md)
 - [Desk e profilo diagnostico](architecture/phase-0.md), [guida operativa](operator-guide.md) e [matrice desktop](support-matrix/desktop.md)

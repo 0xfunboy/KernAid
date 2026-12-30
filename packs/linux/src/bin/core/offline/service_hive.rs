@@ -1,9 +1,12 @@
 //! Read-only SYSTEM hive validator and in-memory Start transition.
 //!
-//! The caller owns offline volume identity, journal checks, authorization,
+//! The caller owns offline volume identity, journal acquisition, authorization,
 //! independent backup, persistence and rollback. This module has no I/O.
 //! An automatic start configuration does not prove that the service runs.
 use std::collections::BTreeMap;
+
+#[path = "service_logs.rs"]
+mod logs;
 
 const PAGE: usize = 4096;
 const MAX_SIZE: usize = 128 << 20;
@@ -189,13 +192,14 @@ impl<'a> Hive<'a> {
         } else {
             check(flags == 0x2c)?;
         }
-        // Volatile root links in factory media belong to the old in-memory
-        // registry. Never follow one or accept a volatile child as persistent.
+        // A running Windows creates volatile subkeys at several levels.
+        // The high bit denotes the separate (non-persistent) address space.
+        // Never follow these pointers or count them as children on disk.
         let volatile = u32_at(nk, 24)?;
         let index = u32_at(nk, 32)?;
         check(
             (volatile == 0 && index == NIL)
-                || (parent.is_none() && volatile == 1 && index != NIL && index & 0x80000000 != 0),
+                || ((1..=65535).contains(&volatile) && index & 0x80000007 == 0x80000000),
         )?;
         let security = u32_at(nk, 44)?;
         *self.security.entry(security).or_default() += 1;
@@ -345,7 +349,9 @@ impl<'a> Hive<'a> {
     fn select(&mut self, root: u32, service: &str) -> Option<(usize, u32)> {
         let keys = self.subkeys(root)?;
         check(!keys.contains_key("currentcontrolset"))?;
-        let select = self.values(*keys.get("select")?)?;
+        let select_id = *keys.get("select")?;
+        check(u32_at(self.cell(select_id)?, 24)? == 0)?;
+        let select = self.values(select_id)?;
         let number = select.get("current")?.dword()?;
         check(
             (1..=999).contains(&number)
@@ -386,6 +392,9 @@ impl<'a> Hive<'a> {
         }
         let services = *active_keys.get("services")?;
         let target = *self.subkeys(services)?.get(&service.to_ascii_lowercase())?;
+        for id in [active, services, target] {
+            check(u32_at(self.cell(id)?, 24)? == 0)?;
+        }
         for (name, id) in self.subkeys(target)? {
             check(
                 (name == "security" || (name == "performance" && service == "Spooler"))
@@ -496,6 +505,12 @@ fn profile(mut fields: BTreeMap<String, Value<'_>>, service: &str) -> Option<(us
         )?;
     }
     Some((start.offset?, value))
+}
+
+/// Check the exact original pre-intervention bytes and both modern log files.
+/// The caller must separately exclude SYSTEM.LOG and hold the validated files.
+pub(super) fn logs_clean(hive: &[u8], log1: &[u8], log2: &[u8]) -> bool {
+    Hive::open(hive).is_some() && logs::verified(hive, log1, log2).is_some()
 }
 
 /// Absolute byte offset and inline REG_DWORD. A value of 2 is already

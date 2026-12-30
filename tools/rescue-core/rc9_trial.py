@@ -59,7 +59,7 @@ def command_for(service, undo):
     return UNDO if undo else CHAT
 
 
-def exercise(m, undo, service="Spooler"):
+def exercise(m, undo, service="Spooler", *, installed=False):
     serial = m.work / "serial.log"
     command = command_for(service, undo)
     prefix = "search" if service == "WSearch" else "service"
@@ -73,19 +73,24 @@ def exercise(m, undo, service="Spooler"):
     m.wait_for("KERNAID_AI_PREVIEW", offset)
     m.type_line(command)
     menu = base.complete_event(m, "KERNAID_OFFLINE_TARGETS count=", offset)
-    require(re.search(rb"KERNAID_OFFLINE_TARGETS count=1\r?\n", menu)
+    choices = rb"KERNAID_OFFLINE_TARGETS count=3\r?\n" if installed else rb"KERNAID_OFFLINE_TARGETS count=1\r?\n"
+    require(re.search(choices, menu)
             and b"KERNAID_AI_CONFIRM" not in menu and b"KERNAID_LOCAL_GUIDE" not in menu,
-            "chat did not reach exactly one local NTFS volume")
+            "chat did not reach expected volume layout")
     screenshot(m, "volumes")
     offset = serial.stat().st_size
-    m.key("1")
-    m.wait_for("KERNAID_OFFLINE_SELECTED index=0", offset)
+    m.key("2" if installed else "1")
+    m.wait_for("KERNAID_OFFLINE_SELECTED index=" + ("1" if installed else "0"), offset)
     down = None
     if not undo:
         report = base.complete_event(m, "KERNAID_OFFLINE_REPORT action=inspect ", offset)
         require(b"action=inspect apply=0 undo=0" in report and b"KERNAID_OFFLINE_INSPECT_OK" in report
                 and b"KERNAID_NTFS_MOUNT write=0 code=0" in report and base.writes(m) == 0,
                 "initial inspection must be read only")
+        if installed:
+            time.sleep(1)
+            require(b"KERNAID_OFFLINE_NEXT action=" + plan.encode() in serial.read_bytes()[offset:],
+                    "no eligible plan for the installed service")
         m.wait_for("KERNAID_OFFLINE_NEXT action=" + plan, offset)
         screenshot(m, "diagnosis")
         down = live_review(m, plan)
@@ -203,12 +208,16 @@ def parent_state(job, service, index, build, pin, attempt):
 
 def medium(build, keyless=False):
     """Reuse a released, digest-checked medium after build staging is removed."""
-    require(re.fullmatch(r"C[1-9][0-9]?", build), "invalid build identity")
+    require(re.fullmatch(r"[CD][1-9][0-9]?", build), "invalid build identity")
     name = MEDIA.replace("PRIVATE-", "") if keyless else MEDIA
-    candidate = ROOT.parent / (build + ("key" if keyless else "")) / name
+    series = "KernAid-RC10" if build.startswith("D") else "KernAid-RC9"
+    if build.startswith("D"):
+        name = name.replace("RC9-", "RC10-")
+    staging = ROOT.parents[1] / "KernAid-RC10-Lab" if build.startswith("D") else ROOT.parent
+    candidate = staging / (build + ("key" if keyless else "")) / name
     if not candidate.exists():
         edition = "Senza-chiave" if keyless else "Laboratorio-PRIVATO"
-        candidate = ROOT.parents[1] / "KernAid-RC9" / edition / name
+        candidate = ROOT.parents[1] / series / edition / name
     check_regular(candidate)
     return candidate
 
@@ -240,7 +249,7 @@ def vm_pass(work, master, fixture, offline, run):
 def refusal_trial(build, pin, attempt, reason):
     """Negative trials use the same keyboard, writable virtual disk and USB controller."""
     from rc9_fixture import BINARIES, archive
-    require(re.fullmatch(r"C[1-9][0-9]?", build) and re.fullmatch(r"[a-f0-9]{64}", pin)
+    require(re.fullmatch(r"[CD][1-9][0-9]?", build) and re.fullmatch(r"[a-f0-9]{64}", pin)
             and 1 <= attempt <= 99, "invalid build identity")
     require(all(digest(p) == PINS[p] for p in (CODE, VARS, QEMU, IMG)), "unexpected lab tools")
     keyless = reason == "keyless"
@@ -248,7 +257,9 @@ def refusal_trial(build, pin, attempt, reason):
     require(digest(master) == pin, "USB hash mismatch")
     baseline = location("Both") / "fixture.img"
     before = readback(baseline, "fault", "Both")
-    work = ROOT / f"{build}-{attempt}-refuse-{reason}"
+    out = ROOT.parents[1] / "KernAid-RC10-Lab" / "Prove" if build.startswith("D") else ROOT
+    check_regular(out, folder=True)
+    work = out / f"{build}-{attempt}-refuse-{reason}"
     work.mkdir()
     check_regular(work, folder=True)
     fixture = work / "fixture.img"
@@ -303,7 +314,7 @@ def refusal_trial(build, pin, attempt, reason):
 
 
 def run_step(build, pin, attempt, service, index):
-    require(re.fullmatch(r"C[1-9][0-9]?", build) and re.fullmatch(r"[a-f0-9]{64}", pin)
+    require(re.fullmatch(r"[CD][1-9][0-9]?", build) and re.fullmatch(r"[a-f0-9]{64}", pin)
             and 1 <= attempt <= 99, "invalid build identity")
     master = medium(build)
     require(all(digest(p) == PINS[p] for p in (CODE, VARS, QEMU, IMG)), "unexpected lab tools")
@@ -354,8 +365,8 @@ def execute(build, pin, attempt, undo, service="Spooler"):
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--build", required=True, help="e.g. C3")
-    cli.add_argument("--sha256", required=True, help="SHA256 of the approved private RC9 master")
+    cli.add_argument("--build", required=True, help="e.g. C3 or D3")
+    cli.add_argument("--sha256", required=True, help="SHA256 of the approved master")
     cli.add_argument("--attempt", type=int, default=1)
     cli.add_argument("--stage", choices=("both", "repair", "undo"), default="both")
     cli.add_argument("--service", choices=SERVICES, default="Spooler")

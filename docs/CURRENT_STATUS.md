@@ -1,16 +1,24 @@
 # Stato di KernAid
 
-**30 dicembre 2026 · Rescue RC9 C3 e Windows P91 · x64 · collaudo privato**
+**30 dicembre 2026 · Rescue RC10 D3 e Windows P91 · x64 · collaudo privato**
 
-Il [verbale RC9](RESCUE_AI_RC9.md) identifica le immagini e le impronte di ciascuna edizione. Il [percorso Windows P91](KERNAID_USB_P91.md) documenta il programma portatile firmato, la gestione dei componenti e i limiti delle prove. L’eseguibile è alla versione `0.3.0.91`. La firma BISP&D S.R.L. riguarda Windows e non certifica l’immagine USB.
+Il [verbale RC10](RESCUE_AI_RC10.md) identifica le immagini e le impronte di ciascuna edizione. Il [percorso Windows P91](KERNAID_USB_P91.md) documenta il programma portatile firmato, la gestione dei componenti e i limiti delle prove. L’eseguibile è alla versione `0.3.0.91`. La firma BISP&D S.R.L. riguarda Windows e non certifica l’immagine USB.
 
-## Prove sulla nuova immagine RC9 C3
+## Prove sulla RC10 D3
+
+- Windows 11 Enterprise Evaluation x64 italiano, build 26300. Installazione nuova su disco dedicato in Hyper-V, volume C interamente in chiaro e scheda virtuale scollegata.
+- Spooler e WSearch disabilitati insieme. Dalla chat di Rescue avviato in QEMU sulla copia integrale, due consulti reali con GemRouter seguiti da due interventi locali senza rete. Registro SYSTEM, log e backup riletti dopo ciascun passaggio.
+- In Hyper-V i due servizi sono ripartiti automaticamente. La stampante Microsoft Print to PDF ha prodotto una pagina col codice grafico della sessione verificato. L’indice ha restituito il documento sintetico atteso. La stampa su carta resta da provare.
+- Su una seconda copia prima dell’avvio, il doppio annullamento ha restituito il registro originale byte per byte. Tre prove negative su volumi ridotti hanno registrato zero scritture. La suite Rust in QEMU ha superato 100 test.
+- I controlli ammettono solo le versioni previste di spoolsv.exe e SearchIndexer.exe e i log riconducibili al registro consolidato. Le operazioni Linux e le verifiche di Windows restano separate. La guida descrive i limiti e le prove da ripetere sul banco.
+
+## Prove precedenti su [RC9 C3](RESCUE_AI_RC9.md)
 
 - Due servizi disabilitati sullo stesso volume NTFS di prova con registro e file di Windows 11. Da chat Rescue, due consulti GemRouter, riparazioni separate, verifica indipendente con Offreg e due annullamenti. Il file SYSTEM finale è identico alla copia guasta iniziale.
 - Con un annullamento interrotto simulato il primo avvio blocca l’altro servizio. Il secondo completa il recupero. Nessuna scrittura con una richiesta ambigua, l’eseguibile di stampa danneggiato o l’edizione senza chiave.
 - Ripetuti il controllo del blocco locale di Windows Update con ripristino del file `hosts`, le scansioni ClamAV e il rifiuto di scrittura EFI senza chiave. Entrambi gli eseguibili P91 corrispondono ai file firmati. Superati 93 test Rust in macchina virtuale.
 
-Il volume ridotto non avvia Windows. Per verificare stampa e indicizzazione a sistema avviato occorre una copia Windows di laboratorio ripristinabile, con licenza valida e NTFS accessibile. L’installazione Hyper-V precedente ha BitLocker attivo e la valutazione è scaduta. Restano da qualificare altre revisioni dei binari e la gestione dei log di registro non vuoti.
+La prova RC9 si ferma al volume ridotto. RC10 estende la verifica a un’installazione avviabile di Windows 11 e ai suoi log non vuoti.
 
 ## Sviluppo successivo alla C3
 
@@ -20,7 +28,7 @@ La chiavetta RC9 C3 corrisponde al commit `495cc8e`. La revisione successiva ges
 
 | Ambiente | Prova | Limite |
 | --- | --- | --- |
-| Windows 11 Enterprise Evaluation in Hyper-V | Il BCD mancante è stato ricostruito dalla chat Linux con consulto GemRouter. Verificati annullamento, nuova applicazione e due avvii fino al desktop con Secure Boot attivo. | Copia differenziale di laboratorio, con licenza di valutazione scaduta. |
+| Windows 11 Enterprise Evaluation in Hyper-V | Il BCD mancante è stato ricostruito dalla chat Linux con consulto GemRouter. Verificati annullamento, nuova applicazione e due avvii fino al desktop con Secure Boot attivo. | Copia differenziale di laboratorio, con lo stato di licenza da verificare al momento dell’uso. |
 | WinRE 10 italiano in QEMU UEFI | Guasto sui primi quattro byte del BCD, errore `0xc000000f`, riparazione, apertura del menu di ripristino e ricomparsa dell’errore dopo l’annullamento. | Resta da provare Windows 10 installato fino all’accesso. Il PE ridotto non ha superato il controllo sano. |
 | Windows Boot Manager in QEMU | Ripristino del file mancante `bootmgfw.efi` e annullamento dopo un nuovo avvio. Il BCD è rimasto invariato. | Servono corrispondenze esatte con i riferimenti verificati. |
 | Volumi NTFS di prova con componenti Windows 10 e 11 | Verificati ripristino del collegamento `winload.efi`, correzione di un blocco locale in `hosts` e relativi rollback. | Prove su volumi ridotti. Il servizio Windows Update richiede una verifica in Windows. |
