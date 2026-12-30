@@ -525,7 +525,7 @@ fn main() -> ExitCode {
             "Nessun volume montato. Per i dati importanti lavora su una copia.".to_owned();
         loop {
             print!(
-                "\x1b[2J\x1b[H\x1b[1;36m  KernAid   /   Rescue AI   0.1.0-rc.20\x1b[0m      SOLA LETTURA\n\n"
+                "\x1b[2J\x1b[H\x1b[1;36m  KernAid   /   Rescue AI   0.1.0-rc.21\x1b[0m      SOLA LETTURA\n\n"
             );
             let net = network::current();
             network::show(net);

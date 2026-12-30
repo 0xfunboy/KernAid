@@ -10,6 +10,7 @@ import hashlib
 import re
 
 import rc20_evidence as e
+import rc20_bench as bench
 
 
 def exercise(key, undo):
@@ -17,6 +18,7 @@ def exercise(key, undo):
     e.require(re.fullmatch(r"O[1-9][0-9]?-" + step + r"-[1-9][0-9]?", key), "unexpected receipt")
     folder = e.PROOFS / key
     proof = e.check.read_json(folder / "result.json", hashlib.sha256())
+    bench.check_receipt(e.LAB, key.split("-")[0], proof)
     stats = e.check.read_json(folder / "io.json", hashlib.sha256())
     actions = [name + "-" + step for name in (e.ACTIONS[::-1] if undo else e.ACTIONS)]
     serial = e.read_private(folder / "serial.log", 2 << 20, hashlib.sha256())
@@ -101,8 +103,8 @@ def check_shutdown():
 
 def check_boot_pair():
     """Correlate the first shutdown with the kernel record in the second boot."""
-    from rc20_bootcheck import instant, lab, require
-    folder = lab.LAB
+    from rc20_bootcheck import instant, require
+    folder = e.LAB
     a, b = [e.check.read_json(folder / "Observed" / name / "bootcheck.json", hashlib.sha256())
             for name in ("boot1", "boot2-linked")]
     m, n = [e.check.read_json(folder / "Prove" / name, hashlib.sha256())
@@ -120,6 +122,7 @@ def check_boot_pair():
             and abs((instant(n["At"]) - second).total_seconds() - n["Uptime"]) <= 10,
             "guest boot outside observed interval")
     for status, host in ((a, m), (b, n)):
+        bench.check_identity(folder, status)
         reg, t = status["registry"], status["timeline"]
         r = t["last_boot_events_utc"]
         require(reg["configuration_verified"] and t["fresh_boot"] and host["State"] == "Running"
@@ -140,10 +143,13 @@ def check_boot_pair():
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    bench.add_option(cli)
     cli.add_argument("apply")
     cli.add_argument("undo")
     cli.add_argument("--boots", action="store_true", help="also correlate the two Windows boots")
     args = cli.parse_args()
+    if args.rc21_lab:
+        e.select_rc21()
     if args.boots:
         check_boot_pair()
     check_shutdown()

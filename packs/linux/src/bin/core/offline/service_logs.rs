@@ -88,6 +88,29 @@ impl<'a> Entry<'a> {
     }
 }
 
+// Aligned words can occur in an old payload. A broken signature alone,
+// a truncated record or a larger historical hive is insufficient. Require
+// independent contradictions plus the caller's verified older records,
+// matching active generation and full comparison of the committed pages.
+fn non_entry(sector: &[u8], remaining: usize, maximum: usize) -> Option<bool> {
+    let size = u32_at(sector, 4)? as usize;
+    let bins = u32_at(sector, 16)? as usize;
+    let offset = u32_at(sector, 40)? as usize;
+    let length = u32_at(sector, 44)? as usize;
+    let invalid_range = offset % SECTOR != 0
+        || length < SECTOR
+        || length % SECTOR != 0
+        || offset.checked_add(length).is_none_or(|end| end > bins);
+    Some(
+        size > remaining
+            && size > LIMIT
+            && bins > maximum
+            && invalid_range
+            && sector[..4].iter().zip(b"HvLE").all(|(a, b)| a != b)
+            && marvin(&sector[..32]) != u64_at(sector, 32)?,
+    )
+}
+
 // A rotating log is overwritten from the beginning. An older generation can
 // remain after the active chain, beginning in the middle of an old payload.
 // The gap is not a record. Accept it only if followed by verifiably older
@@ -152,7 +175,7 @@ fn history(mut tail: &[u8], first: u32, maximum: usize, rotated: bool) -> Option
                         || size % SECTOR != 0
                         || u32_at(sector, 8)? > 1
                         || (!rotated && u32_at(sector, 12)? < first)
-                        || (rotated && impossible),
+                        || (rotated && (impossible || non_entry(sector, tail.len(), maximum)?)),
                 )?;
                 gap = true;
             }
@@ -441,6 +464,43 @@ mod tests {
         assert!(network(&hive, &stale, &current).is_some());
         assert!(verified(&hive, &current, &[]).is_none());
         assert!(!super::super::network_logs_clean(&hive, &stale, &current));
+    }
+
+    #[test]
+    fn aligned_payload_needs_independent_exclusions_and_verified_history() {
+        let hive = base();
+        let mut current = journal(&hive, 10, 0, 13);
+        let at = current.len();
+        let mut payload = [0; SECTOR];
+        put(&mut payload, 4, (LIMIT + PAGE) as u32);
+        put(&mut payload, 12, 100);
+        put(&mut payload, 16, (PAGE * 2) as u32);
+        put(&mut payload, 20, 2);
+        current.extend_from_slice(&payload);
+        assert!(network(&hive, &current, &[]).is_none());
+        let next = current.len();
+        current.extend_from_slice(&journal(&hive, 7, 512, 5)[SECTOR..]);
+        assert!(network(&hive, &current, &[]).is_some());
+        assert!(verified(&hive, &current, &[]).is_none());
+        for (off, value) in [(4, PAGE as u32), (16, PAGE as u32), (44, SECTOR as u32)] {
+            let mut possible = current.clone();
+            put(&mut possible, at + off, value);
+            assert!(network(&hive, &possible, &[]).is_none());
+        }
+        let mut signed = current.clone();
+        let checksum = marvin(&signed[at..at + 32]);
+        signed[at + 32..at + 40].copy_from_slice(&checksum.to_le_bytes());
+        assert!(network(&hive, &signed, &[]).is_none());
+        for i in [next + 24, next + 48, SECTOR + 48] {
+            let mut damaged = current.clone();
+            damaged[i] ^= 1;
+            assert!(network(&hive, &damaged, &[]).is_none());
+        }
+        for n in 1..=4 {
+            let mut possible = current.clone();
+            possible[at..at + n].copy_from_slice(&b"HvLE"[..n]);
+            assert!(network(&hive, &possible, &[]).is_none());
+        }
     }
 
     #[test]

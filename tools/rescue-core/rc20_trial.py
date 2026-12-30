@@ -1,6 +1,7 @@
 r"""One full incident in one RC20 guest. Only the detached, disposable lab Work.vhdx.
 
 python -B rc20_trial.py --build O1 --sha256 USB_SHA --disk-sha256 BEFORE_SHA --step apply --attempt 1
+Add --rc21-lab only for the fresh Windows installation with --build O3 or O4.
 
 Use undo, then apply --attempt 2 with independently checked full disk pins and
 a readback between passes. One local choice starts all four operations.
@@ -24,6 +25,7 @@ from rc12_review import position
 from rc12_trial import READ, WRITE, DIRECT, health, event, orderly_quit
 from rc19_air import station, STATE, REMOTE
 from rc20_media import LAB, PRIVATE
+import rc20_bench as bench
 
 # Do not rebind the lab of any other imported test controller.
 _spec = spec_from_file_location("_rc20_trial_reader", Path(__file__).with_name("rc10_readback.py"))
@@ -36,8 +38,16 @@ REQUEST = "ripara la stampa la ricerca di windows la rete e windows update"
 ORDER = ("service", "search", "ethernet", "proxy")
 
 
+def select_rc21():
+    """CLI startup only. The VHDX reader belongs to this controller alone."""
+    global LAB, DISK
+    LAB = storage.LAB = bench.RC21
+    DISK = LAB / "Work.vhdx"
+
+
 def geometry():
     """Cross-check the pinned copy with the native VHDX reader. No attachment."""
+    require(LAB in (bench.RC20, bench.RC21) and DISK == LAB / "Work.vhdx", "wrong lab disk")
     check_regular(DISK)
     script = r"""
 $ErrorActionPreference='Stop'
@@ -50,6 +60,8 @@ if ($d.Path -ine $path -or $d.VhdFormat -ne 'VHDX' -or $d.VhdType -ne 'Dynamic' 
     !(Test-VHD -Path $path)) { exit 1 }
 [Console]::WriteLine(('{0},{1}' -f $d.BlockSize,[int]$d.LogicalSectorSize))
 """
+    if LAB == bench.RC21:
+        script = script.replace("KernAid-RC20-Lab", "KernAid-RC21-Lab")
     shell = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
     result = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", script],
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -253,9 +265,10 @@ def run(build, usb_pin, disk_pin, step, attempt):
     require(re.fullmatch(r"O[1-9][0-9]?", build) and 1 <= attempt <= 99 and step in STEPS,
             "invalid trial pass")
     require(all(re.fullmatch("[a-f0-9]{64}", s) for s in (usb_pin, disk_pin)), "bad pins")
-    require(DISK == Path(r"D:\ailab\KernAid-RC20-Lab\Work.vhdx")
+    image_name = bench.check_build(LAB, build, usb_pin)
+    require(DISK == LAB / "Work.vhdx"
             and LAB == DISK.parent == storage.LAB and storage.ALLOWED == ("Work.vhdx",)
-            and PRIVATE == "KernAid-USB-PRIVATE-RC20-P97-x64.img", "wrong trial")
+            and PRIVATE == bench.RC20_IMAGE, "wrong trial")
     check_regular(LAB, folder=True)
     # A technician can stop a queued series at a pass boundary without
     # ever stopping a running guest or abandoning a disk write.
@@ -264,7 +277,7 @@ def run(build, usb_pin, disk_pin, step, attempt):
     temporary.mkdir(exist_ok=True)
     check_regular(temporary, folder=True)
     os.environ["TEMP"] = os.environ["TMP"] = str(temporary)
-    master = LAB / build / PRIVATE
+    master = LAB / build / image_name
     check_regular(master)
     require(all(digest(x) == PINS[x] for x in (QEMU, IMG, CODE, VARS)), "bad lab tools")
     require(master.stat().st_size == 1 << 30 and digest(master) == usb_pin, "USB changed")
@@ -332,7 +345,7 @@ def run(build, usb_pin, disk_pin, step, attempt):
     compact_captures(work)
     result = dict(build=build, attempt=attempt, usb_sha256=usb_pin, before=disk_pin,
                   after=detached_digest(), step=step, exercise=proof, io_samples=samples,
-                  shutdown=shutdown, geometry=layout)
+                  shutdown=shutdown, geometry=layout, **bench.identity(LAB))
     require(result["before"] != result["after"] and geometry() == layout,
             "guest writes not persisted or unexpected VHDX geometry")
     with (work / "result.json").open("x", encoding="ascii") as f:
@@ -342,12 +355,15 @@ def run(build, usb_pin, disk_pin, step, attempt):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    bench.add_option(cli)
     cli.add_argument("--build", required=True)
     cli.add_argument("--sha256", required=True)
     cli.add_argument("--disk-sha256", required=True)
     cli.add_argument("--step", choices=STEPS, required=True)
     cli.add_argument("--attempt", type=int, default=1)
     cfg = cli.parse_args()
+    if cfg.rc21_lab:
+        select_rc21()
     run(cfg.build, cfg.sha256.lower(), cfg.disk_sha256.lower(), cfg.step, cfg.attempt)
 
 

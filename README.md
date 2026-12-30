@@ -5,11 +5,11 @@ KernAid aiuta il tecnico a diagnosticare un guasto, controllare le prove e verif
 | Situazione | Come iniziare | Cosa puoi verificare |
 | --- | --- | --- |
 | Windows si avvia | Apri **KernAid.exe** dal volume USB come utente normale. Per P97 serve .NET Framework 4.8. | Servizi, rete, Windows Update, driver, salvataggi, ClamAV e riparazioni DISM e SFC con immagine di sistema. |
-| Windows non si avvia | Avvia **Rescue RC20** dalla chiavetta. Premi **F3**, descrivi il problema e seleziona il volume. | File di avvio sulla EFI, installazione NTFS accessibile, stampa e ricerca, configurazione di rete, WinHTTP, blocchi in `hosts` e scansioni in lettura. L’edizione privata aggiunge copia selettiva e quarantena assistita. |
+| Windows non si avvia | Avvia **Rescue RC21** dalla chiavetta. Premi **F3**, descrivi il problema e seleziona il volume. | File di avvio sulla EFI, installazione NTFS accessibile, stampa e ricerca, configurazione di rete, WinHTTP, blocchi in `hosts` e scansioni in lettura. L’edizione privata aggiunge copia selettiva e quarantena assistita. |
 
-**RC20 e Windows P97 sono versioni di laboratorio.** Usa macchine di prova ripristinabili e una copia indipendente del disco. La versione 1.0 richiede ancora [verifiche su hardware reale](docs/CURRENT_STATUS.md).
+**RC21 e Windows P97 sono versioni di laboratorio.** Usa macchine di prova ripristinabili e una copia indipendente del disco. La versione 1.0 richiede ancora [verifiche su hardware reale](docs/CURRENT_STATUS.md).
 
-[Guida del tecnico](tools/rescue-core/INIZIA-QUI-RC20.html) · [Risultati e impronte SHA-256](docs/RESCUE_AI_RC20.md) · [Indice della documentazione](docs/PROJECT_MAP.md)
+[Guida del tecnico](tools/rescue-core/INIZIA-QUI-RC21.html) · [Risultati e impronte SHA-256](docs/RESCUE_AI_RC21.md) · [Indice della documentazione](docs/PROJECT_MAP.md)
 
 ## Consultare GemRouter senza cavo
 
@@ -28,7 +28,7 @@ Per intervenire separatamente usa **1** per la stampa, **2** per la ricerca e **
 ## Preparare la chiavetta
 
 1. Scegli l’immagine raw x64 da 1 GiB. La versione **Senza-chiave** permette la diagnosi in Rescue. **Laboratorio-PRIVATO** abilita i piani offline supportati e contiene un profilo GemRouter di test riutilizzabile da chi accede al supporto. Tienila in laboratorio.
-2. Confronta lo SHA-256 del file `.img` con quello della stessa edizione nel [verbale RC20](docs/RESCUE_AI_RC20.md). Usa una chiavetta dedicata e verifica con attenzione l’unità selezionata. **La scrittura cancella il contenuto della chiavetta.**
+2. Confronta lo SHA-256 del file `.img` con quello della stessa edizione nel [verbale RC21](docs/RESCUE_AI_RC21.md). Usa una chiavetta dedicata e verifica con attenzione l’unità selezionata. **La scrittura cancella il contenuto della chiavetta.**
 3. Seleziona l’immagine in Rufus, premi **Avvia** e, se compare la scelta, seleziona **Immagine DD**. L’eseguibile Windows è già incluso. Non occorre copiare altre cartelle.
 
 ## Diagnostica hardware in Rescue

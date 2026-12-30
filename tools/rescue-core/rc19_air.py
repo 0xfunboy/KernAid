@@ -14,9 +14,9 @@ from rc12_review import position
 from rc12_trial import check_regular, digest, event, require, screenshot
 from rc17_review import press
 from rc18_air import radio_boot, submit
+import rc20_bench as bench
 
 LAB = Path("D:/ailab/KernAid-RC19-Lab")
-RC20 = Path("D:/ailab/KernAid-RC20-Lab")
 REMOTE = re.compile(rb"KERNAID_(?:AI_CONFIRM|AI_ANSWER|TOOL_|REVIEW_|LEARN_|SPECIALISTS_)")
 STATE = re.compile(rb"KERNAID_NET state=(\S+)")
 DOWN = b"KERNAID_NET state=no-device"
@@ -118,10 +118,11 @@ class Station:
 def station(master, usb_pin, work, args, *, sae=False, lab=LAB):
     """Append direct-boot arguments for exactly one private lab trial."""
     tmp = lab / "tmp"
-    if lab == RC20:
+    if lab in (bench.RC20, bench.RC21):
+        expected = bench.check_build(lab, master.parent.name, usb_pin)
         require(work.parent == lab / "Prove" and master.parent.parent == lab
                 and re.fullmatch(r"O[1-9][0-9]?", master.parent.name)
-                and master.name == "KernAid-USB-PRIVATE-RC20-P97-x64.img", "wrong RC20 radio media")
+                and master.name == expected, "wrong batch radio media")
     else:
         require(lab == LAB and work.parent in (LAB / "Prove", LAB / "Trials")
                 and master.is_relative_to(LAB.parent)

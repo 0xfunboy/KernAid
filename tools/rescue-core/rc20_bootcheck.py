@@ -21,6 +21,8 @@ import struct
 import tempfile
 import xml.etree.ElementTree as ET
 
+import rc20_bench as bench
+
 _spec = spec_from_file_location("_rc20_boot_reader", Path(__file__).with_name("rc20_readback.py"))
 lab = module_from_spec(_spec)
 _spec.loader.exec_module(lab)
@@ -412,16 +414,19 @@ def run(test, since=None):
                   configuration_confirmed_after_boot=bool(status["configuration_verified"]
                                                           and timeline["fresh_boot"]
                                                           and timeline["fresh_shutdown_marker"]),
-                  interactive_function_tested=False)
+                  interactive_function_tested=False, **bench.identity(lab.LAB))
     io.save(output, "bootcheck.json", json.dumps(result, indent=2, sort_keys=True).encode("ascii"))
     return result
 
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    bench.add_option(cli)
     cli.add_argument("--test", required=True)
     cli.add_argument("--since-utc", type=instant)
     args = cli.parse_args()
+    if args.rc21_lab:
+        lab.select_rc21()
     try:
         print(json.dumps(run(args.test, args.since_utc), indent=2, sort_keys=True))
     except (OSError, ValueError, KeyError, TypeError, struct.error) as error:

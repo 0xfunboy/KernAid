@@ -3,6 +3,7 @@
 python -B rc20_evidence.py fault20:fault O1-apply-1:all O1-undo-1:undo-all O1-apply-2:all
 Add --trial-receipts --usb-sha256 HEX for independent serial, backend, media
 and whole-disk receipt checks. Repeat --usb-sha256 O1=HEX for multiple builds.
+Add --rc21-lab for the separate O3 and O4 observations on the fresh installation.
 
 Backups prove the SYSTEM dependency chain. The relative time of the independent
 SOFTWARE change and the number of boots require the optional trial evidence.
@@ -14,6 +15,8 @@ from importlib.util import module_from_spec, spec_from_file_location
 import json
 from pathlib import Path
 import re
+
+import rc20_bench as bench
 
 _spec = spec_from_file_location("_rc20_reader", Path(__file__).with_name("rc20_readback.py"))
 capture = module_from_spec(_spec)
@@ -31,7 +34,17 @@ DOMAIN = b"KernAid.RC20.batch-receipts.v1\0"
 PROOFS = LAB / "Prove"
 
 
+def select_rc21():
+    """Separate evidence roots, object stores and commitment domains."""
+    global LAB, PROOFS, DOMAIN
+    capture.select_rc21()
+    LAB = check.LAB = capture.LAB
+    PROOFS = LAB / "Prove"
+    DOMAIN = b"KernAid.RC20.batch-receipts.RC21-lab.v1\0"
+
+
 def files_for(report, index, phases, verified):
+    bench.check_identity(LAB, report)
     allowed = set(reader.INPUTS) | reader.BINS
     allowed.update(p + io.WOF for p in reader.BINS if p + io.WOF in index)
     for key in phases:
@@ -217,9 +230,10 @@ def execution(name, undo, previous, pins, media, chain):
     build, step, attempt = case.groups()
     path = PROOFS / name
     proof = check.read_json(path / "result.json", chain)
+    bench.check_receipt(LAB, build, proof)
     counters = check.read_json(path / "io.json", chain)
     raw = read_private(path / "serial.log", 2 << 20, chain)
-    require(proof["build"] == build and proof["step"] == step and same(proof["attempt"], int(attempt)),
+    require(proof["step"] == step and same(proof["attempt"], int(attempt)),
             "wrong pass, step or attempt")
     pin = pins.get(build) if isinstance(pins, dict) else pins
     require(check.pin(pin) and pin == proof["usb_sha256"] and media.setdefault(build, pin) == pin,
@@ -312,7 +326,8 @@ def verify(pairs, *, trial_receipts=False, usb_sha256=None, final_sha256=None, c
     require(chain_sha256 is None or chain.hexdigest() == chain_sha256, "receipt digest mismatch")
     return dict(steps=steps, journals=phases, verified_rollback=len(steps) >= 3, verified_repeat=len(steps) >= 4,
                 full_repairs=len(steps)//2, full_rollbacks=(len(steps)-1)//2, chain_sha256=chain.hexdigest(),
-                trial_receipts=trial_receipts, media=media, disk_chain=disks, windows_function_tested=False)
+                trial_receipts=trial_receipts, media=media, disk_chain=disks, windows_function_tested=False,
+                **bench.identity(LAB))
 
 
 def pins(items):
@@ -331,12 +346,15 @@ def pins(items):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    bench.add_option(cli)
     cli.add_argument("pairs", metavar="NAME:ACTION", nargs="+")
     cli.add_argument("--trial-receipts", action="store_true")
     cli.add_argument("--usb-sha256", action="append", default=[])
     cli.add_argument("--final-sha256", type=str.lower)
     cli.add_argument("--chain-sha256", type=str.lower)
     args = cli.parse_args()
+    if args.rc21_lab:
+        select_rc21()
     try:
         result = verify([p.split(":") for p in args.pairs], trial_receipts=args.trial_receipts,
                         usb_sha256=pins(args.usb_sha256), final_sha256=args.final_sha256,

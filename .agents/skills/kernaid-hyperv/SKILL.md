@@ -8,10 +8,13 @@ description: Run and verify Windows QA for the local KernAid-LAB Hyper-V virtual
 Use the Hyper-V cmdlets from PowerShell 7 on the host. Invoke the controller
 from the KernAID repository root. Preserve the operator's desktop and input.
 The owner authorized autonomous trials inside this disposable guest.
-Use the existing guest and checkpoints. Its AiAgent account has no usable
-PowerShell Direct credential. Leave credentials and security policy alone.
+Use the existing guest and checkpoints. The original installation of AiAgent
+has no usable PowerShell Direct profile. The separate Windows evaluation
+installation below has its own profile. Leave credentials and security policy alone.
 Do not install remote access, configure automatic sign-in, attach host
 shares or operate the host desktop.
+
+## Original KVP installation
 
 1. Run `& .\tools\windows-lab\LabHost.ps1 -Action Status`. If needed use
    `-Action Start` for a headless start or resume. Confirm the pinned media
@@ -161,3 +164,29 @@ For antivirus trials, leave the QA controller stopped, the guest offline
 and the test disk read-only. Use the approved companion ClamAV component
 and built-in UI. Record elapsed time, coverage, definitions and exclusions.
 Do not include local file paths in reports. Never scan the operator's disk.
+
+## RC21 evaluation bench for Rescue RC20
+
+Use the same VM, not the legacy KVP controller. Its original disk allowlist
+cannot identify this installation. The controller must hold the existing
+exclusive host lock, verify VM ID, firmware, sole SCSI disk, checkpoints,
+adapter, empty media and absent console. Use the private RC21 profile only
+with its matching disk via PowerShell Direct. Never print it, use it for an
+older installation, recreate it to recover a missing profile or expose the
+unattended DVD to another system.
+
+Retain the protected setup profile, clean offline copy and hash, and current
+Windows disk in `D:\ailab\KernAid-RC21-Lab`. Before cleanup enumerate disks of
+the current VM **and every checkpoint**, including all parents. A missing
+parent or profile is an error. Never remove the remaining chain or reuse a
+path to conceal a missing disk. Exclude active trials and installation
+profiles from age-based cleanup.
+
+Repairs use only a detached copy. Verify every Rescue transaction and its
+offline readback before the next boot. Guest fault and proof scripts are in
+`tools/windows-lab/rc10-services` and `rc11-link`. Select RC21 explicitly for the
+adapter. For the requested online test follow `tools/windows-lab/rc21-checks`.
+Require a new boot, matching backup receipts, print, search and network
+verification before opening the bounded Default Switch window. Only WUA
+software search is permitted in that window. No driver, download, install,
+repair, approval or policy changes. Verify disconnection in all cases.

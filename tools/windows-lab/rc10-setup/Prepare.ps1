@@ -2,13 +2,17 @@
 # Single-use, private answer DVD. The reversible Windows answer format must
 # never be published. Keep this only for the fresh KernAid-LAB installation.
 [CmdletBinding()]
-param()
+param([switch]$RC21)
 $ErrorActionPreference = 'Stop'
-$root = 'D:\ailab\KernAid-RC10-Lab\Setup'
+# Only the host artifacts change. The guest identity remains pinned by
+# the service, network and Windows Update trials.
+$revision = if ($RC21) { 'RC21' } else { 'RC10' }
+$lab = "D:\ailab\KernAid-$revision-Lab"
+$root = Join-Path $lab 'Setup'
 $credFile = Join-Path $root 'AiAgent.dpapi.xml'
-$disc = Join-Path $root 'KernAid-RC10-Setup.iso'
+$disc = Join-Path $root "KernAid-$revision-Setup.iso"
 $owner = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-foreach ($dir in @('D:\ailab\KernAid-RC10-Lab',$root)) {
+foreach ($dir in @($lab,$root)) {
     $entry = Get-Item -LiteralPath $dir -Force
     if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected linked lab path' }
     $acl = Get-Acl -LiteralPath $dir
@@ -63,6 +67,7 @@ try {
     $start.WorkingDirectory = $root
     $start.Environment['PYTHONPATH'] = 'D:\ailab\KernAid-USB-RC6-P91\python'
     foreach ($arg in @('-B','-S',$builder)) { $start.ArgumentList.Add($arg) }
+    if ($RC21) { $start.ArgumentList.Add('--rc21') }
     $process = [Diagnostics.Process]::Start($start)
     try {
         $process.StandardInput.Write($token)

@@ -1,12 +1,13 @@
 #requires -Version 5.1
-# PowerShell Direct in the pinned, disposable RC11 on the existing RC10 installation only.
+# PowerShell Direct in one of two pinned installations of the disposable lab.
 # The host must verify its offline VM, dedicated disk and fresh checkpoint before Inject.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory,Position=0)]
     [ValidateSet('Preflight','Inject','VerifyFault','VerifyRepair')]
     [string]$Action,
-    [Parameter(Mandatory,Position=1)][guid]$CaseId
+    [Parameter(Mandatory,Position=1)][guid]$CaseId,
+    [Parameter(Position=2)][ValidateSet('RC10','RC21')][string]$Installation='RC10'
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -19,7 +20,13 @@ $caseKey=$CaseId.ToString('N')
 $homeDir='C:\Users\AiAgent'
 $store="C:\ProgramData\KernAid-RC11-Link-$caseKey"
 $deviceId='VMBUS\{f8615163-df3e-46c5-913f-f2d2f965ed0e}\{d833715c-6eff-4edd-9414-7890c63cb915}'
-$interfaceId='{7B2EF9EA-1B4A-4D9F-9F34-1B25C8AF579B}'
+# New Windows installation, same Hyper-V VM, VMBus device and MAC.
+# Never select another interface based on what a failing guest reports.
+$interfaceId=if($Installation -eq 'RC21'){
+    '{7534D869-4F2A-4495-BEC2-A4BBFF5481E8}'
+}else{
+    '{7B2EF9EA-1B4A-4D9F-9F34-1B25C8AF579B}'
+}
 $netClass='{4D36E972-E325-11CE-BFC1-08002BE10318}'
 $nicKey="SYSTEM\CurrentControlSet\Enum\$deviceId"
 $proxyKey='SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Connections'

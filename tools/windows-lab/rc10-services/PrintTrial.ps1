@@ -3,7 +3,10 @@
 # guest. Deploy via PowerShell Direct with the CaseId used for VerifyRepair.
 # This is a standalone -FilePath transfer. The guards mirror GuestTrial.ps1.
 [CmdletBinding()]
-param([Parameter(Mandatory,Position=0)][guid]$CaseId)
+param(
+    [Parameter(Mandatory,Position=0)][guid]$CaseId,
+    [Parameter(Position=1)][ValidateSet('Initial','AfterRestart')][string]$Pass='Initial'
+)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
@@ -346,7 +349,7 @@ namespace KernAid.RC10 {
             return n.Length==1 && n[0].NetworkInterfaceType==NetworkInterfaceType.Ethernet &&
                 (n[0].OperationalStatus==OperationalStatus.Down || n[0].OperationalStatus==OperationalStatus.LowerLayerDown);
         }
-        void Send(Guid id,Guid nonce) {
+        void Send(Guid id,Guid nonce,bool afterRestart) {
             if(Environment.MachineName!="KERNAID-RC10" ||
                 !String.Equals(Environment.UserName,"AiAgent",StringComparison.OrdinalIgnoreCase) ||
                 id==Guid.Empty || nonce==Guid.Empty || !Offline())return;
@@ -376,17 +379,17 @@ namespace KernAid.RC10 {
                     e.HasMorePages=false;
                 };
                 if((File.GetAttributes(folder)&FileAttributes.ReparsePoint)!=0 ||
-                    !File.Exists(Path.Combine(folder,"print-pending.bin")) ||
+                    !File.Exists(Path.Combine(folder,afterRestart?"recheck-pending.bin":"print-pending.bin")) ||
                     Directory.GetFileSystemEntries(folder,Path.GetFileName(output)).Length!=0 ||
                     !Offline() || timeout)return;
                 doc.Print();
                 ok=pages==1;
             }
         }
-        public static string PrintOnce(Guid id,Guid nonce) {
+        public static string PrintOnce(Guid id,Guid nonce,bool afterRestart) {
             var p=new PrintPageV1();
             var job=new Thread(new ThreadStart(delegate {
-                try {p.Send(id,nonce);}catch(Exception){p.ok=false;}
+                try {p.Send(id,nonce,afterRestart);}catch(Exception){p.ok=false;}
             }));
             job.IsBackground=true;
             job.SetApartmentState(ApartmentState.MTA);
@@ -476,9 +479,24 @@ function Invoke-PrintTrial {
     $pair=@(Get-VerifiedPair)
     $reply.Stage='PageWorker'
     Add-PageWorker
-    $pending="$store\print-pending.bin"
-    $printed="$store\print-printed.bin"
-    $proof="$store\print-verified.bin"
+    $prefix='print'
+    if($Pass -eq 'AfterRestart'){
+        $prior=Read-Seal "$store\print-verified.bin"
+        $fields=$prior.Split('|')
+        Assert-Trial ($fields.Length -eq 8 -and $fields[0] -ceq 'PrintTrial' -and
+            $fields[1] -ceq $caseKey -and $fields[2] -ceq $reply.BackupSHA256 -and
+            [datetimeoffset]::Parse($fields[3]) -lt [datetimeoffset]::Parse($reply.BootUtc) -and
+            $fields[6] -cmatch '^[a-f0-9]{32}$' -and $fields[7] -cmatch '^[A-F0-9]{64}$' -and
+            (Read-Seal "$store\print-printed.bin") -ceq $prior) 'EarlierPrintRequired'
+        $previous="$store\Print-$($fields[6]).pdf"
+        Assert-PlainPath $previous $false
+        Assert-Trial ((Get-FileHash -LiteralPath $previous).Hash -ceq $fields[7]) 'PriorPdfChanged'
+        $prefix='recheck'
+        $reply.Checks.EarlierPage=$fields[7]
+    }
+    $pending="$store\$prefix-pending.bin"
+    $printed="$store\$prefix-printed.bin"
+    $proof="$store\$prefix-verified.bin"
     $reply.Stage='PrintPlan'
     $head="PrintTrial|$caseKey|$($reply.BackupSHA256)|$($reply.BootUtc)|$($pair[0].ProcessId)|$($pair[1].ProcessId)|"
     $repeat=Test-Path -LiteralPath $pending
@@ -507,7 +525,7 @@ function Invoke-PrintTrial {
         Assert-Queue $true
         Assert-Isolated
         $reply.Stage='PrintDocument'
-        $status=[KernAid.RC10.PrintPageV1]::PrintOnce($CaseId,$nonce)
+        $status=[KernAid.RC10.PrintPageV1]::PrintOnce($CaseId,$nonce,($Pass -eq 'AfterRestart'))
         Assert-Trial ($status -ceq 'Sent') $status
         $reply.Checks.PrintSubmitted=$true
         $wait=[Diagnostics.Stopwatch]::StartNew()

@@ -1,8 +1,14 @@
 # Stato di KernAid
 
-**30 dicembre 2026 · Rescue RC20 O3 e Windows P97 · x64 · collaudo privato**
+**30 dicembre 2026 · Rescue RC21 O4 e Windows P97 · x64 · collaudo privato**
 
-Il [verbale RC20](RESCUE_AI_RC20.md) indica le impronte delle due immagini, il perimetro del collaudo, i risultati e i limiti. L’app Windows è alla versione `0.3.0.97`. Le firme e le marche temporali BISP&D S.R.L. riguardano gli eseguibili Windows.
+Il [verbale RC21](RESCUE_AI_RC21.md) indica le impronte delle due immagini, il perimetro del collaudo, i risultati e i limiti. L’app Windows è alla versione `0.3.0.97`. Le firme e le marche temporali BISP&D S.R.L. riguardano gli eseguibili Windows.
+
+## RC21 O4 e P97
+
+Su Windows 11 Enterprise Evaluation build 26300, la RC20 ha fermato la diagnosi per un falso positivo nel log del registro SOFTWARE prima di qualunque scrittura. La RC21 ha riparato in un piano Spooler, Windows Search, scheda Ethernet e WinHTTP dalla chat Linux con GemRouter. Un ripristino inverso a rete assente ha restituito entrambi i registri e i log originali. Dopo la seconda riparazione sono riusciti due avvii, la stampa su PDF e la ricerca di un documento nell’indice. La ricerca online di Windows Update ha restituito cinque aggiornamenti in 8,186 secondi, senza avvisi. Il primo ciclo di verifica era rimasto incompleto per operazioni pendenti, risolte dopo il riavvio.
+
+Le prove si riferiscono alla [procedura di banco](../tools/windows-lab/rc21-checks/README.md), con radio virtuali e consulto reale. Rimangono da provare Wi-Fi su schede fisiche, driver OEM, GPU, stampa su carta e recupero dopo interruzione. L’immagine privata contiene il profilo di test e va custodita in laboratorio.
 
 ## RC20 O3 e P97
 

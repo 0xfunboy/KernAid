@@ -10,12 +10,10 @@ import xml.etree.ElementTree as ET
 import pycdlib
 
 LAB = Path(r"D:\ailab")
-ROOT = LAB / "KernAid-RC10-Lab" / "Setup"
 PREVIOUS = LAB / "TestData/KernAid-0.2.0/WinInstall"
 ANSWER = PREVIOUS / "Answers/Autounattend.xml"
 LICENSE = PREVIOUS / "license.rtf"
 ISO = LAB / "ISO/26300.9457.260913-1737.26h2_ge_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_it-it.iso"
-DEST = ROOT / "KernAid-RC10-Setup.iso"
 PIN = "768bbee59cdab88a552fed6fb8cf13e6eb0be91884460838d947841a247303cc"
 TEMPLATE = "699f945fa30347fe1be39ccda6f0281a718a0b08d2e49287c824c94cd35d8714"
 ACCEPTED = "2915cada9674111b004f38cbf2489733781b66564bf4214251f361e6ad2479f2"
@@ -79,11 +77,20 @@ def assemble(encoded):
     return ET.tostring(doc, encoding="utf-8", xml_declaration=True)
 
 
+def media_target(args):
+    require(args in ([], ["--rc21"]))
+    revision = "RC21" if args else "RC10"
+    root = LAB / f"KernAid-{revision}-Lab" / "Setup"
+    return root / f"KernAid-{revision}-Setup.iso", f"KERNAID_{revision}"
+
+
 def main():
+    dest, label = media_target(sys.argv[1:])
+    require(Path.cwd() == dest.parent)
     source = sys.stdin.buffer.read(109)
     content = assemble(source.decode("ascii"))
     image = pycdlib.PyCdlib()
-    image.new(interchange_level=3, joliet=3, vol_ident="KERNAID_RC10")
+    image.new(interchange_level=3, joliet=3, vol_ident=label)
     image.add_fp(BytesIO(content), len(content), iso_path="/AUTOUNATTEND.XML;1",
                  joliet_path="/Autounattend.xml")
     data = BytesIO()
@@ -98,10 +105,11 @@ def main():
         require(out.getvalue() == content)
     result = data.getvalue()
     verify.close()
-    with DEST.open("xb") as target:
+    with dest.open("xb") as target:
         target.write(result)
-    require(checked(DEST) == hashlib.sha256(result).hexdigest())
-    print(checked(DEST))
+    digest = checked(dest)
+    require(digest == hashlib.sha256(result).hexdigest())
+    print(digest)
 
 
 if __name__ == "__main__":

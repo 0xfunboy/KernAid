@@ -133,13 +133,17 @@ impl Image {
         if self.target.kind != PROXY && scope & 3 != 0 {
             require(
                 super::super::service_hive::logs_clean(base, &logs[0], &logs[1]),
-                STALE,
+                "Registro SYSTEM e log dei servizi non verificabili. Conserva i file e i backup.",
             )?;
         }
         if self.target.kind == PROXY || scope & 4 != 0 {
             require(
                 super::super::service_hive::network_logs_clean(base, &logs[0], &logs[1]),
-                STALE,
+                if self.target.kind == PROXY {
+                    "Registro SOFTWARE e log di WinHTTP non verificabili. Conserva i file e i backup."
+                } else {
+                    "Registro SYSTEM e log di rete non verificabili. Conserva i file e i backup."
+                },
             )?;
         }
         let mut previous: Option<Vec<u8>> = None;
