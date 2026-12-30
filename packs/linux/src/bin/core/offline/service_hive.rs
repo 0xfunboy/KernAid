@@ -543,13 +543,15 @@ pub(super) fn inspect_adapter(system: &[u8]) -> Option<(usize, u32)> {
     network::adapter(system)
 }
 
-/// Absolute byte offset and WinHTTP access flags for the lab's only two
-/// admitted representations. A DIRECT setting does not imply connectivity.
+/// Absolute byte offset and WinHTTP flags. A loopback configuration (3)
+/// does not establish a fault. DIRECT (1) does not establish connectivity.
 pub(super) fn inspect_proxy(software: &[u8]) -> Option<(usize, u32)> {
     network::proxy(software)
 }
 
 /// Private RAM only. Revalidate before and after the canonical projection.
+/// A successful projection is not permission to change the offline registry.
+/// Persist only after the explicit local choice of DIRECT on the exact plan.
 pub(super) fn apply_projection(software: &mut [u8]) -> Option<usize> {
     network::project(software)
 }

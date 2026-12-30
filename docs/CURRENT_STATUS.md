@@ -1,8 +1,18 @@
 # Stato di KernAid
 
-**30 dicembre 2026 · Rescue RC11 E3 e Windows P91 · x64 · collaudo privato**
+**30 dicembre 2026 · Rescue RC12 F5 e Windows P93 · x64 · collaudo privato**
 
-Il [verbale RC11](RESCUE_AI_RC11.md) identifica le immagini e le impronte di ciascuna edizione. Il [percorso Windows P91](KERNAID_USB_P91.md) documenta il programma portatile firmato, la gestione dei componenti e i limiti delle prove. L’eseguibile è alla versione `0.3.0.91`. La firma BISP&D S.R.L. riguarda Windows e non certifica l’immagine USB.
+Il [verbale RC12](RESCUE_AI_RC12.md) riporta i risultati, i limiti e le impronte. L’applicazione Windows è alla versione `0.3.0.93`. La firma BISP&D S.R.L. riguarda gli eseguibili Windows. L’immagine USB ha un’impronta indipendente per ogni edizione.
+
+## Prove sulla RC12
+
+Le verifiche statiche hanno riguardato entrambe le configurazioni Linux. In QEMU sono passati 139 test Rust. Il banco ha distinto la consultazione del modello dall’autorizzazione dei singoli piani. La stima dei file selezionati su NTFS e la scansione ClamAV in Rescue restano in sola lettura.
+
+La nuova app consente di riconoscere operazioni documentate da Rescue e richiedere verifiche native SFC e DISM. La scrittura di file protetti è confinata al [controller di collaudo](../tools/windows-lab/rc12-integrity/README.md), escluso dalle distribuzioni. Rimane necessaria la prova su un secondo supporto fisico prima di qualificare la protezione dai guasti del disco.
+
+Nella GUI di Rescue F5, due richieste con GemRouter hanno riparato Ethernet e WinHTTP. Fra i due interventi un avvio senza rete ha ripristinato i registri originali. Windows 11 ha poi riconosciuto la scheda, raggiunto un servizio HTTPS e trovato cinque aggiornamenti software in 41,43 secondi. Nessun aggiornamento installato. Il controllo successivo a freddo ha confermato entrambe le configurazioni.
+
+Nel solo laboratorio Windows, DISM e SFC hanno ripristinato due file protetti distinti. Ho verificato la corrispondenza delle impronte dopo riavvio e il ritorno al guasto tramite checkpoint. Il percorso usa Windows in esecuzione e il controller di prova. Per le differenze rispetto alla versione distribuita vedere il [verbale RC12](RESCUE_AI_RC12.md).
 
 ## Prove sulla RC11 E3
 
@@ -49,7 +59,7 @@ Il consulto remoto può fallire la validazione. Nella prova B3 del Boot Manager 
 ## Cosa manca per la 1.0
 
 - Provare la stessa immagine su fisso e portatile con bus USB reale, anche senza rete. Controllare compatibilità del firmware, input, video, preferenze e riuso della cache. Verificare anche la perdita di alimentazione durante una scrittura su FAT.
-- Verificare altre revisioni di Windows, driver OEM su periferiche reali, rollback e ripristino da immagine su un disco indipendente. Le scritture SFC e DISM restano disabilitate.
+- Verificare altre revisioni di Windows, driver OEM su periferiche reali, rollback e ripristino da immagine su un disco indipendente. Le scritture SFC e DISM sono escluse dall’app distribuita.
 - Completare il collaudo con tecnici, profili operativi e pacchetti privi della chiave di test. Verificare i diritti di distribuzione dei componenti Microsoft prima di distribuire le immagini.
 - Qualificare separatamente Desk, Fleet e il percorso Rescue con Vault. La prova RC8 non estende le garanzie di quei prodotti.
 

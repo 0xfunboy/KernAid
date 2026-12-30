@@ -419,6 +419,33 @@ namespace KernAid.Maintenance
             }
             Console.WriteLine("PASS Ethernet and WinHTTP interrupted intent closure, wrong-state refusal, split, replay and no rollback");
         }
+        static void IntegrityReview()
+        {
+            var view=new ConsoleWindow(View.ImageBackup);
+            try {
+                var panel=(WrapPanel)view.Window.FindName("Actions");
+                var path=(StackPanel)view.Window.FindName("PathBox");
+                var body=(TextBox)view.Window.FindName("Details");
+                var inf=(TextBox)view.Window.FindName("Inf");
+                view.BackupImage();
+                var names=new[]{"File protetti · SFC","Archivio componenti · DISM"};
+                foreach(string name in names) {
+                    var choices=panel.Children.OfType<Button>().ToArray();
+                    Assert(path.Visibility==Visibility.Visible &&
+                        choices.Select(b=>(string)b.Content).SequenceEqual(names.Concat(new[]{
+                        "Controlla destinazione","Verifica immagine esistente","Annulla"})),"ambiguous integrity menu");
+                    inf.Text="E";
+                    choices.Single(b=>name.Equals(b.Content)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    var review=panel.Children.OfType<Button>().ToArray();
+                    Assert(path.Visibility==Visibility.Collapsed && inf.Text=="" &&
+                        body.Text.Contains(name==names[0]?"SFC /verifyonly":"DISM /ScanHealth") &&
+                        review.Select(b=>(string)b.Content).SequenceEqual(new[]{"Avvia il controllo","Indietro"}),
+                        "unreviewed or unbounded servicing");
+                    review.Single(b=>"Indietro".Equals(b.Content)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                Console.WriteLine("PASS WPF independent SFC and DISM review, no backup target, no program launched");
+            }finally{view.Window.Close();}
+        }
         static void RenderHistory()
         {
             var view=new ConsoleWindow();
@@ -749,7 +776,9 @@ namespace KernAid.Maintenance
             UpdateProxyTests.Run();
             LinkOperationTests.Run();
             IntegrityBackupTests.Run();
+            IntegrityCheckTests.Run();
             RenderTests.Initialize();
+            IntegrityReview();
             Routing();Console.WriteLine("PASS closed maintenance view set, interrupted journal precedence and explicit service targets");
             AutomaticRequests();Console.WriteLine("PASS Full Auto typed scopes, fixed handoff, digest binding, no driver or recovery commands");
             GuidedPlan();Console.WriteLine("PASS exact reviewed plan, single use, consent expiry, stale and cross-service receipt refusal");

@@ -19,7 +19,7 @@ using Microsoft.Win32;
 [assembly:System.Reflection.AssemblyProduct("KernAid")]
 [assembly:System.Reflection.AssemblyCompany("0xfunboy")]
 [assembly:System.Reflection.AssemblyVersion("0.3.0.0")]
-[assembly:System.Reflection.AssemblyFileVersion("0.3.0.91")]
+[assembly:System.Reflection.AssemblyFileVersion("0.3.0.93")]
 
 namespace KernAid.Portable
 {
@@ -135,6 +135,7 @@ namespace KernAid.Portable
             Btn("Export").Click+=delegate { Export(false); };
             Btn("Customer").Click+=delegate { Export(true); };
             Btn("Resume").Click+=delegate { ResumePractice(); };
+            AddRescueHandoff();
             Btn("Archive").Click+=delegate { SavePractice(); };
             Btn("Practice").Click+=delegate { Overview(); };
             Btn("Findings").Click+=delegate { ShowFindings(); };

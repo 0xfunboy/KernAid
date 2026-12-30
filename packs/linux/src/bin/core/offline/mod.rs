@@ -18,12 +18,16 @@ mod bcd_gpt;
 mod bcd_hive;
 mod boot;
 mod hosts;
+mod integrity;
 mod link;
-pub(crate) use link::Link;
+pub(crate) use link::{Link, NetworkReport};
 mod runtime;
 mod service_hive;
+mod user_files;
+pub(crate) use av::ScanResult;
 use hosts::Kind;
 use runtime::{bounded, helper};
+pub(crate) use user_files::{DataScope, Inventory};
 
 type Result<T> = std::result::Result<T, String>;
 type Progress = Sender<String>;
@@ -38,6 +42,8 @@ const CLOSED: &str =
 #[derive(Clone, Debug)]
 pub(super) enum Action {
     Inspect,
+    Integrity,
+    Inventory(DataScope),
     Quick,
     Full,
     Update,
@@ -67,6 +73,8 @@ pub(super) enum Action {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Report {
     pub lines: Vec<String>,
+    pub inventory: Option<Inventory>,
+    pub av: Option<ScanResult>,
     pub apply: Option<String>,
     pub undo: Option<String>,
     pub summary: Option<String>,
@@ -77,6 +85,10 @@ pub(super) struct Report {
     pub search_repairable: bool,
     pub service_pending: bool,
     pub link_repairable: Option<Link>,
+    pub link_verified: Option<Link>,
+    pub journal_ref: Option<String>,
+    pub network: Option<NetworkReport>,
+    pub link_undo: Option<Link>,
 }
 
 pub(super) fn notify(tx: &Progress, s: impl Into<String>) -> Result<()> {
@@ -498,17 +510,40 @@ fn check_link(root: &Path, target: &Selected, link: Link, read_only: bool) -> Re
     Ok(Report {
         summary: Some(status.clone()),
         link_repairable: available.then_some(link),
+        link_undo: (cfg!(feature = "rescue-windows-offline-lab") && !fault && plan.undo.is_some())
+            .then_some(link),
         lines,
         ..Report::default()
     })
 }
 
 fn network_report(root: &Path, target: &Selected) -> Report {
-    let mut lines = vec!["Rete e Windows Update · Solo diagnosi".into()];
+    let mut lines = vec!["Rete e Windows Update · Configurazione sul disco".into()];
+    let mut network = NetworkReport::default();
     let mut complete = true;
     for link in [Link::Ethernet, Link::Proxy] {
-        match check_link(root, target, link, true) {
+        match check_link(root, target, link, false) {
             Ok(report) if report.summary.is_some() => {
+                let observed = report
+                    .summary
+                    .as_deref()
+                    .and_then(Link::observation)
+                    .filter(|(which, _)| *which == link)
+                    .map(|(_, fault)| fault);
+                let eligible = observed == Some(true) && report.link_repairable == Some(link);
+                let undo = observed == Some(false) && report.link_undo == Some(link);
+                match link {
+                    Link::Ethernet => {
+                        network.ethernet = observed;
+                        network.ethernet_plan = eligible;
+                        network.ethernet_undo = undo;
+                    }
+                    Link::Proxy => {
+                        network.proxy = observed;
+                        network.proxy_plan = eligible;
+                        network.proxy_undo = undo;
+                    }
+                }
                 lines.push(report.lines[0].clone());
                 lines.push(link.verify().into());
             }
@@ -527,14 +562,18 @@ fn network_report(root: &Path, target: &Selected) -> Report {
         }
         .into(),
     );
-    lines.push(
-        "Per il piano di un singolo componente usa F3 e specifica Ethernet, proxy WinHTTP o hosts."
-            .into(),
-    );
+    if network.proxy == Some(true) {
+        lines.push(Link::Proxy.risk().into());
+    }
+    if !cfg!(feature = "rescue-windows-offline-lab") {
+        lines.push("Edizione diagnostica. Scritture disattivate.".into());
+    }
     if complete {
         mark("KERNAID_NETWORK_ONLY");
     }
     Report {
+        network: Some(network),
+        summary: Some(network.summary()),
         lines,
         ..Report::default()
     }
@@ -579,6 +618,9 @@ fn inspect(root: &Path, target: &Selected, action: &Action) -> Result<Report> {
                 ..Report::default()
             });
         }
+    }
+    if matches!(action, Action::Integrity) {
+        return Ok(integrity::diagnose(root));
     }
     if let Action::LinkInspect(link, read_only) = action {
         let report = check_link(root, target, *link, *read_only)?;
@@ -758,7 +800,12 @@ fn file_kind(action: &Action) -> Option<Kind> {
         | Action::LinkUndo(k, _) => Some(Kind::Link(*k)),
         Action::LinkInspect(_, _) | Action::NetworkInspect => None,
         Action::Plan | Action::Recovery | Action::Apply(_) | Action::Undo(_) => Some(Kind::Hosts),
-        Action::Inspect | Action::Update | Action::Quick | Action::Full => None,
+        Action::Inspect
+        | Action::Integrity
+        | Action::Inventory(_)
+        | Action::Update
+        | Action::Quick
+        | Action::Full => None,
     }
 }
 fn review(root: &Path, target: &Selected, undo: bool, file: Option<Kind>) -> Result<Report> {
@@ -901,6 +948,11 @@ fn execute(
             "Configurazione riletta e verificata. U annulla prima del riavvio."
         };
         return Ok(Report {
+            journal_ref: verified.journal_ref,
+            link_verified: match kind {
+                Kind::Link(link) => Some(link),
+                _ => None,
+            },
             lines: vec![
                 status.into(),
                 result.into(),
@@ -928,7 +980,7 @@ fn execute(
     } else {
         "Blocchi locali commentati. Rilettura verificata. Premi U per annullare."
     };
-    Ok(Report{lines:vec![message.into(),"Backup sul volume in Windows/System32/drivers/etc/KernAid-WU-v1.".into(),
+    Ok(Report{journal_ref:verified.journal_ref,lines:vec![message.into(),"Backup sul volume in Windows/System32/drivers/etc/KernAid-WU-v1.".into(),
         "Avvia Windows e controlla Windows Update. Il funzionamento del servizio non è ancora verificato.".into()],
         summary:Some(message.into()),..Report::default()})
 }
@@ -998,11 +1050,22 @@ pub(super) fn run(disks: Vec<Device>, index: usize, action: Action, tx: Progress
             }
         }
         match action {
+            Action::Inventory(scope) => with_volume(&target, false, |root| {
+                let inventory = user_files::count(root, scope, &tx)?;
+                Ok(Report {
+                    lines: inventory.lines(),
+                    inventory: Some(inventory),
+                    ..Report::default()
+                })
+            }),
             Action::Update => Ok(Report {
                 lines: av::update(&tx)?,
                 ..Report::default()
             }),
-            Action::Inspect | Action::LinkInspect(_, _) | Action::NetworkInspect => {
+            Action::Inspect
+            | Action::Integrity
+            | Action::LinkInspect(_, _)
+            | Action::NetworkInspect => {
                 with_volume(&target, false, |root| inspect(root, &target, &action))
             }
             Action::ServicePlan
@@ -1030,9 +1093,11 @@ pub(super) fn run(disks: Vec<Device>, index: usize, action: Action, tx: Progress
                 )
             }),
             Action::Quick | Action::Full => with_volume(&target, false, |root| {
-                let (lines, summary) = av::scan(root, matches!(action, Action::Full), &tx)?;
+                let (lines, summary, outcome) =
+                    av::scan(root, matches!(action, Action::Full), &tx)?;
                 Ok(Report {
                     lines,
+                    av: Some(outcome),
                     summary: Some(summary),
                     ..Report::default()
                 })

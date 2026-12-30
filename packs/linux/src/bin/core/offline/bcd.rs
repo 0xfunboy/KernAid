@@ -370,6 +370,8 @@ pub(super) fn review(root: &Path, t: &Selected, undo: bool) -> Result<hosts::Pla
     lines.push("Copia e registro KA-BCD8 sullo stesso volume. B per il recupero.".into());
     lines.push("Riavvia dal dispositivo controllato. Nessuna modifica al firmware.".into());
     Ok(hosts::Plan {
+        #[cfg(any(test, feature = "rescue-windows-offline-lab"))]
+        journal_ref: None,
         lines,
         apply: (!undo).then(|| token.clone()),
         undo: undo.then_some(token),

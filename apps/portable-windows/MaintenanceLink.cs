@@ -319,10 +319,18 @@ namespace KernAid.Portable
                 if(status==start+4)return new Handoff(note:"Piano non applicato. Configurazione invariata.");
                 return Unconfirmed();
             }
+            if(view=="image_backup" && (status>=89101 && status<=89104 || status>=89201 && status<=89204)){
+                var subject=status<89200 ? "File protetti · SFC" : "Archivio componenti · DISM";
+                string finding=status%100==1 ? "Nessun danno rilevato dal controllo." :
+                    status%100==2 ? "Rilevati danni. Verifica la possibilità di recupero su una copia." :
+                    status%100==3 ? "È richiesto un riavvio. Ripeti la verifica in una nuova sessione." :
+                    "Esito non confermato. Controlla i registri di Windows prima di riprovare.";
+                return new Handoff(note:subject+" · "+finding+" Nessuna riparazione richiesta.");
+            }
             if(view=="image_backup")return new Handoff(note:status==89071 ?
-                "Immagine di sistema creata. Verifica il ripristino su un ambiente separato. Interventi SFC e DISM sospesi." :
-                status==89076 ? "Immagine esistente riletta. Verifica il ripristino e l’avvio su un ambiente separato. SFC e DISM sospesi." :
-                "Immagine di sistema non verificata. SFC e DISM restano sospesi.");
+                "Immagine di sistema creata. Verifica il ripristino su un ambiente separato. Riparazioni SFC e DISM sospese." :
+                status==89076 ? "Immagine esistente riletta. Verifica il ripristino e l’avvio su un ambiente separato. Riparazioni SFC e DISM sospese." :
+                "Immagine di sistema non verificata. Riparazioni SFC e DISM sospese.");
             if(view=="audio" || view=="scanner" || view=="search" || view=="resume_search" || view=="resume_audio" || view=="resume_spooler") {
                 int basis=view=="audio"?81000:view=="scanner"?82000:view=="search"?83000:view=="resume_search"?84000:view=="resume_audio"?85000:86000;
                 if(status>=basis+71 && status<=basis+76)

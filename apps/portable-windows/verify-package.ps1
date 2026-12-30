@@ -75,7 +75,7 @@ foreach($name in $names | Where-Object { $_.EndsWith('.exe') }){
             foreach ($id in $metadata.TypeDefinitions) {
                 $type=$metadata.GetTypeDefinition($id)
                 $ns=$metadata.GetString($type.Namespace)
-                if ($metadata.GetString($type.Name) -match 'Tests$|^(?:TrialBuild|TrialMedia|TrialController|TrialService|FaultService|TrialPin|TrialReport|TrialHistory|TrialChat|TrialChatPipe|ChatPin)$' -or $ns -eq 'KernAid.Lab') {
+                if ($metadata.GetString($type.Name) -match 'Tests$|^(?:TrialBuild|TrialMedia|TrialController|TrialService|FaultService|TrialPin|TrialReport|TrialHistory|TrialChat|TrialChatPipe|ChatPin|IntegrityTrial|IntegrityAuthority|TrialKey|IntegrityChat)$' -or $ns -eq 'KernAid.Lab') {
                     throw 'Unexpected lab or test code in distribution.'
                 }
                 if (($name -eq 'KernAid.Maintenance.exe' -and $ns -eq 'KernAid.Portable') -or

@@ -365,6 +365,8 @@ pub(super) fn review(root: &Path, target: &Selected, undo: bool) -> Result<hosts
         "Verifica con un avvio di Windows. Solo per uso di laboratorio.".into(),
     ]);
     Ok(hosts::Plan {
+        #[cfg(any(test, feature = "rescue-windows-offline-lab"))]
+        journal_ref: None,
         lines,
         apply: (!undo).then(|| token.clone()),
         undo: undo.then_some(token),

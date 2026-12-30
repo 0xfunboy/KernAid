@@ -225,7 +225,7 @@ fn sidebar(c: &mut Canvas, app: &mut App, w: i32) {
         WHITE,
         "KernAid",
     );
-    c.text(left + 45, 51, 11, true, 0x93afc3, "RESCUE   /   RC11");
+    c.text(left + 45, 51, 11, true, 0x93afc3, "RESCUE   /   RC12");
     let muted = 0xabc0d0;
     c.rect(Rect(left, 84, w - 2 * left, 1), 0, 0x293f52);
     let page = match app.page {
@@ -266,7 +266,10 @@ fn sidebar(c: &mut Canvas, app: &mut App, w: i32) {
         let hot = target(c, app, r, a);
         let selected = a == Action::Open(page)
             || (matches!(a, Action::Offline(_))
-                && matches!(page, Page::Volumes | Page::Windows | Page::Confirm));
+                && matches!(
+                    page,
+                    Page::Volumes | Page::Windows | Page::Confirm | Page::Handoff
+                ));
         let col = if selected {
             MINT
         } else if hot {
@@ -320,6 +323,7 @@ fn header(c: &mut Canvas, app: &mut App, x: i32, w: i32) {
         Page::Home => "Panoramica",
         Page::Storage => "Dischi e volumi",
         Page::Volumes | Page::Windows => "Windows offline",
+        Page::Handoff => "Rapporto",
         Page::Confirm => "Conferma locale",
         Page::Drivers => "Rete e driver",
         Page::Assistant => "Assistente AI",
@@ -869,7 +873,8 @@ fn compose(c: &mut Canvas, app: &mut App, r: Rect) {
     };
     let empty = content.is_empty();
     if empty && !key {
-        content = "Es. Windows non parte dopo un aggiornamento. Controlla l’avvio.".into();
+        content =
+            "Es. Ripara la rete e Windows Update. Oppure descrivi il problema di avvio.".into();
     }
     let wrapped = c.wrap(&content, 16, field.2 - 38);
     let visible = ((field.3 - 20) / 24).max(1) as usize;
@@ -912,7 +917,13 @@ fn compose(c: &mut Canvas, app: &mut App, r: Rect) {
         );
     } else {
         let next = app.chat_action();
-        let (other, label, next_label) = if let Action::Offline(intent) = next {
+        let (other, label, next_label) = if matches!(next, Action::Offline(Intent::Inventory(_))) {
+            (
+                Action::Open(Page::Home),
+                "Indietro",
+                "Stima locale   ·   Invio".to_owned(),
+            )
+        } else if let Action::Offline(intent) = next {
             (
                 Action::Preview,
                 if online {
@@ -953,6 +964,10 @@ fn compose(c: &mut Canvas, app: &mut App, r: Rect) {
             MUTED,
             if key {
                 "Esc annulla l’invio."
+            } else if matches!(app.chat_action(), Action::Offline(Intent::Inventory(_))) {
+                "Stima sui profili locali per categoria. Nessuna copia. Nessun invio."
+            } else if matches!(app.chat_action(), Action::Offline(Intent::RepairNetwork)) {
+                "Ethernet e WinHTTP sul volume scelto. Ogni piano ha la propria conferma."
             } else if matches!(app.chat_action(), Action::Offline(_)) {
                 "Scegli il volume Windows. La richiesta rimane sul PC."
             } else if online {
@@ -1089,8 +1104,8 @@ fn document(c: &mut Canvas, app: &mut App, r: Rect) {
             Some(Task::LinkPlan(link)) => (
                 Action::StartOffline(Task::LinkPlan(link)),
                 match link {
-                    crate::offline::Link::Ethernet => "Piano rete   P",
-                    crate::offline::Link::Proxy => "Piano proxy   P",
+                    crate::offline::Link::Ethernet => "Piano Ethernet   P",
+                    crate::offline::Link::Proxy => "Piano WinHTTP   P",
                 },
             ),
             Some(Task::SearchPlan) => (Action::StartOffline(Task::SearchPlan), "Piano ricerca   P"),
@@ -1152,12 +1167,23 @@ pub(super) fn draw(c: &mut Canvas, app: &mut App) {
         Page::Storage => storage(c, app, rect),
         Page::Volumes => windows::volumes(c, app, rect),
         Page::Windows => windows::workbench(c, app, rect),
+        Page::Handoff => windows::handoff(c, app, rect),
         Page::Confirm => windows::confirmation(c, app, rect),
         Page::Drivers => drivers(c, app, rect),
         Page::Assistant | Page::Credential => compose(c, app, rect),
         Page::Review | Page::Reply => document(c, app, rect),
         Page::Power => {
             panel(c, Rect(x, y, w, 214));
+            if app.handoff.available() {
+                button(
+                    c,
+                    app,
+                    Rect(x + w - 188, y + 20, 164, 37),
+                    Action::ShowHandoff(false),
+                    "Rapporto   H",
+                    true,
+                );
+            }
             c.text(x + 24, y + 28, 21, true, INK, "Termina la sessione");
             c.text(
                 x + 24,
@@ -1234,8 +1260,14 @@ pub(super) fn draw(c: &mut Canvas, app: &mut App) {
                 Page::Volumes => {
                     "Scegli con il numero o con le frecce e Invio. R aggiorna l’elenco."
                 }
+                Page::Windows if app.desk.protected => {
+                    "Sessione in sola lettura · Esegui e verifica la copia separatamente prima di intervenire."
+                }
                 Page::Windows => {
                     "Esc   Cambia volume    ·    Frecce o rotella per leggere i risultati"
+                }
+                Page::Handoff => {
+                    "Esc   Indietro    ·    In memoria fino al cambio di volume, alla nuova scansione o al riavvio"
                 }
                 Page::Confirm => {
                     "Esc   Annulla senza modifiche   ·   Frecce o rotella per scorrere"

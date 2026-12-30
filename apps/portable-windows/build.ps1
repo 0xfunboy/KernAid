@@ -66,7 +66,7 @@ $refs = @('/r:System.Security.dll','/r:System.Management.dll','/r:System.Web.Ext
     "/r:$fw\WPF\WindowsBase.dll","/r:$fw\WPF\PresentationFramework.dll","/r:$fw\WPF\PresentationCore.dll")
 $src = @('Agent','BenchGuides','BootHistory','CaseArchive','Collectors','Desktop','Dialogs','DriverClasses','DriverDiagnosis','DriverMatch','DriverOffers','Evidence','Execution','ExtraCollectors','GuidedChecks','Harness','Knowledge','Ledger','MaintenanceLink','MediaDesktop','WorkProposal','WorkOrder','WorkDesktop','Model','OcrReader','PerformanceDiagnosis','ScreenshotCodes','Specialists') |
     ForEach-Object {Join-Path $PSScriptRoot "$_.cs"}
-$src += @('BenchTools','ClamPins','ClamScanner','ClamSweep','ConnectionProbe','Theme','Preferences','PortablePreferences','NextAction','ReplyView') | ForEach-Object {Join-Path $PSScriptRoot "$_.cs"}
+$src += @('BenchTools','ClamPins','ClamScanner','ClamSweep','ConnectionProbe','Theme','Preferences','PortablePreferences','NextAction','ReplyView','RescueHandoff') | ForEach-Object {Join-Path $PSScriptRoot "$_.cs"}
 if (!$MaintenanceCandidate) { $refs += '/define:KERNAID_DIAGNOSIS_ONLY' }
 if ($MaintenanceCandidate) {
     $src += Join-Path $PSScriptRoot 'MediaBackup.cs'

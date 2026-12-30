@@ -1,13 +1,13 @@
 # KernAid Agent for Windows
 
-**P91 · 0.3.0.91 · Windows x64 · private lab evaluation**
+**P93 · 0.3.0.93 · Windows x64 · private lab evaluation**
 
-Open `KernAid.exe` directly from the [RC8 B3 USB](../../docs/RESCUE_AI_RC8.md)
+Open `KernAid.exe` directly from the [RC12 USB](../../docs/RESCUE_AI_RC12.md)
 as a standard user on a disposable machine with .NET Framework 4.8.
 The [single-file launcher](../../tools/portable-single/Launcher.cs) checks
 the embedded package and prepares its components. The signed GUI and
 [maintenance process](maintenance/README.md) run separately. Windows
-controls elevation. See [P91 packaging and verification](../../docs/KERNAID_USB_P91.md)
+controls elevation. See [P93 packaging and verification](../../docs/RESCUE_AI_RC12.md)
 and the [Italian operator guide](LEGGIMI.txt).
 
 The keyless edition requires an authorized profile for remote analysis.
@@ -267,9 +267,15 @@ the credential. The profile is readable on purpose across test machines.
 USB filesystems may discard the source permissions. Anyone controlling
 the medium or a destination PC can reuse the key. Use trusted PCs only.
 
+## Rescue handoff and servicing
+
+Open **Pratica → Da Rescue** to inspect local backup and journal evidence. Compare the KA references with the technician report recorded in Rescue. A matching backup alone cannot prove that the current registry or a network service works. Run the separate network check on the installed machine. The reader shows inaccessible evidence without requesting elevation.
+
+For SFC and DISM, see [native checks and images](../../docs/windows-integrity-images.md). Protected-file repairs remain isolated in the guest test controller. Neither the maintenance GUI nor the portable service accepts a raw command from the assistant.
+
 ## Release boundary
 
-P91 includes timestamped signatures on the launcher, agent and maintenance
+P93 includes timestamped signatures on the launcher, agent and maintenance
 executable. The signatures identify the Windows build. Production release
 still requires [physical USB qualification](../../docs/windows-usb-qualification-it.md),
 [OEM driver and rollback trials](../../docs/windows-oem-signing-it.md),

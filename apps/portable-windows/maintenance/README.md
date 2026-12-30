@@ -1,11 +1,15 @@
-# Windows maintenance for KernAid P91
+# Windows maintenance for KernAid P93
 
 **Use disposable Windows x64 systems.** The signed maintenance executable
-ships inside the [P91 launcher](../../../docs/KERNAID_USB_P91.md).
+ships inside the [P93 launcher](../../../docs/RESCUE_AI_RC12.md).
 See the [operator guide](PROVA.txt) for preparation and recovery, the
 [lab protocol](../../../tools/windows-lab/README.md#interruzione-e-ripristino)
 for interruption tests and the [qualification record](../../../docs/CURRENT_STATUS.md)
 for release limits. The service tests do not qualify physical OEM driver updates.
+
+## Windows integrity
+
+Use [the integrity guide](../../../docs/windows-integrity-images.md) for SFC verification and DISM health checks. The shipping broker can request a check on the running OS. It does not contain the authority to repair protected files. [The isolated guest controller](../../../tools/windows-lab/rc12-integrity/README.md) compiles its own authority and requires a tested offline checkpoint, a fresh observation, a one-use signed plan and verification after a cold boot.
 
 ## Approval and execution
 

@@ -1,4 +1,4 @@
-//! Offline inventory and separate fixed projections for the isolated lab.
+//! Offline inventory and separate bounded in-memory projections.
 //! A model cannot choose a registry path, adapter, command or replacement.
 use super::{Hive, PAGE, Value, check, u32_at};
 
@@ -98,7 +98,7 @@ pub(super) fn adapter(system: &[u8]) -> Option<(usize, u32)> {
         props.get(field)?.text(1, expected)?
     }
     check(
-        props.get("*iftype")?.dword()? == 6
+        ethernet_class(&props, &identifier)
             && props.get("*mediatype")?.dword()? == 0
             && props.get("characteristics")?.dword()? == 4
             && !props.contains_key("upperfilters")
@@ -131,11 +131,9 @@ pub(super) fn adapter(system: &[u8]) -> Option<(usize, u32)> {
     flags(pnp.get("configflags")?)
 }
 
-// Exact, non-configurable WinHTTP binary profiles. The final DWORD is an
-// empty bypass list. Never print or rewrite arbitrary proxy addresses.
+// The only projection is DIRECT. A recorded loopback endpoint can be
+// intentional. It says nothing about a listener or whether to remove it.
 const DIRECT: &[u8; 20] = b"\x18\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0";
-const LOOPBACK_X64: &[u8; 35] = b"\x28\0\0\0\0\0\0\0\x03\0\0\0\x0f\0\0\x00127.0.0.1:49149\0\0\0\0";
-const LOOPBACK_X86: &[u8; 35] = b"\x18\0\0\0\0\0\0\0\x03\0\0\0\x0f\0\0\x00127.0.0.1:49149\0\0\0\0";
 const INTERNET: &[&str] = &[
     "microsoft",
     "windows",
@@ -151,12 +149,30 @@ fn connections(hive: &mut Hive<'_>, root: u32) -> Option<[u32; 2]> {
     }
     let windows = *policy_keys.get("windows")?;
     let win = hive.subkeys(windows)?;
-    check(!win.contains_key("windowsupdate") && !win.contains_key("networkisolation"))?;
+    check(
+        !win.contains_key("windowsupdate")
+            && !win.contains_key("networkisolation")
+            && !win.contains_key("winhttp")
+            && !win.keys().any(|k| k.contains("proxy")),
+    )?;
+    if let Some(device) = optional(
+        hive,
+        root,
+        &["microsoft", "policymanager", "current", "device"],
+    )? {
+        check(hive.subkeys(device)?.keys().all(|key| {
+            !key.contains("proxy")
+                && !matches!(
+                    key.as_str(),
+                    "connectivity" | "update" | "admx_wininet" | "admx_inetres"
+                )
+        }))?;
+    }
     let internet = path(hive, windows, &["currentversion", "internet settings"])?;
     check(
         hive.values(internet)?
-            .keys()
-            .all(|k| k == "calllegacywcmpolicies")
+            .iter()
+            .all(|(k, v)| k == "calllegacywcmpolicies" && v.dword() == Some(0))
             && hive.subkeys(internet)?.keys().all(|k| k == "cache")
             && u32_at(hive.cell(internet)?, 24)? == 0,
     )?;
@@ -174,7 +190,11 @@ fn connections(hive: &mut Hive<'_>, root: u32) -> Option<[u32; 2]> {
             check(
                 hive.values(key)?
                     .keys()
-                    .all(|k| !k.contains("proxy") && !k.contains("autoconfig")),
+                    .all(|k| !k.contains("proxy") && !k.contains("autoconfig"))
+                    && hive
+                        .subkeys(key)?
+                        .keys()
+                        .all(|k| !k.contains("proxy") && !k.contains("autoconfig")),
             )?;
         }
         let target = *children.get("connections")?;
@@ -185,24 +205,48 @@ fn connections(hive: &mut Hive<'_>, root: u32) -> Option<[u32; 2]> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum Setting {
+    Direct,
+    Loopback(u16),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct View {
     max: usize,
     length: usize,
     data: usize,
-    flags: u32,
+    size: usize,
+    setting: Setting,
 }
 
-fn access(binary: &[u8], capacity: &[u8], native: bool) -> Option<u32> {
-    if binary == DIRECT {
+// Narrower than the read-only inventory. Match the binary structure and
+// exactly one canonical IPv4 loopback endpoint without bypass exceptions.
+// The port is transient, solely for checking agreement between the views.
+fn access(binary: &[u8], capacity: &[u8], native: bool) -> Option<Setting> {
+    let header = u32_at(binary, 0)?;
+    check((header == 24 || (native && header == 40)) && u32_at(binary, 4)? == 0)?;
+    if binary[4..] == DIRECT[4..] {
+        // A 34-byte or 35-byte former value occupies a 36-byte payload
+        // cell. Bytes beyond its former logical size are alignment padding.
         check(
             capacity.len() == 20
-                || (capacity.len() == 36 && capacity[20..35].iter().all(|&b| b == 0)),
+                || (capacity.len() == 36 && capacity[20..34].iter().all(|&b| b == 0)),
         )?;
-        Some(1)
-    } else {
-        check(capacity.len() == 36 && binary == if native { LOOPBACK_X64 } else { LOOPBACK_X86 })?;
-        Some(3)
+        return Some(Setting::Direct);
     }
+    let n = u32_at(binary, 12)? as usize;
+    check(
+        capacity.len() == 36
+            && u32_at(binary, 8)? == 3
+            && matches!(n, 14 | 15)
+            && binary.len() == 20 + n
+            && u32_at(binary, 16 + n)? == 0,
+    )?;
+    let digits = binary[16..16 + n].strip_prefix(b"127.0.0.1:")?;
+    check(digits.first() != Some(&b'0') && digits.iter().all(u8::is_ascii_digit))?;
+    let port = std::str::from_utf8(digits).ok()?.parse::<u16>().ok()?;
+    check(port >= 1024)?;
+    Some(Setting::Loopback(port))
 }
 
 fn view(hive: &Hive<'_>, key: u32, native: bool) -> Option<View> {
@@ -215,12 +259,13 @@ fn view(hive: &Hive<'_>, key: u32, native: bool) -> Option<View> {
     let vk = hive.cell(id)?;
     check(u32_at(nk, 64)? == u32_at(vk, 4)?)?;
     let storage = u32_at(vk, 8)?;
-    let flags = access(value.bytes, hive.cell(storage)?, native)?;
+    let setting = access(value.bytes, hive.cell(storage)?, native)?;
     Some(View {
         max: PAGE + key as usize + 4 + 64,
         length: PAGE + id as usize + 4 + 4,
         data: PAGE + storage as usize + 4,
-        flags,
+        size: value.bytes.len(),
+        setting,
     })
 }
 
@@ -229,39 +274,55 @@ fn locate(software: &[u8]) -> Option<(View, Option<View>)> {
     let [x64, x86] = connections(&mut h, root)?;
     let native = view(&h, x64, true)?;
     if h.values(x86)?.is_empty() {
-        check(native.flags == 1)?;
+        check(native.setting == Setting::Direct)?;
         return Some((native, None));
     }
     let wow = view(&h, x86, false)?;
-    check(native.flags == wow.flags)?;
+    check(native.setting == wow.setting)?;
     Some((native, Some(wow)))
 }
 
 pub(super) fn proxy(software: &[u8]) -> Option<(usize, u32)> {
     let (native, _) = locate(software)?;
-    Some((native.data + 8, native.flags))
+    let flags = match native.setting {
+        Setting::Direct => 1,
+        Setting::Loopback(_) => 3,
+    };
+    Some((native.data + 8, flags))
 }
 
 pub(super) fn project(software: &mut [u8]) -> Option<usize> {
     let (native, wow) = locate(software)?;
     let wow = wow?;
-    check(native.flags == 3 && wow.flags == 3)?;
+    check(matches!(native.setting, Setting::Loopback(_)) && native.setting == wow.setting)?;
     // locate() owns the proof of all bounds and disjointness. Preserve the
-    // cell layout, including the final alignment byte outside the old value.
-    for slot in [native, wow] {
-        software[slot.max] = 20;
-        software[slot.length] = 20;
-        software[slot.data..slot.data + 20].copy_from_slice(DIRECT);
-        software[slot.data + 20..slot.data + 35].fill(0);
+    // original encodings and every byte outside the two logical values.
+    let views = [native, wow];
+    let saved = views.map(|v| software[v.data..v.data + v.size].to_vec());
+    for slot in views {
+        software[slot.max] = DIRECT.len() as u8;
+        software[slot.length] = DIRECT.len() as u8;
+        software[slot.data..slot.data + DIRECT.len()].copy_from_slice(DIRECT);
+        software[slot.data + DIRECT.len()..slot.data + slot.size].fill(0);
     }
-    if locate(software) == Some((View { flags: 1, ..native }, Some(View { flags: 1, ..wow }))) {
+    let [x64, x86] = views.map(|v| View {
+        setting: Setting::Direct,
+        size: DIRECT.len(),
+        ..v
+    });
+    if locate(software) == Some((x64, Some(x86)))
+        && views.iter().all(|v| {
+            let payload = &software[v.data..v.data + v.size];
+            payload.starts_with(DIRECT) && payload[DIRECT.len()..].iter().all(|b| *b == 0)
+        })
+    {
         return Some(native.data + 8);
     }
     // Restore both exact, previously checked encodings on failure.
-    for (slot, source) in [(native, LOOPBACK_X64), (wow, LOOPBACK_X86)] {
-        software[slot.max] = 35;
-        software[slot.length] = 35;
-        software[slot.data..slot.data + 35].copy_from_slice(source);
+    for (slot, source) in views.into_iter().zip(saved) {
+        software[slot.max] = slot.size as u8;
+        software[slot.length] = slot.size as u8;
+        software[slot.data..slot.data + slot.size].copy_from_slice(&source);
     }
     None
 }
@@ -617,24 +678,22 @@ mod tests {
         assert!(super::super::adapter_overview(&[]).is_none());
     }
 
+    fn proxy(server: &[u8]) -> Vec<u8> {
+        let mut raw = vec![40, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0];
+        raw.extend_from_slice(&(server.len() as u32).to_le_bytes());
+        raw.extend_from_slice(server);
+        raw.extend_from_slice(&0u32.to_le_bytes());
+        raw
+    }
+
     #[test]
     fn winhttp_inventory_only_classifies_complete_settings() {
-        fn proxy(server: &[u8]) -> Vec<u8> {
-            let mut raw = LOOPBACK_X64[..12].to_vec();
-            raw.extend_from_slice(&(server.len() as u32).to_le_bytes());
-            raw.extend_from_slice(server);
-            raw.extend_from_slice(&0u32.to_le_bytes());
-            raw
-        }
+        let native = proxy(b"127.0.0.1:19084");
+        let mut wow = native.clone();
+        wow[0] = 24;
         assert_eq!(combined(Some(DIRECT), None), Some(Mode::Direct));
-        assert_eq!(
-            combined(Some(LOOPBACK_X64), Some(LOOPBACK_X86)),
-            Some(Mode::Local)
-        );
-        assert_eq!(
-            combined(Some(DIRECT), Some(LOOPBACK_X86)),
-            Some(Mode::Mixed)
-        );
+        assert_eq!(combined(Some(&native), Some(&wow)), Some(Mode::Local));
+        assert_eq!(combined(Some(DIRECT), Some(&wow)), Some(Mode::Mixed));
         assert_eq!(
             proxy_mode(&proxy(b"http=localhost:8080;https=[::1]:8080")),
             Some(Mode::Local)
@@ -658,11 +717,11 @@ mod tests {
         ] {
             assert_eq!(proxy_mode(&proxy(unrecognized.as_bytes())), None);
         }
-        for len in 0..35 {
-            assert_eq!(proxy_mode(&LOOPBACK_X64[..len]), None);
+        for len in 0..native.len() {
+            assert_eq!(proxy_mode(&native[..len]), None);
         }
         for at in [0, 4, 8, 12, 31] {
-            let mut invalid = *LOOPBACK_X64;
+            let mut invalid = native.clone();
             invalid[at..at + 4].fill(0xff);
             assert_eq!(combined(Some(&invalid), Some(DIRECT)), None);
         }
@@ -670,27 +729,63 @@ mod tests {
     }
 
     #[test]
-    fn winhttp_rejects_mixed_views_stale_data_and_arbitrary_addresses() {
+    fn projection_accepts_only_canonical_unprivileged_loopback_ports() {
+        for port in [1024, 1080, 7890, 9999, 10000, 32888, 65535] {
+            let mut raw = proxy(format!("127.0.0.1:{port}").as_bytes());
+            assert!(access(&raw, &[0; 36], true) == Some(Setting::Loopback(port)));
+            assert!(access(&raw, &[0; 36], false).is_none());
+            raw[0] = 24;
+            assert!(access(&raw, &[0; 36], false) == Some(Setting::Loopback(port)));
+            assert!(access(&raw, &[0; 36], true) == Some(Setting::Loopback(port)));
+            for idx in [0, 1, 4, 8, 12, 16, 24, 25, raw.len() - 1] {
+                raw[idx] ^= 1;
+                assert!(access(&raw, &[0; 36], true).is_none());
+                raw[idx] ^= 1;
+            }
+            assert!(access(&raw, &[0; 28], true).is_none());
+            assert!(access(&raw, &[0; 44], true).is_none());
+            assert!(access(&raw[..raw.len() - 1], &[0; 36], true).is_none());
+            raw.push(0);
+            assert!(access(&raw, &[0; 36], true).is_none());
+        }
+        for bad in [
+            "127.0.0.1:0",
+            "127.0.0.1:443",
+            "127.0.0.1:1023",
+            "127.0.0.1:65536",
+            "127.0.0.1:01024",
+            "127.0.0.1:+1080",
+            "127.0.0.1:1080 ",
+            "127.0.0.1:12\0x",
+            "127.0.0.1:101a",
+            "127.0.0.2:3128",
+            "127.1:8080",
+            "127.0.0.0:3128",
+            "localhost:3128",
+            "[::1]:8080",
+            "proxy.invalid:1080",
+            "http=127.0.0.1:8080",
+            "127.0.0.1:1080;127.0.0.1:8080",
+            "user@127.0.0.1:8080",
+        ] {
+            assert!(access(&proxy(bad.as_bytes()), &[0; 36], true).is_none());
+        }
+        let mut skip = proxy(b"127.0.0.1:8080");
+        skip[30] = 1;
+        skip.push(b'*');
+        assert!(access(&skip, &[0; 36], true).is_none());
+    }
+
+    #[test]
+    fn winhttp_rejects_stale_data_and_malformed_hives() {
         let mut storage = [0; 36];
         storage[..20].copy_from_slice(DIRECT);
         for native in [true, false] {
-            assert_eq!(access(DIRECT, DIRECT, native), Some(1));
-            assert_eq!(access(DIRECT, &storage, native), Some(1));
+            assert!(access(DIRECT, DIRECT, native) == Some(Setting::Direct));
+            assert!(access(DIRECT, &storage, native) == Some(Setting::Direct));
             storage[33] = 1;
-            assert_eq!(access(DIRECT, &storage, native), None);
+            assert!(access(DIRECT, &storage, native).is_none());
             storage[33] = 0;
-        }
-        for (native, bytes) in [(true, LOOPBACK_X64), (false, LOOPBACK_X86)] {
-            storage[..35].copy_from_slice(bytes);
-            assert_eq!(access(bytes, &storage, native), Some(3));
-            assert_eq!(access(bytes, &storage, !native), None);
-            assert_eq!(access(bytes, &storage[..35], native), None);
-            assert_eq!(access(&bytes[..34], &storage, native), None);
-            for offset in 0..35 {
-                storage[offset] ^= 1;
-                assert_eq!(access(&storage[..35], &storage, native), None);
-                storage[offset] ^= 1;
-            }
         }
         let mut invalid = [0; PAGE * 2];
         assert_eq!(super::super::inspect_proxy(&invalid), None);

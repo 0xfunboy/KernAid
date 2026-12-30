@@ -7,8 +7,18 @@ namespace KernAid.Portable
     // load either product binary as code.
     internal static class MaintenanceLinkTests
     {
+        internal static void CheckIntegrityNotices()
+        {
+            foreach(var code in new[]{89101,89102,89103,89104,89201,89202,89203,89204}) {
+                var response=MaintenanceLink.Decode("image_backup",code);
+                if(response.Matched || response.Result!="" || !response.Note.Contains(code<89200?"SFC":"DISM") ||
+                   !response.Note.Contains("Nessuna riparazione richiesta.") || response.Note.Contains("Nessun danno")!=(code%100==1))
+                    throw new Exception("An integrity probe was promoted to a repair or misreported.");
+            }
+        }
         public static int Main(string[] args)
         {
+            CheckIntegrityNotices();
             if(args.Length!=2 || !MaintenanceLink.Included)return 2;
             byte code=81;
             foreach(var key in new[]{"audio","scanner","search","resume_search","resume_audio","resume_spooler","enable_link","update_proxy"}) {

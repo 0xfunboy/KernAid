@@ -4,26 +4,33 @@ KernAid aiuta il tecnico a diagnosticare un guasto, controllare le prove e verif
 
 | Situazione | Come iniziare | Cosa puoi verificare |
 | --- | --- | --- |
-| Windows si avvia | Apri **KernAid.exe** dal volume USB come utente normale. Per P91 serve .NET Framework 4.8. | Stato dei servizi, rete, Windows Update, driver, salvataggi e scansioni ClamAV. |
-| Windows non si avvia | Avvia **Rescue RC11** dalla chiavetta. Premi **F3**, descrivi il problema e seleziona il volume. | File di avvio sulla EFI, installazione NTFS accessibile, stampa e ricerca, configurazione di rete, WinHTTP, blocchi in `hosts` e scansioni in lettura. |
+| Windows si avvia | Apri **KernAid.exe** dal volume USB come utente normale. Per P93 serve .NET Framework 4.8. | Stato dei servizi, rete, Windows Update, driver, salvataggi e scansioni ClamAV. |
+| Windows non si avvia | Avvia **Rescue RC12** dalla chiavetta. Premi **F3**, descrivi il problema e seleziona il volume. | File di avvio sulla EFI, installazione NTFS accessibile, stampa e ricerca, configurazione di rete, WinHTTP, blocchi in `hosts` e scansioni in lettura. |
 
-**RC11 E3 e Windows P91 sono versioni di laboratorio.** Usa macchine di prova ripristinabili e una copia indipendente del disco. La versione 1.0 richiede ancora [verifiche su hardware reale](docs/CURRENT_STATUS.md).
+**RC12 e Windows P93 sono versioni di laboratorio.** Usa macchine di prova ripristinabili e una copia indipendente del disco. La versione 1.0 richiede ancora [verifiche su hardware reale](docs/CURRENT_STATUS.md).
 
-[Guida del tecnico](tools/rescue-core/INIZIA-QUI-RC11.html) · [Risultati e impronte SHA-256](docs/RESCUE_AI_RC11.md) · [Indice della documentazione](docs/PROJECT_MAP.md)
+[Guida del tecnico](tools/rescue-core/INIZIA-QUI-RC12.html) · [Risultati e impronte SHA-256](docs/RESCUE_AI_RC12.md) · [Indice della documentazione](docs/PROJECT_MAP.md)
 
 ## Preparare la chiavetta
 
 1. Scegli l’immagine raw x64 da 1 GiB. La versione **Senza-chiave** permette la diagnosi in Rescue. **Laboratorio-PRIVATO** abilita i piani offline supportati e contiene un profilo GemRouter di test riutilizzabile da chi accede al supporto. Tienila in laboratorio.
-2. Confronta lo SHA-256 del file `.img` con quello della stessa edizione nel [verbale RC11 E3](docs/RESCUE_AI_RC11.md). Usa una chiavetta dedicata e verifica con attenzione l’unità selezionata. **La scrittura cancella il contenuto della chiavetta.**
+2. Confronta lo SHA-256 del file `.img` con quello della stessa edizione nel [verbale RC12](docs/RESCUE_AI_RC12.md). Usa una chiavetta dedicata e verifica con attenzione l’unità selezionata. **La scrittura cancella il contenuto della chiavetta.**
 3. Seleziona l’immagine in Rufus, premi **Avvia** e, se compare la scelta, seleziona **Immagine DD**. L’eseguibile Windows è già incluso. Non occorre copiare altre cartelle.
 
 ## Rete e Windows Update dalla chat Linux
 
 Premi **F3**, scrivi **«Non va la rete e Windows Update»** e scegli la partizione NTFS di Windows. La vista congiunta è in sola lettura. Le schede registrate possono riferirsi anche a periferiche scollegate. Per verificare la connessione serve Windows avviato.
 
-Sul disco di laboratorio usa una richiesta per volta, **«Ripara scheda Ethernet di Windows»** oppure **«Ripara proxy WinHTTP di Windows Update»**. Dopo il consulto facoltativo con **G**, scollega la rete per replicare il collaudo. **P** mostra il piano e **S** conferma. Prima di avviare Windows puoi tornare indietro con **U** sullo stesso volume, in ordine inverso.
+Nell’edizione privata puoi chiedere **«Ripara la rete e Windows Update»**. Controlla il volume selezionato. Con **G** apri il consulto GemRouter. Le misure iniziali possono portare a una seconda richiesta di strumenti. Quando sono disponibili entrambi i riscontri, l’assistente esamina separatamente Ethernet e WinHTTP.
 
-La scrittura richiede l'edizione privata e una corrispondenza con il profilo di prova. Il caso Ethernet riguarda la scheda sintetica Hyper-V. Il caso WinHTTP riguarda un preciso proxy locale su entrambe le viste del registro. Le altre configurazioni restano in diagnosi. Vedi [casi provati e limiti](docs/RESCUE_AI_RC11.md).
+Esamina ogni piano con **P**. Controlla se la configurazione è intenzionale e conferma con **S** solo il passaggio richiesto. Rescue rilegge l’installazione dopo ogni modifica. Per annullare prima dell’avvio di Windows chiedi **«Annulla riparazione rete e Windows Update»** e usa **U** sullo stesso volume, in ordine inverso. La correzione di Ethernet riguarda la scheda sintetica Hyper-V. Per un proxy locale, verifica prima la necessità di filtri e VPN. La prova funzionale richiede Windows avviato.
+
+## Dati, integrità e rapporto
+
+- **«Conta i PDF e le foto»** avvia la stima locale su NTFS. Verifica le esclusioni. Se chiedi di salvare i dati, Rescue sospende le riparazioni della sessione. Il conteggio non crea un backup.
+- **«Controlla i file di sistema con SFC e DISM»** legge in Rescue i segnali disponibili su disco. Gli errori nei registri possono essere storici. Windows P93 permette le verifiche native. L’esecuzione di riparazioni sui file protetti è confinata al [laboratorio isolato](tools/windows-lab/rc12-integrity/README.md).
+- **H** mostra il rapporto tecnico e **C** la vista cliente. Annota i riferimenti prima dello spegnimento. In Windows, **Pratica → Da Rescue** verifica i registri accessibili e le impronte dei backup riconosciuti.
+- Per aggiungere riferimenti Microsoft Learn inizia la richiesta remota con **«Cerca sul web»**. La ricerca usa un argomento predefinito. Il contenuto delle pagine non impartisce istruzioni al programma.
 
 ## Riparazione offline di un servizio
 

@@ -460,6 +460,7 @@ namespace KernAid.Portable
                     "frame rate work distinguishes CPU recovery from actual rendering performance");
             }
             ConnectionProbeTests.Run();
+            RescueHandoffTests.Run();
             WuProbeTests.Run();
             ClamTests.Run();
             QuarantineTests.Run();

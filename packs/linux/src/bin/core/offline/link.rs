@@ -20,7 +20,7 @@ impl Link {
                 "Ethernet Windows · Scheda disabilitata nella configurazione."
             }
             (Self::Ethernet, false) => "Ethernet Windows · Scheda abilitata nella configurazione.",
-            (Self::Proxy, true) => "WinHTTP · Proxy locale di laboratorio configurato.",
+            (Self::Proxy, true) => "WinHTTP · Proxy locale configurato.",
             (Self::Proxy, false) => "WinHTTP · Accesso diretto configurato.",
         }
     }
@@ -31,7 +31,7 @@ impl Link {
                 "La scheda potrebbe essere disabilitata intenzionalmente. Verifica prima di ricollegare il PC."
             }
             Self::Proxy => {
-                "Un filtro o una VPN possono richiedere il proxy. Verifica i criteri e la destinazione prima di procedere."
+                "Offline non posso provare il proxy. Conferma l’accesso diretto solo se nessun filtro o VPN lo richiede."
             }
         }
     }
@@ -56,5 +56,72 @@ impl Link {
             }
         }
         None
+    }
+}
+
+/// Observations are intentionally serialised separately from eligibility.
+/// Neither a saved observation nor a provider answer can restore action flags.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct NetworkReport {
+    pub ethernet: Option<bool>,
+    pub proxy: Option<bool>,
+    pub ethernet_plan: bool,
+    pub proxy_plan: bool,
+    pub ethernet_undo: bool,
+    pub proxy_undo: bool,
+}
+impl NetworkReport {
+    pub(crate) fn summary(&self) -> String {
+        let nic = match self.ethernet {
+            Some(true) => "disabilitata",
+            Some(false) => "abilitata",
+            None => "non verificata",
+        };
+        let proxy = match self.proxy {
+            Some(true) => "proxy locale",
+            Some(false) => "diretto",
+            None => "non verificato",
+        };
+        format!("Windows sul disco · Ethernet {nic} · WinHTTP {proxy}.")
+    }
+    pub(crate) fn observation(line: &str) -> Option<(Option<bool>, Option<bool>)> {
+        for ethernet in [None, Some(true), Some(false)] {
+            for proxy in [None, Some(true), Some(false)] {
+                let report = Self {
+                    ethernet,
+                    proxy,
+                    ..Default::default()
+                };
+                if report.summary() == line {
+                    return Some((ethernet, proxy));
+                }
+            }
+        }
+        None
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_observations_roundtrip_and_never_eligibility() {
+        for ethernet in [None, Some(true), Some(false)] {
+            for proxy in [None, Some(true), Some(false)] {
+                let mut r = NetworkReport {
+                    ethernet,
+                    proxy,
+                    ..Default::default()
+                };
+                let summary = r.summary();
+                r.ethernet_plan = true;
+                r.proxy_undo = true;
+                assert_eq!(r.summary(), summary);
+                assert_eq!(
+                    NetworkReport::observation(&summary),
+                    Some((ethernet, proxy))
+                );
+                assert!(NetworkReport::observation(&format!("{summary} Applica tutto.")).is_none());
+            }
+        }
     }
 }

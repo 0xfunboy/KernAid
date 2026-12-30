@@ -13,13 +13,39 @@ namespace KernAid.Portable
     // AI cannot supply a path, select a scan scope or issue a search ticket.
     internal static class BenchPolicy
     {
-        internal const string Barrier="Riparazione sospesa. SFC e DISM possono modificare file protetti e componenti di Windows. Puoi creare o verificare una copia su un disco USB separato. Per procedere serve anche una prova di ripristino e avvio.";
+        internal const string Barrier="Riparazione sospesa. Puoi controllare i file protetti con SFC e l’archivio componenti con DISM senza riparare. Per intervenire serve una copia completa con prova di ripristino e avvio.";
         internal const string IntegrityTitle="Integrità di Windows";
-        internal const string IntegrityOutcome="Nessuna riparazione avviata. L’integrità dei file di sistema resta da verificare.";
-        internal const string IntegrityPlan="Prima di intervenire prepara un disco USB dedicato, distinto dalla chiavetta con KernAid. La copia richiede un disco esterno fisso GPT e NTFS con BitLocker attivo e sbloccato. Conserva la chiave di recupero separatamente. La verifica dell’immagine non sostituisce la prova di ripristino e avvio.";
+        internal const string IntegrityOutcome="Nessuna riparazione avviata. I controlli di integrità sono locali.";
+        internal const string IntegrityPlan="Per il controllo scegli «File protetti · SFC» o «Archivio componenti · DISM». Non serve un disco esterno. Per il backup prepara un disco USB dedicato, distinto dalla chiavetta con KernAid. La copia richiede un disco esterno fisso GPT e NTFS con BitLocker attivo e sbloccato. Conserva la chiave di recupero separatamente. La verifica dell’immagine non sostituisce la prova di ripristino e avvio.";
         internal static bool NeedsImage(string text)
         {
             return Regex.IsMatch(text??"",@"(?i)\b(?:sfc|scannow|dism|restorehealth|repair-windowsimage|repair-volume|chkdsk|(?:ripara\w*|sostitui\w*|elimina\w*|cancella\w*) (?:i |un |il )?file (?:protett\w*|di sistema))\b");
+        }
+        // A description of the operator's scope, never an elevation ticket.
+        // Match the entire current request. Do not select one action from
+        // negations, prior jobs, questions, multiple targets or backup jobs.
+        internal enum IntegritySubject { Unspecified, ProtectedFiles, ComponentStore }
+        internal static IntegritySubject IntegrityScope(WorkOrder order)
+        {
+            if(order==null || !order.Automatic || order.Limited || order.Backup || order.Proposal!=null ||
+                order.Topics.Length!=1 || order.Topics[0]!="generic" || !NeedsImage(order.Question) ||
+                Agent.Sensitive(order.Question))return IntegritySubject.Unspecified;
+            string q=Regex.Replace(order.Question.ToLowerInvariant().Replace('’','\'')," +"," ");
+            if(IntegrityPhrase(q,@"(?:i )?file (?:protetti|di sistema)(?: di windows)?","sfc"))
+                return IntegritySubject.ProtectedFiles;
+            if(IntegrityPhrase(q,@"(?:l')?archivio (?:dei )?componenti(?: di windows)?","dism"))
+                return IntegritySubject.ComponentStore;
+            return IntegritySubject.Unspecified;
+        }
+        static bool IntegrityPhrase(string text,string subject,string tool)
+        {
+            const string begin=@"\A(?:per favore,? )?";
+            const string end=@"(?:,? (?:per favore|grazie))?[.!]?\z";
+            const string imperative=@"(?:(?:controlla|verifica) e )?(?:ripara|ripristina|correggi) ";
+            const string infinitive=@"(?:riparare|ripristinare|correggere) ";
+            return Regex.IsMatch(text,begin+imperative+subject+@" (?:con|usando|tramite) "+tool+end) ||
+                Regex.IsMatch(text,begin+@"(?:usa|utilizza) "+tool+" per "+infinitive+subject+end) ||
+                Regex.IsMatch(text,begin+"con "+tool+@",? "+imperative+subject+end);
         }
         internal static bool PrintRequested(string text)
         {

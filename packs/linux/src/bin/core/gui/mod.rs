@@ -1,7 +1,9 @@
 //! Graphical frontend. The local offline workspace is isolated from chat.
 mod canvas;
 mod desk;
+mod handoff;
 mod input;
+mod network_job;
 mod view;
 
 use super::{
@@ -24,6 +26,7 @@ enum Page {
     Storage,
     Volumes,
     Windows,
+    Handoff,
     Confirm,
     Assistant,
     Review,
@@ -44,6 +47,7 @@ enum Action {
     StopOffline,
     ConsultOffline,
     ReturnOffline,
+    ShowHandoff(bool),
     Refresh,
     Renew,
     Check(usize),
@@ -120,6 +124,8 @@ struct App {
     key: String,
     reply: Option<assistant::Advice>,
     desk: desk::Desk,
+    protect_data: bool,
+    handoff: handoff::Session,
     offline_context: Option<String>,
     followup: Option<desk::Followup>,
     net: (&'static str, &'static str),
@@ -148,6 +154,8 @@ impl App {
             key: String::new(),
             reply: None,
             desk: desk::Desk::default(),
+            protect_data: false,
+            handoff: handoff::Session::default(),
             offline_context: None,
             followup: None,
             net: network::current(),
@@ -207,7 +215,10 @@ impl App {
         if !matches!(page, Page::Assistant | Page::Review | Page::Credential) {
             self.offline_context = None;
         }
-        if !matches!(page, Page::Volumes | Page::Windows | Page::Confirm) {
+        if !matches!(
+            page,
+            Page::Volumes | Page::Windows | Page::Confirm | Page::Handoff
+        ) {
             self.desk = desk::Desk::default();
         }
         if !matches!(page, Page::Review | Page::Credential) {
@@ -216,6 +227,7 @@ impl App {
     }
 
     fn clear_scan(&mut self) {
+        self.handoff = handoff::Session::default();
         self.open(Page::Home);
         self.snapshot = None;
         self.results.clear();
@@ -267,6 +279,10 @@ impl App {
     }
 
     fn preview(&mut self) {
+        if let Action::Offline(intent @ desk::Intent::Inventory(_)) = self.chat_action() {
+            self.open_volumes(intent);
+            return;
+        }
         if let Err(error) = assistant::validate_symptom(self.draft.trim()) {
             self.warn(error);
             return;
@@ -296,7 +312,7 @@ impl App {
         };
         if summary.lines().any(|s| s == crate::triage::STOP) {
             if let Some(followup) = self.followup.as_mut() {
-                followup.next = None;
+                followup.invalidate();
             }
         }
         self.question = Some(Question {
@@ -451,6 +467,18 @@ impl App {
                 self.return_offline(Some(task))
             }
             Action::ReturnOffline if self.page == Page::Reply => self.return_offline(None),
+            Action::ShowHandoff(customer)
+                if matches!(self.page, Page::Windows | Page::Power | Page::Handoff)
+                    && self.handoff.available() =>
+            {
+                self.handoff.customer = customer;
+                self.open(Page::Handoff);
+                mark(if customer {
+                    "KERNAID_HANDOFF_CUSTOMER"
+                } else {
+                    "KERNAID_HANDOFF_TECHNICIAN"
+                });
+            }
             Action::ConsultOffline if self.page == Page::Windows => self.consult_offline(),
             Action::ConfirmOffline if self.page == Page::Confirm => self.confirm_offline(),
             Action::CancelOffline if self.page == Page::Confirm => self.cancel_offline(),
@@ -522,6 +550,18 @@ impl App {
             Event::Enter if self.focus.is_some() => {
                 self.focus.and_then(|i| self.targets.get(i)).map(|t| t.1)
             }
+            Event::Key('h' | 'H')
+                if matches!(self.page, Windows | Power) && self.handoff.available() =>
+            {
+                Some(ShowHandoff(false))
+            }
+            Event::Key('c' | 'C') if self.page == Handoff => Some(ShowHandoff(true)),
+            Event::Key('t' | 'T') if self.page == Handoff => Some(ShowHandoff(false)),
+            Event::Escape if self.page == Handoff => Some(Open(if self.desk.index.is_some() {
+                Windows
+            } else {
+                Power
+            })),
             Event::Escape if self.page == Confirm => Some(CancelOffline),
             Event::Escape if self.page == Windows => Some(Offline(self.desk.intent)),
             Event::Escape if self.page == Volumes && self.desk.intent != desk::Intent::General => {
@@ -542,7 +582,7 @@ impl App {
                     }
                 } else if !c.is_control() && self.draft.len() + c.len_utf8() <= 500 {
                     if let Some(followup) = self.followup.as_mut() {
-                        followup.next = None;
+                        followup.invalidate();
                     }
                     self.draft.push(c);
                 }
@@ -553,7 +593,7 @@ impl App {
                     self.key.pop();
                 } else {
                     if let Some(followup) = self.followup.as_mut() {
-                        followup.next = None;
+                        followup.invalidate();
                     }
                     self.draft.pop();
                 }
@@ -583,7 +623,7 @@ impl App {
                 Some(ConsultOffline)
             }
             Event::Key(c) if self.page == Windows => desk::Task::shortcut(c)
-                .map(|task| self.desk.intent.route(task))
+                .map(|task| self.desk.route(task))
                 .filter(|&task| self.desk.permits(task))
                 .map(StartOffline),
             Event::Key('w' | 'W') if self.page == Reply && self.followup.is_some() => {

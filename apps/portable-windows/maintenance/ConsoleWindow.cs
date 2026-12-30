@@ -13,7 +13,7 @@ using System.Windows.Media;
 [assembly:System.Reflection.AssemblyProduct("KernAid")]
 [assembly:System.Reflection.AssemblyCompany("0xfunboy")]
 [assembly:System.Reflection.AssemblyVersion("0.3.0.0")]
-[assembly:System.Reflection.AssemblyFileVersion("0.3.0.91")]
+[assembly:System.Reflection.AssemblyFileVersion("0.3.0.93")]
 
 namespace KernAid.Maintenance
 {
@@ -293,8 +293,8 @@ namespace KernAid.Maintenance
                 string msg=ex is Refusal || ex is InvalidOperationException ? Check.Display(ex.Message,600) :
                     "Dati o privilegi insufficienti per completare il controllo (0x"+ex.HResult.ToString("X8")+").";
                 if(entry==View.ImageBackup) {
-                    Show("Immagine di sistema · controllo sospeso",msg);
-                    status.Text="SFC e DISM restano sospesi.";
+                    Show("Integrità di Windows · controllo sospeso",msg);
+                    status.Text="Riparazioni SFC e DISM sospese.";
                     Button("Torna all’assistente",Window.Close,true);
                     return;
                 }
@@ -510,17 +510,34 @@ namespace KernAid.Maintenance
             inf.Focus();inf.SelectAll();
             return false;
         }
-        void BackupImage()
+        void VerifyIntegrity(IntegrityCheck.Probe target)
+        {
+            var name=target==IntegrityCheck.Probe.ProtectedFiles ? "SFC /verifyonly" : "DISM /ScanHealth";
+            Show("Verifica di Windows",name+"\r\n\r\nIl controllo può richiedere diversi minuti. Non richiede riparazioni, download o riavvii. Windows può aggiornare i registri e lo stato diagnostico del sistema.");
+            Button("Avvia il controllo",()=>{
+                Work("Controllo di Windows in corso. Mantieni collegata l’alimentazione…",
+                    ()=>IntegrityCheck.Run(target),result=>{
+                        receipt=IntegrityCheck.Receipt(result);
+                        Show(name,result.Summary());
+                        status.Text="Le riparazioni richiedono un ripristino qualificato.";
+                        Button("Torna all’assistente",Window.Close,true);
+                    });
+            },true);
+            Button("Indietro",BackupImage);
+        }
+        internal void BackupImage()
         {
             Reset("Immagine di sistema");
-            status.Text="Scegli un disco USB separato. Nessuna copia avviata.";
-            Show("Backup prima di SFC o DISM","Usa un disco USB fisso dedicato, GPT e NTFS, con BitLocker attivo e sbloccato. Evita la chiavetta di KernAid. L’immagine conterrà dati riservati.\r\n\r\n"+
+            status.Text="I controlli di integrità non richiedono il disco USB. Nessuna riparazione automatica.";
+            Show("Integrità e backup di Windows","Per verificare senza riparare scegli File protetti o Archivio componenti. Per una copia completa indica la lettera del disco.\r\n\r\nUsa un disco USB fisso dedicato, GPT e NTFS, con BitLocker attivo e sbloccato. Evita la chiavetta di KernAid. L’immagine conterrà dati riservati.\r\n\r\n"+
                 "Nuova copia · scegli un disco vuoto e controlla la destinazione prima di approvare il piano.\r\n\r\n"+
                 "Copia esistente · sullo stesso PC e con lo stesso account, verifica il catalogo e rileggi i file. Può richiedere ore. Il ripristino e l’avvio richiedono una prova separata.");
             Control<TextBlock>("PathLabel").Text="Lettera del volume di destinazione (solo una lettera)";
             Control<StackPanel>("PathBox").Visibility=Visibility.Visible;
             inf.MaxLength=1;
             inf.Focus();
+            Button("File protetti · SFC",()=>VerifyIntegrity(IntegrityCheck.Probe.ProtectedFiles));
+            Button("Archivio componenti · DISM",()=>VerifyIntegrity(IntegrityCheck.Probe.ComponentStore));
             Button("Controlla destinazione",()=>{
                 if(!ImageLetter())return;
                 char letter=inf.Text[0];

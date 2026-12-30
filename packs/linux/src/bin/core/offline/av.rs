@@ -365,7 +365,37 @@ fn local_alerts(root: &Path, bytes: &[u8], infected: u32) -> Vec<String> {
         .collect()
 }
 
-pub(super) fn scan(root: &Path, full: bool, tx: &Progress) -> Result<(Vec<String>, String)> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ScanResult {
+    pub full: bool,
+    pub files: u32,
+    pub alerts: u32,
+    pub errors: u32,
+    pub daily: u32,
+    pub quick_folders: usize,
+}
+
+impl ScanResult {
+    pub(crate) fn incomplete(self) -> bool {
+        self.files == 0 || self.errors > 0 || (!self.full && self.quick_folders != 3)
+    }
+
+    pub(crate) fn status(self) -> &'static str {
+        if self.alerts > 0 {
+            "Avvisi da verificare. Non aprire i file sospetti."
+        } else if self.incomplete() {
+            "Analisi incompleta. Nessun verdetto di sicurezza."
+        } else {
+            "Nessun rilevamento sui file analizzati. Copertura limitata."
+        }
+    }
+}
+
+pub(super) fn scan(
+    root: &Path,
+    full: bool,
+    tx: &Progress,
+) -> Result<(Vec<String>, String, ScanResult)> {
     let active = ACTIVE.try_lock().map_err(|_| BUSY)?;
     let db = active
         .as_ref()
@@ -419,17 +449,18 @@ pub(super) fn scan(root: &Path, full: bool, tx: &Progress) -> Result<(Vec<String
     let summary = format!(
         "ClamAV {scope} · file {files}, avvisi {infected}, errori {errors}. Max 64 MiB per file. Nessuna rimozione."
     );
-    let status = if infected != 0 {
-        "Avvisi da verificare. Non aprire i file sospetti."
-    } else if files == 0 || errors != 0 {
-        "Analisi incompleta. Nessun verdetto di sicurezza."
-    } else {
-        "Nessun rilevamento sui file analizzati. Copertura limitata."
+    let outcome = ScanResult {
+        full,
+        files,
+        alerts: infected,
+        errors,
+        daily: daily.number,
+        quick_folders: if full { 0 } else { paths.len() },
     };
     let mut lines = vec![
         format!("ClamAV · {scope} · firme daily {}", daily.number),
         format!("File analizzati {files} · Avvisi {infected} · Errori {errors}"),
-        status.to_owned(),
+        outcome.status().to_owned(),
     ];
     let alerts = local_alerts(root, &tail, infected);
     if infected as usize > alerts.len() {
@@ -450,12 +481,46 @@ pub(super) fn scan(root: &Path, full: bool, tx: &Progress) -> Result<(Vec<String
             paths.len()
         ));
     }
-    Ok((lines, summary))
+    Ok((lines, summary, outcome))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scan_scope_does_not_conflate_missing_files_or_errors_with_absence_of_alerts() {
+        let quick = ScanResult {
+            full: false,
+            files: 31,
+            alerts: 0,
+            errors: 0,
+            daily: 1,
+            quick_folders: 3,
+        };
+        assert!(!quick.incomplete() && quick.status().contains("Copertura limitata"));
+        for partial in [
+            ScanResult {
+                quick_folders: 2,
+                ..quick
+            },
+            ScanResult { files: 0, ..quick },
+            ScanResult {
+                full: true,
+                quick_folders: 0,
+                errors: 1,
+                ..quick
+            },
+        ] {
+            assert!(partial.incomplete() && partial.status().contains("incompleta"));
+        }
+        let alerts = ScanResult {
+            alerts: 1,
+            errors: 2,
+            ..quick
+        };
+        assert!(alerts.incomplete() && alerts.status().contains("Avvisi"));
+    }
 
     #[test]
     fn summary_and_return_code_must_agree() -> Result<()> {

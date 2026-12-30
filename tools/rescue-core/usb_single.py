@@ -27,6 +27,13 @@ LAUNCHER_SHA256 = {
 }
 
 
+# P93 is accepted only by the explicit RC12 build and its independent reader.
+P93_SHA256 = {
+    False: "f7b06c2fddd57d604821b48724efabbd2b6c315bdead79246bd89c55d3185027",
+    True: "a9b95b2efacbcccd08d5e87362d33e551cbf3edf8785a1649eea69a762b64aa8",
+}
+
+
 def boot_area(original, private):
     require(len(original) == usb.SIZE and usb.sha(original) == BASE_SHA256[private],
             "expected the pinned RC5-P25 image for this edition")
@@ -36,10 +43,10 @@ def boot_area(original, private):
     return prefix
 
 
-def signed_launcher(exe, private):
+def signed_launcher(exe, private, *, p93=False):
     require(os.name == "nt" and exe.name == "KernAid.exe", "expected KernAid.exe on the Windows build host")
     data = usb.read_file(exe, usb.EFI_OFFSET * LAYOUT.cluster)
-    require(usb.sha(data) == LAUNCHER_SHA256[private],
+    require(usb.sha(data) == (P93_SHA256 if p93 else LAUNCHER_SHA256)[private],
             "signed launcher does not match the release receipt for this edition")
     files = {exe.name: data}
     usb.verify_publisher(exe.parent, files, single=True)

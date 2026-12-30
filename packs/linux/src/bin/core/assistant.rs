@@ -1,4 +1,4 @@
-//! Two turns and at most one schema correction under one preview.
+//! Bounded investigation with one shared correction under a single preview.
 //! The transport returns untrusted text.
 //! Only the local scheduler interprets a typed selection of aggregate probes.
 use super::{mark, read_choice, tools};
@@ -52,6 +52,10 @@ fn required_ids(summary: &str, measurements: usize) -> Vec<usize> {
     }
 }
 
+#[path = "harness.rs"]
+mod harness;
+#[path = "servicing.rs"]
+mod servicing;
 #[path = "startup.rs"]
 mod startup;
 
@@ -211,7 +215,8 @@ fn service_advice(
             return Ok("Proteggi prima i dati. Prosegui soltanto su una copia verificata.".into());
         }
         return Ok(format!(
-            "Ipotesi da verificare\n{reason}\n\nRischi e precauzioni\n{step} {}\n\nCome verificare\n{check}",
+            "{}\n{reason}\n{step} {}\n\nCome verificare\n{check}",
+            link.label(),
             link.risk()
         ));
     }
@@ -337,6 +342,9 @@ fn parse_advice(text: &str, summary: &str, measurements: usize) -> Result<String
             return Err(invalid);
         }
         return service_advice(status, summary, Some(&advice));
+    }
+    if servicing::relevant(summary, measurements) {
+        return servicing::render(&advice, measurements + 1);
     }
     if let Some(component) = startup::component(summary, measurements) {
         return startup::explain(component, &advice, summary);
@@ -469,7 +477,8 @@ fn assemble(
     }
     let local_advice = service_status(summary, 0)
         .and_then(|status| service_advice(status, summary, None).ok())
-        .or_else(|| startup::bcd_local(summary));
+        .or_else(|| startup::bcd_local(summary))
+        .or_else(|| servicing::relevant(summary, 0).then(|| servicing::LIMITS.to_string()));
     if let Some(reply) = remote.or(local_advice.as_deref()) {
         body.push_str(reply);
         body.push_str("\n\n");
@@ -559,49 +568,7 @@ pub(super) fn ask(
             validate_key(&local)?
         }
     };
-    let send = |turn: Turn, facts: &str, correcting: bool| {
-        request(
-            &payload(&model, facts, prior, symptom, turn, correcting),
-            key,
-            turn.seconds(correcting),
-        )
-    };
-    let mut correction_used = false;
-    let selection = Turn::Plan.checked(
-        &mut correction_used,
-        |correcting| send(Turn::Plan, summary, correcting),
-        |plan| {
-            tools::proposed(strip_json(plan))
-                .ok_or("Selezione degli strumenti non valida. Diagnosi locale.")
-        },
-    )?;
-    let question = if symptom.is_empty() { prior } else { symptom };
-    let measured = tools::Report::run(question, Some(selection)).measured();
-    let observed = format!("{measured}\n{summary}");
-    let measurements = measured.lines().count();
-    let analysis = Turn::Analysis(measurements);
-    let answer = analysis
-        .checked(
-            &mut correction_used,
-            |correcting| send(analysis, &observed, correcting),
-            |text| parse_advice(text, &observed, measurements),
-        )
-        .and_then(|s| {
-            if s.contains(key) {
-                Err("Risposta non mostrabile.")
-            } else {
-                Ok(s)
-            }
-        });
-    let reply = assemble(
-        summary,
-        prior,
-        symptom,
-        available,
-        &measured,
-        answer.as_deref().ok(),
-    );
-    Ok((reply, answer.err()))
+    harness::run(&model, key, summary, prior, symptom, available)
 }
 
 fn answer(body: &[u8]) -> Result<String, &'static str> {
@@ -658,6 +625,11 @@ fn payload(
                 (
                     service_guide(count + 1, status),
                     "Ripeti da zero. Scegli una stringa esatta per campo, senza aggiungere testo. Solo prove è un array.",
+                )
+            } else if servicing::relevant(summary, count) {
+                (
+                    servicing::guide(count + 1),
+                    "Usa solo codici elencati e una singola prova.",
                 )
             } else if let Some(component) = startup::component(summary, count) {
                 (
@@ -1269,7 +1241,10 @@ mod tests {
             serde_json::from_str(request["messages"][1]["content"].as_str().unwrap()).unwrap();
         assert_eq!(
             document["disponibili"],
-            json!(["network", "drivers", "boot", "load", "pressure"])
+            json!([
+                "network", "drivers", "boot", "load", "pressure", "thermal", "tcp", "swap",
+                "uptime"
+            ])
         );
         assert!(document["id_misure"].is_null());
         assert!(request["tools"].is_null() && correction["tools"].is_null());

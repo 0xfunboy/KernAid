@@ -21,7 +21,7 @@ import zlib
 
 import usb
 from usb import require, sha
-from usb_single import LAYOUT, LAUNCHER_SHA256
+from usb_single import LAYOUT, LAUNCHER_SHA256, P93_SHA256
 from rc7_parent import BOOT_SHA
 
 
@@ -178,21 +178,21 @@ def icons(pe):
     return result
 
 
-def launcher(pe, private, defs):
-    require(sha(pe) == LAUNCHER_SHA256[private], "wrong signed P91 launcher receipt")
+def launcher(pe, private, defs, *, p93=False):
+    require(sha(pe) == (P93_SHA256 if p93 else LAUNCHER_SHA256)[private], "wrong signed launcher receipt")
     sizes = icons(pe)
     # The pinned .NET launcher prefixes its embedded ZIP with its exact size.
     start = pe.find(b"PK\x03\x04")
-    require(start >= 4, "missing P91 bundle")
+    require(start >= 4, "missing signed bundle")
     length = struct.unpack_from("<I", pe, start-4)[0]
-    require(start+length <= len(pe), "invalid P91 bundle size")
+    require(start+length <= len(pe), "invalid signed bundle size")
     pins = (usb.REPO / "apps/portable-windows/ClamPins.cs").read_text(encoding="utf-8")
     engines = {"Antivirus/Engine/" + n.replace("\\", "_") + ".bin": h.lower() for n,h in
                re.findall(r'\{@"([a-zA-Z0-9._\\-]+)","([0-9A-F]{64})"\}', pins)}
     databases = {"Antivirus/Definitions/" + n: h for n,h in defs.items()}
     with zipfile.ZipFile(BytesIO(pe[start:start+length])) as archive:
         names = set(archive.namelist())
-        require(len(names) == len(archive.infolist()) and (usb.PROFILE in names) == private, "wrong P91 edition")
+        require(len(names) == len(archive.infolist()) and (usb.PROFILE in names) == private, "wrong signed edition")
         require(len(engines) == 27 and set(engines) | set(databases) ==
                 {n for n in names if n.startswith(("Antivirus/Engine/", "Antivirus/Definitions/"))},
                 "incomplete Windows antivirus kit")

@@ -40,6 +40,8 @@ type Result<T> = std::result::Result<T, String>;
 
 #[derive(Clone, Debug)]
 pub(super) struct Plan {
+    #[cfg(any(test, feature = "rescue-windows-offline-lab"))]
+    pub journal_ref: Option<String>,
     pub lines: Vec<String>,
     pub apply: Option<String>,
     pub undo: Option<String>,
@@ -632,7 +634,7 @@ fn sector_edits(original: &[u8], after: &[u8]) -> Result<Vec<Edit>> {
             last = idx;
             n += 1;
         }
-        require(n <= 40 && changes.len() < 6, STALE)?;
+        require(n <= 40 && changes.len() < 8, STALE)?;
         changes.push(Edit {
             offset: i * 512 + start,
             line: 0,
@@ -775,6 +777,8 @@ impl State {
 
     fn plan(&self) -> Result<Plan> {
         let mut plan = Plan {
+            #[cfg(any(test, feature = "rescue-windows-offline-lab"))]
+            journal_ref: None,
             lines: Vec::new(),
             apply: None,
             undo: None,
@@ -946,7 +950,9 @@ pub(super) fn reopened(root: &Path, identity: &str, kind: Kind, undo: bool) -> R
     if !undo {
         service_binary(root, kind)?;
     }
-    state.plan()
+    let mut verified = state.plan()?;
+    verified.journal_ref = Some(hash(state.manifest.as_bytes())[..12].to_ascii_uppercase());
+    Ok(verified)
 }
 
 pub(super) fn inspect(root: &Path, identity: &str) -> Result<Plan> {
@@ -1175,7 +1181,7 @@ mod tests {
 
     #[test]
     fn sector_prefixes_preserve_untouched_bytes_and_bound_the_projection() -> Result<()> {
-        let original = vec![0x5a; 512 * 7];
+        let original = vec![0x5a; 512 * 9];
         let mut after = original.clone();
         for pos in [1, 120, 511, 512, 980, 1024, 2019, 2048] {
             after[pos] = 0;
@@ -1200,6 +1206,9 @@ mod tests {
         assert!(sector_edits(&original, &after[1..]).is_err());
         after[5 * 512] = 0;
         after[6 * 512] = 0;
+        after[7 * 512] = 0;
+        assert_eq!(sector_edits(&original, &after)?.len(), 8);
+        after[8 * 512] = 0;
         assert!(sector_edits(&original, &after).is_err());
         after.clone_from(&original);
         after[..41].fill(0);

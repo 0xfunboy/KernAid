@@ -16,7 +16,15 @@ pub(super) fn volumes(c: &mut Canvas, app: &mut App, r: Rect) {
         "Aggiorna   R",
         false,
     );
+    let scope_text;
     let text = match app.desk.intent {
+        Intent::Integrity => {
+            "Scegli il volume NTFS per controllare i segnali di integrità. Nessuna riparazione."
+        }
+        Intent::Inventory(scope) => {
+            scope_text = format!("NTFS · Solo stima, nessuna copia · {}", scope.description());
+            scope_text.as_str()
+        }
         Intent::General => "NTFS per Windows e ClamAV. EFI per Boot Manager e BCD.",
         Intent::Antivirus => "Antivirus · Scegli la partizione NTFS da controllare con ClamAV.",
         Intent::Diagnose => "Scelto il volume, avvio la diagnosi in sola lettura.",
@@ -26,7 +34,9 @@ pub(super) fn volumes(c: &mut Canvas, app: &mut App, r: Rect) {
         Intent::RestoreService => "Scegli il volume NTFS con il backup dello Spooler di stampa.",
         Intent::Search => "Scegli il volume Windows NTFS per controllare Windows Search.",
         Intent::RestoreSearch => "Scegli il volume NTFS con il backup di Windows Search.",
-        Intent::NetworkOnly => "Rete e Windows Update · Diagnosi congiunta sul volume NTFS.",
+        Intent::NetworkOnly => "Ethernet e WinHTTP · Solo diagnosi sul volume Windows NTFS.",
+        Intent::RepairNetwork => "Windows NTFS · Ethernet e WinHTTP, un piano alla volta.",
+        Intent::RestoreNetwork => "Windows NTFS · Verifica i backup di WinHTTP ed Ethernet.",
         Intent::ServicesOnly => "Servizi · Solo diagnosi sul volume Windows NTFS.",
         Intent::Link(Link::Ethernet) => {
             "Scegli il volume NTFS di Windows per controllare la scheda Ethernet."
@@ -51,7 +61,8 @@ pub(super) fn volumes(c: &mut Canvas, app: &mut App, r: Rect) {
             "Recupero · Scegli la partizione su cui è stato eseguito l’intervento."
         }
     };
-    c.text(left, y + 64, 15, false, MUTED, text);
+    let text = c.fit(text, 15, false, w - 44);
+    c.text(left, y + 64, 15, false, MUTED, &text);
     let pitch = 54;
     let visible = ((h - 158) / pitch).max(1) as usize;
     let total = app.desk.labels.len();
@@ -122,7 +133,13 @@ fn volume(c: &mut Canvas, app: &mut App, r: Rect) {
     let Rect(x, y, w, h) = r;
     c.rect(r, 11, SIDE);
     icon(c, x + 18, y + h / 2 - 10, Icon::Disk, MINT);
-    let label = c.fit(app.desk.label(), 16, true, w - 250);
+    let report = app.page == Page::Windows && !app.desk.busy() && app.handoff.available();
+    let label = c.fit(
+        app.desk.label(),
+        16,
+        true,
+        w - if report { 380 } else { 250 },
+    );
     c.text(x + 54, y + h / 2 - 8, 16, true, WHITE, &label);
     if app.desk.busy() {
         let seconds = app
@@ -148,6 +165,16 @@ fn volume(c: &mut Canvas, app: &mut App, r: Rect) {
             "Solo laboratorio",
         );
     } else {
+        if report {
+            button(
+                c,
+                app,
+                Rect(x + w - 312, y + (h - 34) / 2, 124, 34),
+                Action::ShowHandoff(false),
+                "Rapporto   H",
+                false,
+            );
+        }
         button(
             c,
             app,
@@ -156,6 +183,64 @@ fn volume(c: &mut Canvas, app: &mut App, r: Rect) {
             "Cambia volume",
             false,
         );
+    }
+}
+
+pub(super) fn handoff(c: &mut Canvas, app: &mut App, r: Rect) {
+    let Rect(x, y, w, h) = r;
+    panel(c, r);
+    let customer = app.handoff.customer;
+    let back = if app.desk.index.is_some() {
+        Page::Windows
+    } else {
+        Page::Power
+    };
+    button(
+        c,
+        app,
+        Rect(x + 19, y + 15, 118, 36),
+        Action::ShowHandoff(false),
+        "Tecnico   T",
+        !customer,
+    );
+    button(
+        c,
+        app,
+        Rect(x + 145, y + 15, 118, 36),
+        Action::ShowHandoff(true),
+        "Cliente   C",
+        customer,
+    );
+    button(
+        c,
+        app,
+        Rect(x + w - 153, y + 15, 134, 36),
+        Action::Open(back),
+        "Indietro   Esc",
+        false,
+    );
+    c.rect(Rect(x + 20, y + 65, w - 40, 1), 0, EDGE);
+    let visible = ((h - 100) / 24).max(1) as usize;
+    let mut rows = Vec::new();
+    for (heading, text) in app.handoff.rows() {
+        if heading {
+            rows.push((true, text));
+        } else {
+            rows.extend(c.wrap(&text, 15, w - 48).into_iter().map(|s| (false, s)));
+        }
+    }
+    app.limit = rows.len().saturating_sub(visible);
+    app.offset = app.offset.min(app.limit);
+    if app.limit > 0 {
+        arrows(c, app, x + w - 164, y + 16, visible as i32);
+    }
+    for (i, (heading, row)) in rows.iter().skip(app.offset).take(visible).enumerate() {
+        let line = y + 82 + i as i32 * 24;
+        if *heading {
+            c.text(x + 20, line, 16, true, TEAL, row);
+        } else {
+            c.text(x + 20, line, 15, false, INK, row);
+        }
     }
 }
 
@@ -253,7 +338,11 @@ pub(super) fn workbench(c: &mut Canvas, app: &mut App, r: Rect) {
     let bh = if compact { 37 } else { 45 };
     let top = y + bar + 11;
     let efi = app.desk.efi;
-    let columns = if efi || app.desk.intent.service() || app.desk.intent.link().is_some() {
+    let columns = if efi
+        || app.desk.intent.service()
+        || app.desk.intent.link().is_some()
+        || app.desk.intent.network()
+    {
         3
     } else {
         4
@@ -281,8 +370,9 @@ pub(super) fn workbench(c: &mut Canvas, app: &mut App, r: Rect) {
     ]
     .into_iter()
     .map(|(task, text)| {
-        let task = intent.route(task);
+        let task = app.desk.route(task);
         let label = match task {
+            Task::Inventory => "Riconta   D",
             Task::ServicePlan => "Piano stampa   P",
             Task::ServiceRecovery => "Backup stampa   U",
             Task::SearchPlan => "Piano ricerca   P",
@@ -310,7 +400,9 @@ pub(super) fn workbench(c: &mut Canvas, app: &mut App, r: Rect) {
     let body = if app.desk.efi
         || intent.service()
         || intent.link().is_some()
-        || intent == Intent::NetworkOnly
+        || intent.network()
+        || matches!(intent, Intent::Integrity | Intent::Inventory(_))
+        || app.desk.protected
     {
         top + bh + 13
     } else {
@@ -319,11 +411,18 @@ pub(super) fn workbench(c: &mut Canvas, app: &mut App, r: Rect) {
     let rect = Rect(x, body, w, y + h - body);
     if let Some(task) = app.desk.task {
         let text = app.desk.lines.join("\n");
+        let title = if task == Task::Inspect && intent == Intent::Integrity {
+            "Integrità di Windows · SFC e DISM"
+        } else if task == Task::Inspect && intent.network() {
+            "Rete e Windows Update"
+        } else {
+            task.title()
+        };
         lines(
             c,
             app,
             rect,
-            task.title(),
+            title,
             if text.trim().is_empty() {
                 "Nessun risultato verificabile. Ripeti la diagnosi."
             } else {
@@ -336,7 +435,37 @@ pub(super) fn workbench(c: &mut Canvas, app: &mut App, r: Rect) {
         panel(c, rect);
         let left = x + 20;
         let pitch = if compact { 65 } else { 79 };
-        let instructions = if app.desk.service_pending {
+        let instructions = if app.desk.protected || matches!(intent, Intent::Inventory(_)) {
+            [
+                (
+                    "Solo lettura",
+                    "D ripete il controllo sul volume selezionato. Nessun file viene copiato.",
+                ),
+                (
+                    "Dati da proteggere",
+                    "Prima di intervenire, usa un altro supporto e verifica i contenuti della copia.",
+                ),
+                (
+                    "Limiti",
+                    "App e dati cloud richiedono una verifica dedicata.",
+                ),
+            ]
+        } else if intent == Intent::Integrity {
+            [
+                (
+                    "Integrità di Windows",
+                    "D legge gli indicatori disponibili sul volume Windows.",
+                ),
+                (
+                    "Solo diagnosi",
+                    "SFC e DISM non vengono eseguiti da Rescue.",
+                ),
+                (
+                    "Approfondimento",
+                    "Dopo la verifica usa G per chiedere un parere sui risultati.",
+                ),
+            ]
+        } else if app.desk.service_pending {
             [
                 (
                     "Recupero in sospeso",
@@ -388,16 +517,26 @@ pub(super) fn workbench(c: &mut Canvas, app: &mut App, r: Rect) {
                 },
                 ("Verifica in Windows", kind.verify()),
             ]
-        } else if intent == Intent::NetworkOnly {
+        } else if intent.network() {
             [
                 (
-                    "Solo diagnosi",
-                    "D verifica schede, proxy e blocchi locali in hosts.",
+                    "Ethernet e Windows Update",
+                    "D rilegge la configurazione sul volume selezionato.",
                 ),
-                (
-                    "Un componente alla volta",
-                    "Usa F3 per richiedere un intervento specifico.",
-                ),
+                match intent {
+                    Intent::RepairNetwork => (
+                        "Un componente alla volta",
+                        "Ogni intervento richiede un piano e una conferma separata.",
+                    ),
+                    Intent::RestoreNetwork => (
+                        "Un backup alla volta",
+                        "Controlla i backup nella sequenza indicata.",
+                    ),
+                    _ => (
+                        "Solo diagnosi",
+                        "In questa vista non sono disponibili interventi.",
+                    ),
+                },
                 (
                     "Dopo il riavvio",
                     "Verifica la connessione e prova una ricerca con Windows Update.",
@@ -489,7 +628,11 @@ pub(super) fn confirmation(c: &mut Canvas, app: &mut App, r: Rect) {
         Some(Task::BootUndo) => "Annullare la riparazione di winload.efi?",
         _ => "Nessun piano verificato",
     };
-    let content = app.desk.lines.join("\n");
+    let direct = app.desk.proposed() == Some(Task::LinkApply(Link::Proxy));
+    let mut content = app.desk.lines.join("\n");
+    if direct {
+        content.push_str("\nIl controllo offline non indica se il proxy locale è attivo. Conferma solo se i criteri del PC prevedono l’accesso diretto senza proxy.");
+    }
     lines(c, app, Rect(x, y + 70, w, h - 137), title, &content, true);
     let bottom = y + h - 48;
     button(
@@ -513,7 +656,9 @@ pub(super) fn confirmation(c: &mut Canvas, app: &mut App, r: Rect) {
         let area = Rect(x + w - 248, bottom, 248, 42);
         let hot = target(c, app, area, Action::ConfirmOffline);
         c.rect(area, 8, if hot { 0x792710 } else { WARN });
-        let label = if app.desk.proposed() == Some(Task::BootUndo) {
+        let label = if direct {
+            "Sì, voglio accesso diretto   S"
+        } else if app.desk.proposed() == Some(Task::BootUndo) {
             "Confermo l’annullamento   S"
         } else if undo {
             "Confermo il ripristino   S"

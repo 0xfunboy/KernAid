@@ -1,6 +1,28 @@
 # Immagini prima della manutenzione Windows
 
-## App portatile
+## Verifiche nell’app
+
+Nel candidato di manutenzione apri `KernAid.exe`, scrivi «Ripara i file
+di sistema con SFC» e usa **Crea o verifica immagine USB · Controlla SFC
+e DISM** in Assistita o Full Auto. Per le sole verifiche lascia vuota la
+lettera del disco.
+
+- **File protetti · SFC** avvia `/verifyonly` sul Windows in esecuzione.
+- **Archivio componenti · DISM** avvia `/ScanHealth` sullo stesso sistema.
+
+Controlla l’operazione e scegli **Avvia il controllo**. Windows può
+aggiornare i registri e lo stato diagnostico. Il riepilogo distingue
+danno rilevato, nessun danno rilevato, riavvio richiesto ed esito
+inconclusivo. Un timeout lascia terminare il processo Windows. Evita di
+avviarne un altro prima di averne controllato lo stato.
+
+Il componente distribuito non abilita `/scannow` o `/RestoreHealth`.
+La [procedura dedicata a KernAid-LAB](../tools/windows-lab/rc12-integrity/README.md)
+ha vincoli separati per la copia integrale, il ripristino e l’avvio
+verificati. Le prove del laboratorio non abilitano scritture sui PC dei
+clienti.
+
+## Immagine di sistema su USB
 
 Il modulo [IntegrityBackup](../apps/portable-windows/maintenance/IntegrityBackup.cs)
 prepara esclusivamente una copia di Windows e dei volumi critici usando
@@ -13,9 +35,8 @@ fisico richiedono ancora una prova completa.
    e volume sbloccato. Custodire la chiave di ripristino fuori dal PC e
    dal disco USB. KernAid non la chiede, non formatta e non inizializza il
    supporto. Non usare la chiavetta con cui si avvia KernAid.
-2. Dalla P57 estrarre l'unico ZIP e aprire `KernAid.exe`. Chiedere in
-   chat «Ripara i file di sistema con SFC e DISM». Scegliere **Crea o
-   verifica immagine USB**. Inserire la sola lettera del disco di destinazione. Controllare
+2. Dalla schermata di integrità inserire la sola lettera del disco di
+   destinazione e scegliere **Controlla destinazione**. Controllare
    nel piano lettera, numero disco, volume e impronta. Il disco deve essere
    distinto da quello di avvio e di sistema. La riserva minima comprende
    la capacità del disco di Windows più il maggiore fra il 10% e 8 GiB.

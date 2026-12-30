@@ -12,6 +12,67 @@ namespace KernAid.Portable
     internal sealed partial class Desktop
     {
         readonly List<CaseFile> currentWork=new List<CaseFile>();
+        void AddRescueHandoff()
+        {
+            var menu=Find<StackPanel>("Menu");
+            var button=ControlButton("",ShowRescueHandoff,"Nav");
+            var row=new StackPanel {Orientation=Orientation.Horizontal};
+            row.Children.Add(Icon("\uE8B7","#A6C8D6",16));
+            row.Children.Add(Label("Da Rescue",14,"#D7E6F1"));
+            button.Content=row;
+            button.ToolTip="Confronta i codici di Rescue e ripeti la verifica locale dopo l’avvio";
+            System.Windows.Automation.AutomationProperties.SetName(button,"Da Rescue");
+            menu.Children.Insert(menu.Children.IndexOf(Btn("Resume"))+1,button);
+        }
+
+        // This modal has no path back to a repair request, case archive or
+        // provider. Both checks are operator-initiated and read-only.
+        void ShowRescueHandoff()
+        {
+            if(active!=null)return;
+            DockPanel root;
+            var window=Dialog("Da Rescue · verifica dopo l’avvio",640,out root);
+            Top(root,Label("Solo su questo PC. Nessun dato inviato. La pratica aperta resta invariata.",14,"#086F67"));
+            var controls=Bottom(root);
+            var close=ControlButton("Chiudi",()=>window.Close());
+            close.IsCancel=true;
+            var content=Viewer("Verifico i registri degli interventi e i backup locali…");
+            var probe=ControlButton("Verifica rete ora",()=>{},"Primary");
+            probe.IsEnabled=false;
+            probe.Margin=new Thickness(0,0,10,0);
+            controls.Children.Add(probe);
+            controls.Children.Add(close);
+            root.Children.Add(content);
+            using(var cancel=new CancellationTokenSource()) {
+                var token=cancel.Token;
+                string history="";
+                window.Closed+=delegate {cancel.Cancel();};
+                window.Loaded+=async delegate {
+                    try {
+                        history=await Task.Run(()=>RescueHandoff.Read(token),token);
+                    } catch(Exception) {
+                        history="Rapporto locale non verificabile. Usa i riferimenti annotati in Rescue.";
+                    }
+                    if(!token.IsCancellationRequested){content.Text=history;probe.IsEnabled=true;}
+                };
+                probe.Click+=async delegate {
+                    probe.IsEnabled=false;
+                    content.Text="Controllo le schede di rete e WinHTTP su questo PC…";
+                    string state;
+                    try {
+                        var test=Task.Run(()=>ConnectionProbe.Run().Summary,token);
+                        state=await Task.WhenAny(test,Task.Delay(12000,token))==test ? await test :
+                            "Tempo scaduto. Misure non disponibili.";
+                    } catch(Exception) {state="Misure locali non disponibili.";}
+                    if(token.IsCancellationRequested)return;
+                    content.Text="Windows adesso · "+state+"\r\nVerifica separatamente la connessione e la ricerca degli aggiornamenti.\r\n\r\n"+history;
+                    content.ScrollToHome();
+                    probe.IsEnabled=true;
+                };
+                window.ShowDialog();
+            }
+        }
+
         // Presentation only. Retain the origin of a diagnosis across the
         // local recheck without copying AI claims into the new observation.
         // Tie provenance to each displayed measurement, including historical
@@ -431,7 +492,7 @@ namespace KernAid.Portable
 #endif
                 if(c==first && !diagnosis && BenchPolicy.NeedsImage(c.Question) && Mode!=WorkMode.Diagnosis && MaintenanceLink.Included &&
                     !backupPending && !supportWarning && !MediaSelected && !c.Archived && !c.Superseded)
-                    action("Crea o verifica immagine USB (admin)",()=>OpenImageBackup(c),true);
+                    action("Crea o verifica immagine USB · Controlla SFC e DISM (admin)",()=>OpenImageBackup(c),true);
                 if(!blocked && CanMaintain && view!="" && !(LocalOnly && view=="online")) {
                     string caption=Execution.Caption(view);
                     action("Manutenzione · "+caption+" (admin)",()=>OpenMaintenance(c,view),true);
