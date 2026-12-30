@@ -1,12 +1,15 @@
 //! Fixed local controls only. All displayed text is rendered as pixels and
 //! never interpreted as markup, terminal escapes, commands or input events.
+use super::super::drivers::driver_status;
 use super::super::storage_health::StorageHealthState;
 use super::{
     Action, App, Canvas, Page, Rect, assistant,
     canvas::{Color, mix},
+    desk::{Intent, Task},
     fs_name,
 };
-use std::fs;
+#[path = "windows.rs"]
+mod windows;
 
 const BG: Color = 0xf2f5f8;
 const WHITE: Color = 0xffffff;
@@ -166,7 +169,9 @@ fn panel(c: &mut Canvas, r: Rect) {
 }
 
 fn target(c: &Canvas, app: &mut App, r: Rect, a: Action) -> bool {
-    if app.work.is_some() && a != Action::Console {
+    if app.work.is_some()
+        && (app.desk.busy() && a != Action::StopOffline || !app.desk.busy() && a != Action::Console)
+    {
         return false;
     }
     let active = app.focus == Some(app.targets.len())
@@ -220,7 +225,7 @@ fn sidebar(c: &mut Canvas, app: &mut App, w: i32) {
         WHITE,
         "KernAid",
     );
-    c.text(left + 45, 51, 11, true, 0x93afc3, "RESCUE   /   RC3");
+    c.text(left + 45, 51, 11, true, 0x93afc3, "RESCUE   /   RC8");
     let muted = 0xabc0d0;
     c.rect(Rect(left, 84, w - 2 * left, 1), 0, 0x293f52);
     let page = match app.page {
@@ -242,18 +247,26 @@ fn sidebar(c: &mut Canvas, app: &mut App, w: i32) {
             "F4",
             Action::Open(Page::Drivers),
         ),
+        (
+            Icon::Shield,
+            "Windows",
+            "F5",
+            Action::Offline(Intent::General),
+        ),
         (Icon::Terminal, "Console", "F10", Action::Console),
         (Icon::Power, "Sistema", "F9", Action::Open(Page::Power)),
     ];
     for (i, (ic, name, key, a)) in actions.into_iter().enumerate() {
-        let y = if i < 4 {
-            106 + 52 * i as i32
+        let y = if i < 5 {
+            96 + if c.h < 580 { 47 } else { 52 } * i as i32
         } else {
-            c.h - 121 + 49 * (i - 4) as i32
+            c.h - 121 + 49 * (i - 5) as i32
         };
         let r = Rect(10, y, w - 20, 44);
         let hot = target(c, app, r, a);
-        let selected = a == Action::Open(page);
+        let selected = a == Action::Open(page)
+            || (matches!(a, Action::Offline(_))
+                && matches!(page, Page::Volumes | Page::Windows | Page::Confirm));
         let col = if selected {
             MINT
         } else if hot {
@@ -278,19 +291,41 @@ fn sidebar(c: &mut Canvas, app: &mut App, w: i32) {
         );
     }
     c.rect(Rect(left, c.h - 139, w - 2 * left, 1), 0, 0x293f52);
-    icon(c, left, c.h - 184, Icon::Shield, MINT);
-    c.text(left + 28, c.h - 181, 14, true, WHITE, "Sola lettura");
+    let writing = app.desk.writing();
+    icon(
+        c,
+        left,
+        c.h - 181,
+        Icon::Shield,
+        if writing { 0xffc28f } else { MINT },
+    );
+    c.text(
+        left + 28,
+        c.h - 178,
+        14,
+        true,
+        WHITE,
+        if writing {
+            "Intervento"
+        } else if page == Page::Confirm {
+            "In attesa"
+        } else {
+            "Sola lettura"
+        },
+    );
 }
 
 fn header(c: &mut Canvas, app: &mut App, x: i32, w: i32) {
     let title = match app.page {
         Page::Home => "Panoramica",
         Page::Storage => "Dischi e volumi",
+        Page::Volumes | Page::Windows => "Windows offline",
+        Page::Confirm => "Conferma locale",
         Page::Drivers => "Rete e driver",
         Page::Assistant => "Assistente AI",
         Page::Review => "Conferma invio",
         Page::Credential => "Accesso AI",
-        Page::Reply => "Parere dell’AI",
+        Page::Reply => "Piano di diagnosi",
         Page::Power => "Sistema",
     };
     let small = c.h < 660;
@@ -357,7 +392,7 @@ fn banner(c: &mut Canvas, app: &mut App, r: Rect) {
         if small { 20 } else { 24 },
         true,
         WHITE,
-        "Diagnosi assistita",
+        "Cosa non funziona?",
     );
     c.text(
         left,
@@ -366,9 +401,9 @@ fn banner(c: &mut Canvas, app: &mut App, r: Rect) {
         false,
         0xc3dce4,
         if w < 680 {
-            "Descrivi il problema e valuta i risultati."
+            "Scrivi il guasto e segui le verifiche."
         } else {
-            "Descrivi il guasto e analizza i risultati con l’AI."
+            "Descrivi i sintomi. Eseguo le verifiche in sola lettura."
         },
     );
     let action = Rect(
@@ -385,7 +420,7 @@ fn banner(c: &mut Canvas, app: &mut App, r: Rect) {
         14,
         true,
         SIDE,
-        "Apri assistente",
+        "Scrivi il problema",
     );
     icon(
         c,
@@ -697,23 +732,6 @@ fn storage(c: &mut Canvas, app: &mut App, r: Rect) {
     }
 }
 
-fn driver_status(group: &str) -> String {
-    let name = |suffix| {
-        fs::read_to_string(format!("/run/{group}.{suffix}"))
-            .ok()
-            .filter(|s| s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
-    };
-    if let Some(s) = name("stalled") {
-        return format!("Oltre 4 s  ·  {s}");
-    }
-    if std::path::Path::new(&format!("/run/{group}.done")).exists() {
-        return "Scansione terminata".into();
-    }
-    name("current")
-        .map(|s| format!("In corso  ·  {s}"))
-        .unwrap_or_else(|| "Stato sconosciuto".into())
-}
-
 fn drivers(c: &mut Canvas, app: &mut App, r: Rect) {
     let Rect(x, y, w, h) = r;
     let gap = if h < 520 { 13 } else { 22 };
@@ -792,8 +810,27 @@ fn compose(c: &mut Canvas, app: &mut App, r: Rect) {
     panel(c, Rect(x, y, w, height));
     c.rect(Rect(left, y + 23, 42, 42), 10, PALE);
     icon(c, left + 11, y + 34, Icon::Chat, TEAL);
-    c.text(left + 56, y + 24, 18, true, INK, "Gemrouter");
-    c.text(left + 56, y + 50, 13, false, MUTED, &m);
+    let online = key || app.net.0 == "ready";
+    c.text(
+        left + 56,
+        y + 24,
+        18,
+        true,
+        INK,
+        if online { "GemRouter" } else { "Guida locale" },
+    );
+    c.text(
+        left + 56,
+        y + 50,
+        13,
+        false,
+        MUTED,
+        if online {
+            &m
+        } else {
+            "Nessun invio · F4 per la rete"
+        },
+    );
     c.text(
         left,
         y + 94,
@@ -806,7 +843,23 @@ fn compose(c: &mut Canvas, app: &mut App, r: Rect) {
             "Cosa succede al computer?"
         },
     );
-    let field = Rect(left, y + 132, w - 48, height - 214);
+    if !key {
+        c.text(
+            left,
+            y + 124,
+            13,
+            false,
+            MUTED,
+            if app.offline_context.is_some() && !online {
+                "Riepilogo Windows in locale. Per consultare GemRouter collega il cavo di rete."
+            } else if app.offline_context.is_some() {
+                "Riepilogo Windows allegato. Controlla l’anteprima prima dell’invio."
+            } else {
+                "Evita dati personali e password."
+            },
+        );
+    }
+    let field = Rect(left, y + 148, w - 48, height - 230);
     c.rect(field, 9, TEAL);
     c.rect(field.inset(2), 7, WHITE);
     let mut content = if key {
@@ -816,7 +869,7 @@ fn compose(c: &mut Canvas, app: &mut App, r: Rect) {
     };
     let empty = content.is_empty();
     if empty && !key {
-        content = "Es. Dopo un aggiornamento Windows si riavvia di continuo.".into();
+        content = "Es. Windows non parte dopo un aggiornamento. Controlla l’avvio.".into();
     }
     let wrapped = c.wrap(&content, 16, field.2 - 38);
     let visible = ((field.3 - 20) / 24).max(1) as usize;
@@ -858,14 +911,36 @@ fn compose(c: &mut Canvas, app: &mut App, r: Rect) {
             true,
         );
     } else {
-        let hint = c.fit("Evita dati personali e password.", 13, false, w - 254);
-        c.text(left, bottom + 13, 13, false, MUTED, &hint);
+        let next = app.chat_action();
+        let (other, label, next_label) = if let Action::Offline(intent) = next {
+            (
+                Action::Preview,
+                if online {
+                    "Chiedi all’AI"
+                } else {
+                    "Guida locale"
+                },
+                format!("{}   ·   Invio", intent.button()),
+            )
+        } else {
+            (
+                Action::Offline(Intent::General),
+                "Windows offline   F5",
+                if online {
+                    "Anteprima   ·   Invio"
+                } else {
+                    "Analizza in locale"
+                }
+                .to_owned(),
+            )
+        };
+        button(c, app, Rect(left, bottom, 185, 39), other, label, false);
         button(
             c,
             app,
             Rect(x + w - 229, bottom, 205, 39),
-            Action::Preview,
-            "Anteprima   ·   Invio",
+            next,
+            &next_label,
             true,
         );
     }
@@ -878,8 +953,12 @@ fn compose(c: &mut Canvas, app: &mut App, r: Rect) {
             MUTED,
             if key {
                 "Esc annulla l’invio."
+            } else if matches!(app.chat_action(), Action::Offline(_)) {
+                "Scegli il volume Windows. La richiesta rimane sul PC."
+            } else if online {
+                "Conferma prima di inviare la domanda, il riepilogo e le misure."
             } else {
-                "L’AI riceve la domanda e il riepilogo solo dopo la tua conferma."
+                "Le verifiche funzionano anche senza Internet."
             },
         );
         if !key && app.reply.is_some() && h - height > 110 {
@@ -901,14 +980,17 @@ fn document(c: &mut Canvas, app: &mut App, r: Rect) {
     let review = app.page == Page::Review;
     let title = if review {
         "Dati da inviare a Gemrouter"
+    } else if app.reply.as_ref().is_some_and(|a| a.remote) {
+        "Misure e analisi GemRouter"
     } else {
-        "Parere da verificare"
+        "Controlli locali · Sola lettura"
     };
     c.text(x + 22, y + 22, 19, true, INK, title);
     let text = if let Some(q) = app.question.as_ref().filter(|_| review) {
         let mut s = format!(
-            "gemr.airewardrop.xyz  ·  {}\n\n{}",
+            "gemr.airewardrop.xyz  ·  {}\n{}\n\n{}",
             assistant::model().unwrap_or_default(),
+            super::super::tools::DISCLOSURE,
             q.summary
         );
         if !q.prior.is_empty() {
@@ -919,18 +1001,7 @@ fn document(c: &mut Canvas, app: &mut App, r: Rect) {
         }
         s
     } else if let Some(a) = &app.reply {
-        let next = if a.controllo == 0 {
-            "Nessun altro controllo proposto.".into()
-        } else {
-            format!(
-                "Prossimo controllo locale suggerito sul volume [{}].",
-                a.controllo
-            )
-        };
-        format!(
-            "Fatti osservati\n{}\n\nIpotesi\n{}\n\nIntervento da valutare su una copia\n{}\n\n{next}",
-            a.fatti, a.ipotesi, a.intervento
-        )
+        a.body.clone()
     } else {
         String::new()
     };
@@ -943,7 +1014,30 @@ fn document(c: &mut Canvas, app: &mut App, r: Rect) {
         arrows(c, app, x + w - 22, y + 14, visible as i32);
     }
     for (i, line) in rows.iter().skip(app.offset).take(visible).enumerate() {
-        c.text(x + 24, y + 75 + i as i32 * 22, 15, false, INK, line);
+        let heading = matches!(
+            line.as_str(),
+            "Controllo Windows offline"
+                | "Misure della sessione Rescue"
+                | "Interpretazione di GemRouter"
+                | "Proteggi prima i dati"
+                | "Ipotesi da verificare"
+                | "Prossimo passo"
+                | "Prossimi passi"
+                | "Come verificare"
+                | "Rilievi citati"
+                | "Prossime verifiche"
+                | "Rilievi di Rescue"
+                | "Domanda"
+                | "Domanda precedente"
+        );
+        c.text(
+            x + 24,
+            y + 75 + i as i32 * 22,
+            15,
+            heading,
+            if heading { TEAL } else { INK },
+            line,
+        );
     }
     let top = y + h - 62;
     c.rect(Rect(x + 22, top - 17, w - 44, 1), 0, EDGE);
@@ -951,9 +1045,17 @@ fn document(c: &mut Canvas, app: &mut App, r: Rect) {
         button(
             c,
             app,
-            Rect(x + 22, top, 134, 40),
+            Rect(x + 22, top, 105, 40),
             Action::Open(Page::Assistant),
             "Modifica",
+            false,
+        );
+        button(
+            c,
+            app,
+            Rect(x + 137, top, 143, 40),
+            Action::Local,
+            "Solo locale   L",
             false,
         );
         button(
@@ -964,13 +1066,42 @@ fn document(c: &mut Canvas, app: &mut App, r: Rect) {
             "Conferma e invia   S",
             true,
         );
+    } else if let Some(link) = app.followup.as_ref() {
+        let next = link.next;
+        let bcd = link.bcd;
+        let label = c.fit(&link.label(), 13, true, w - 338);
+        c.text(x + 22, top + 13, 13, true, MUTED, &label);
+        button(
+            c,
+            app,
+            Rect(x + w - 304, top, 128, 40),
+            Action::ReturnOffline,
+            "Windows   W",
+            false,
+        );
+        let (action, text) = match next {
+            Some(Task::BootPlan) if bcd => (Action::StartOffline(Task::BootPlan), "Piano BCD   T"),
+            Some(Task::BootPlan) => (Action::StartOffline(Task::BootPlan), "Piano avvio   T"),
+            Some(Task::Plan) => (Action::StartOffline(Task::Plan), "Piano hosts   P"),
+            _ => (Action::Open(Page::Assistant), "Nuova domanda"),
+        };
+        button(c, app, Rect(x + w - 166, top, 144, 40), action, text, true);
     } else {
+        let network = app.reply.as_ref().is_some_and(|a| a.network);
         button(
             c,
             app,
             Rect(x + 22, top, 180, 40),
-            Action::Open(Page::Storage),
-            "Vedi i volumi",
+            Action::Open(if network {
+                Page::Drivers
+            } else {
+                Page::Storage
+            }),
+            if network {
+                "Rete e driver"
+            } else {
+                "Vedi i volumi"
+            },
             false,
         );
         button(
@@ -1008,6 +1139,9 @@ pub(super) fn draw(c: &mut Canvas, app: &mut App) {
             storage(c, app, Rect(x, y + dy, w, h - dy));
         }
         Page::Storage => storage(c, app, rect),
+        Page::Volumes => windows::volumes(c, app, rect),
+        Page::Windows => windows::workbench(c, app, rect),
+        Page::Confirm => windows::confirmation(c, app, rect),
         Page::Drivers => drivers(c, app, rect),
         Page::Assistant | Page::Credential => compose(c, app, rect),
         Page::Review | Page::Reply => document(c, app, rect),
@@ -1053,7 +1187,24 @@ pub(super) fn draw(c: &mut Canvas, app: &mut App) {
         c.rect(Rect(x + 6, y + h - 4, w - 12, 3), 1, 0xf2ab4a);
     }
     let progress;
-    let (msg, col) = if let Some(work) = &app.work {
+    let (msg, col) = if app.desk.busy() {
+        if app.desk.writing() {
+            (
+                "Intervento in corso. Non spegnere il PC e non scollegare i dischi.",
+                WARN,
+            )
+        } else if app.desk.can_stop() {
+            (
+                "Esc   Ferma il controllo e attendi il rilascio del volume.",
+                TEAL,
+            )
+        } else {
+            (
+                "Attendi il completamento prima di scollegare i dischi.",
+                TEAL,
+            )
+        }
+    } else if let Some(work) = &app.work {
         progress = format!(
             "{}   {} s    ·    F10   Console",
             work.label,
@@ -1069,9 +1220,27 @@ pub(super) fn draw(c: &mut Canvas, app: &mut App) {
                     "Invio   Assistente AI      ·      Tab   Seleziona      ·      F10   Console testuale"
                 }
                 Page::Storage => "Verifica NTFS limitata. In caso di guasto, lavora su una copia.",
+                Page::Volumes => {
+                    "Scegli con il numero o con le frecce e Invio. R aggiorna l’elenco."
+                }
+                Page::Windows => {
+                    "Esc   Cambia volume    ·    Frecce o rotella per leggere i risultati"
+                }
+                Page::Confirm => {
+                    "Esc   Annulla senza modifiche   ·   Frecce o rotella per scorrere"
+                }
                 Page::Review => "Esc   Annulla senza inviare   ·   Frecce o rotella per scorrere",
+                Page::Assistant if matches!(app.chat_action(), Action::Offline(_)) => {
+                    "Invio   Scegli il volume in locale    ·    Esc   Panoramica"
+                }
+                Page::Assistant if app.net.0 != "ready" => {
+                    "Invio   Guida locale    ·    F4   Rete e driver    ·    Esc   Panoramica"
+                }
                 Page::Assistant => {
                     "Tastiera italiana    ·    Invio   Anteprima    ·    Esc   Panoramica"
+                }
+                Page::Reply if app.followup.is_some() => {
+                    "W   Torna al volume   ·   Il piano locale richiede una conferma separata."
                 }
                 Page::Reply => "I suggerimenti non eseguono azioni sul computer.",
                 _ => {

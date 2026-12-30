@@ -24,6 +24,28 @@ and committer identities before committing. Use only `0xfunboy` for both.
 
 These rules apply to the whole repository.
 
+## Isolated Windows lab
+
+For the owner's KernAid-LAB Hyper-V guest, follow the
+[project lab skill](.agents/skills/kernaid-hyperv/SKILL.md).
+Prefer the host's Hyper-V management API and the typed guest test runner.
+Keep the operator's mouse, keyboard, clipboard, windows and desktop available
+to the operator. Do not start VMConnect or an RDP client for routine tests.
+The owner authorizes unattended testing inside this disposable guest,
+including normal sign-in to the existing AiAgent account and running the
+fixed KernAid lab trials through the guest's own Hyper-V devices. The
+owner has approved the isolated two-pass disposable service trial, its
+controlled faults, backup, undo and removal. The owner's unattended
+interruption tests also cover the disposable service writer and one virtual
+power loss at a verified journal boundary after service removal. Keep both
+checkpoints and confirm the exact VM, idle console, offline state, media,
+single-use plan and guest receipt before an intentional power cut. Do not
+request further clicks for these tests. Keep the guest offline for repair tests. Never bypass
+authentication, change account or security policy, or extend this exception
+to the host, production approvals, customer data or another guest. Store
+lab media, virtual disks, checkpoints, builds and test logs under the
+existing D:\ailab tree.
+
 Phase 0 remains the default diagnosis-only path. The owner additionally
 authorizes Windows repairs and Windows driver updates with backup and
 rollback in the portable Windows product. This authorization covers
@@ -33,9 +55,26 @@ It does not authorize experimenting on the operator's working computer.
 ## Windows maintenance
 
 - Keep the chat and provider process unelevated. A separate local maintenance
-  process can expose typed operations on an explicit target. The operator
-  must see evidence, risk, prerequisites, backup, validation and rollback
-  and approve the exact plan once. No AI output confers permission.
+  process can expose typed operations on an explicit target. In Windows
+  **Full Auto**, the technician's current repair request authorizes supported
+  non-destructive steps without additional application confirmation. Only
+  deletion of files or folders requires explicit confirmation of the exact
+  items. Never infer permission to delete or overwrite from Full Auto.
+  Do not add a generic deletion tool or disguise deletion as a replacement.
+  In Assisted mode, when the technician enables "Chiedi conferma", or in
+  standalone manual maintenance, present the exact plan for approval.
+  Diagnosis remains read-only. Respect explicit privacy settings.
+- Authorization is single-use, local, and bound to the exact validated plan.
+  Retain evidence, risk, prerequisites, backup, validation and rollback for
+  inspection. Require a live signed application pair for automatic execution,
+  a fixed operation, fresh evidence, and a requested, unambiguous target.
+  Neither an AI response, a saved preference, a previous job, nor an observation
+  authorizes a repair. Block unsupported or ambiguous writes. Preserve OS
+  elevation, licensing and authentication. Do not treat a file picker, missing
+  input, or a technician's functional test as a completed operation.
+- Save only non-secret Windows preferences on the application's own USB
+  medium. Never persist credentials, approvals, conversations or customer
+  data in preferences. Never fall back to writing settings on the target PC.
 - Acquire an exclusive operation lock, recheck identity and state, seal
   a verifiable backup and persist the pending transaction before mutation.
   Verify the result. Automatically restore on failure when ownership of

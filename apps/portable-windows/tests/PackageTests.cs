@@ -34,39 +34,56 @@ namespace KernAid.Portable
             var w=(Window)type.GetField("MainWindow").GetValue(desk);
             w.ShowActivated=false;w.ShowInTaskbar=false;w.WindowStartupLocation=WindowStartupLocation.Manual;
             w.Left=-20000;w.Top=-20000;w.Show();
-            if(((CheckBox)w.FindName("AI")).IsChecked!=true || ((CheckBox)w.FindName("Web")).IsChecked!=false) return 3;
+            if(((CheckBox)w.FindName("AI")).IsChecked!=true || ((CheckBox)w.FindName("Web")).IsChecked!=true ||
+                ((RadioButton)w.FindName("Auto")).IsChecked!=true || !((Button)w.FindName("Maintenance")).IsEnabled ||
+                (string)((Button)w.FindName("Privacy")).Content!="Privacy")return 3;
             var panel=(FrameworkElement)w.Content;
             panel.Measure(new Size(1174,760));panel.Arrange(new Rect(0,0,1174,760));panel.UpdateLayout();
             var img=new RenderTargetBitmap(1174,760,96,96,PixelFormats.Pbgra32);
             img.Render(panel);var enc=new PngBitmapEncoder();enc.Frames.Add(BitmapFrame.Create(img));
             using(var file=File.Create(Path.Combine(output,"KernAid-Windows.png")))enc.Save(file);
-            Console.WriteLine("PASS private profile detected at startup");
+            Console.WriteLine("PASS private profile, Learn default and Full Auto startup");
+            // Invoke the product's preference boundary. Do not send anything
+            // from this offline test, even if a future default changes.
+            var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+            var policy=product.GetType("KernAid.Portable.Sharing",true);
+            type.GetMethod("ApplyAccess",flags).Invoke(desk,new object[]{Enum.Parse(policy,"Review"),true,false,true});
+            ((RadioButton)w.FindName("Assist")).IsChecked=true;
+            if((string)((Button)w.FindName("Privacy")).Content!="Anteprima" ||
+               ((CheckBox)w.FindName("Web")).IsChecked==true)return 7;
             var frame=new DispatcherFrame();
-            bool declined=false;
+            int declined=0;
             var t=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(100)};
             DateTime end=DateTime.UtcNow.AddSeconds(65);
             t.Tick+=delegate {
                 foreach(Window other in app.Windows) {
                     if(other==w) continue;
                     if(!other.Title.Contains("dati da inviare")) throw new Exception("Unexpected dialog");
-                    declined=true;
+                    declined++;
                     other.Close();break;
                 }
                 if(((Button)w.FindName("New")).IsEnabled || DateTime.UtcNow>end) frame.Continue=false;
             };
             ((TextBox)w.FindName("Prompt")).Text="Controlla i driver presenti";
-            ((Button)w.FindName("Send")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            t.Start();Dispatcher.PushFrame(frame);t.Stop();
+            // Planning can request review synchronously, before any collector
+            // runs. The timer must be listening before dispatching Send.
+            t.Start();
+            try {
+                ((Button)w.FindName("Send")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.PushFrame(frame);
+            } finally {t.Stop();}
             var last=type.GetProperty("Last").GetValue(desk,null);
-            if(!declined || last==null || (bool)last.GetType().GetField("Consulted").GetValue(last)) return 4;
-            int n=0;
+            if(declined!=1 || last==null || (bool)last.GetType().GetField("Consulted").GetValue(last) ||
+                ((System.Collections.ICollection)last.GetType().GetField("Requests").GetValue(last)).Count!=0) return 4;
+            var expected=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal) {
+                "system","devices","drivers","driver_cache","physical","knowledge","pnp"
+            };
             foreach(object item in (System.Collections.IEnumerable)last.GetType().GetField("Items").GetValue(last)){
                 var id=(string)item.GetType().GetProperty("Id").GetValue(item,null);
                 bool ok=(bool)item.GetType().GetProperty("Usable").GetValue(item,null);
-                if(id=="driver_online" || id=="web" || !ok)return 5;
-                n++;
+                if(!ok || !expected.Remove(id))return 5;
             }
-            if(n!=5)return 6;
+            if(expected.Count!=0)return 6;
             Console.WriteLine("PASS packaged executable, local driver tools, review and decline");
             w.Close();app.Shutdown();return 0;
         }

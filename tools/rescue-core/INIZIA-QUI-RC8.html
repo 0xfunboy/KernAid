@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>KernAid · Guida del tecnico · Rescue RC8 e Windows P91</title>
+<style>
+:root{--ink:#11273d;--muted:#415b70;--sheet:#fff;--line:#d6e1e9;--page:#f0f5f8;--accent:#006958;--wash:#e1f6f0;--warn:#784008;--caution:#fff4db;--nav:#10283e}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--page);font:17px/1.53 "Segoe UI",system-ui,sans-serif}
+header{background:var(--nav);color:#fff;border-bottom:4px solid #5ae1c9}
+.wrap{max-width:1060px;margin:auto;padding:28px clamp(16px,4vw,36px)}
+.brand{display:flex;align-items:center;gap:12px;font-weight:650;font-size:23px}
+.brand small{margin-left:auto;letter-spacing:.08em;text-align:right;font-size:13px;font-weight:600;color:#8cebd9}
+svg{display:block;flex:none}
+h1,h2,h3,p,ul,ol,figure{margin:0}
+h1,h2,h3,strong{font-weight:650}
+h1{font-size:clamp(28px,4vw,42px);line-height:1.13;letter-spacing:-.02em;margin:19px 0 9px}
+header p{max-width:74ch;color:#d9e8f4}
+nav{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:18px}
+a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:.2em}
+nav a{color:#8cebd9;font-size:16px}
+a:hover{text-decoration-thickness:2px}
+:focus-visible{outline:3px solid #ef9f32;outline-offset:5px}
+section,aside,article{background:var(--sheet);border:1px solid var(--line);border-radius:16px;padding:clamp(17px,3vw,26px);min-width:0}
+main.wrap{display:grid;gap:18px}
+aside,.warning{background:var(--caution);color:var(--warn)}
+aside{padding:16px 21px;border-color:transparent}
+.warning,.tip{padding:14px 17px;border-radius:10px}
+.tip{background:var(--wash);color:var(--accent)}
+.cols,.photos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(345px,100%),1fr));gap:18px}
+h2{font-size:clamp(21px,3vw,26px);line-height:1.22;letter-spacing:-.01em}
+h3{font-size:18px;line-height:1.3}
+p+p,h2+p,h3+p,ol+p,p+ol,p+.photos,ol+details,details+details,p+.keys{margin-top:12px}
+.label{font-size:13px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--accent);margin-bottom:7px}
+ol{padding-left:1.5em}
+li+li{margin-top:9px}
+li::marker{font-weight:700;color:var(--accent)}
+.steps{counter-reset:step;list-style:none;padding:0;margin-top:19px}
+.steps li{counter-increment:step;position:relative;padding-left:47px}
+.steps li::before{content:counter(step);position:absolute;left:0;top:-2px;border-radius:50%;width:32px;height:32px;background:var(--wash);color:var(--accent);font-weight:700;text-align:center;line-height:32px}
+.steps li+li{margin-top:18px;border-top:1px solid var(--line);padding-top:18px}
+.steps li+li::before{top:16px}
+.steps p{margin-top:5px}
+kbd{font:650 .94em "Segoe UI",sans-serif;display:inline-block;padding:0 7px;min-width:28px;text-align:center;border-radius:6px;border:1px solid currentColor;color:var(--accent);background:var(--wash)}
+code{font: .92em Consolas,monospace;overflow-wrap:anywhere}
+q{font-weight:650}
+details{border-top:1px solid var(--line);padding-top:14px}
+summary{cursor:pointer;color:var(--accent);font-weight:650}
+details p{margin-top:8px}
+.keys{display:flex;gap:9px 16px;flex-wrap:wrap;color:var(--muted);font-size:16px}
+.keys span{white-space:nowrap}
+figure img{display:block;width:100%;height:auto;border-radius:9px;border:1px solid var(--line);margin-bottom:8px}
+figure a{display:block;font-weight:600;font-size:16px}
+footer{color:var(--muted);font-size:15px;display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between}
+@media(prefers-color-scheme:dark){
+ :root{--ink:#edf5ff;--muted:#b7cde1;--sheet:#142638;--line:#32495d;--page:#0d1925;--accent:#7ae7d1;--wash:#143c3c;--warn:#ffdc94;--caution:#402f1a}
+}
+@media print{
+ :root{--ink:black;--muted:#222;--sheet:white;--line:#bbb;--page:white;--accent:#15483f;--wash:white;--warn:#592b00;--caution:white}
+ body{font-size:11pt}
+ .wrap,main.wrap{display:block;padding:0}
+ header,header p,.brand small{background:white;color:black}
+ header{padding-bottom:10px}
+ section,aside,article{padding:12px;margin:12px 0;break-inside:avoid}
+ details>p{display:block}
+ nav,#prove,footer,svg{display:none}
+}
+</style>
+</head>
+<body>
+<header id="inizio">
+<div class="wrap">
+<div class="brand">
+<svg width="37" height="37" viewBox="0 0 40 40" aria-hidden="true">
+<rect width="40" height="40" rx="11" fill="#61e3cd"/>
+<path d="M5 21h7l4-11 7 21 4-10h8" stroke="#10283e" fill="none" stroke-width="2.7" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>
+KernAid <small>LABORATORIO PRIVATO · X64</small>
+</div>
+<h1>Come intervenire se Windows non parte</h1>
+<p>Avvia Rescue RC8 dalla chiavetta per controllare i file di avvio. Se Windows è già in esecuzione, apri l’app P91 sulla stessa chiavetta.</p>
+<nav aria-label="Indice">
+<a href="#avvio">Riparare l’avvio</a><a href="#annulla">Annullare</a>
+<a href="#antivirus">Antivirus</a><a href="#usb">Preparare la USB</a><a href="#prove">Prove in VM</a>
+</nav>
+</div>
+</header>
+<main class="wrap">
+<aside><strong>Solo per il laboratorio autorizzato.</strong> L’immagine privata include il profilo GemRouter e componenti Microsoft per le prove di valutazione. Custodisci il supporto, rispetta la licenza applicabile e non distribuire l’immagine o i singoli file. Usa una macchina di prova o una copia verificata del disco.</aside>
+
+<section id="avvio">
+<p class="label">Rescue RC8 · Windows su PC UEFI</p>
+<h2>Controlla il BCD e il gestore di avvio</h2>
+<p>Prima di iniziare, conserva una copia del disco su un supporto separato. Se usi BitLocker, assicurati di avere la chiave di ripristino disponibile. Tienila fuori dalla chat.</p>
+<ol class="steps">
+<li><h3>Avvia il PC dalla chiavetta</h3>
+<p>Seleziona la voce USB dal menu di avvio e lascia la chiavetta inserita. Apri l’assistente con <kbd>F3</kbd>, scrivi <q>Windows non parte, ripara il BCD</q> per richiedere quel controllo oppure <q>Windows non parte</q> per iniziare la diagnosi e premi <kbd>Invio</kbd>.</p></li>
+<li><h3>Scegli la partizione EFI del disco di Windows</h3>
+<p>Controlla il disco e la capacità. Se non riesci a distinguerla dalle altre partizioni, fermati. La chat avvia il controllo in sola lettura dopo la selezione. Dal menu <kbd>F5</kbd> puoi scegliere la stessa partizione e premere <kbd>D</kbd> per la diagnosi.</p></li>
+<li><h3>Leggi il risultato</h3>
+<p>Se manca <code>EFI/Microsoft/Boot/BCD</code>, controlla che la partizione indicata sia quella del sistema atteso. KernAid può creare una configurazione UEFI minima per un solo Windows. Se sono danneggiati i primi quattro byte di un archivio riconosciuto può ricostruire la firma mantenendo le voci esistenti.</p>
+<p>Se il problema riguarda <code>bootmgfw.efi</code>, usa il piano dedicato solo se manca il file e la copia Microsoft locale corrisponde al riferimento. Un componente incerto o un disco con più installazioni richiede una verifica separata.</p>
+<p>Per un parere facoltativo di GemRouter, collega la rete e premi <kbd>G</kbd>. Rivedi il riepilogo, premi <kbd>Invio</kbd> e controlla l’anteprima. In quella schermata <kbd>S</kbd> autorizza l’invio dei dati. Evita informazioni personali. Controlla il risultato e i rischi indicati. Con <kbd>W</kbd> torni alla diagnosi locale.</p></li>
+<li><h3>Controlla il piano e conferma localmente</h3>
+<p>Scollega la rete prima della prova di scrittura. Premi <kbd>T</kbd> per aprire <strong>Piano avvio</strong>. Per il BCD cerca <q>Ricostruire l’archivio BCD?</q> e verifica il disco e il numero di partizione. Per il gestore di avvio verifica il percorso di <code>bootmgfw.efi</code>. Se la partizione è cifrata e non sai con certezza quale Windows contiene, fermati. Scorri fino in fondo. <kbd>Esc</kbd> annulla il piano. <kbd>S</kbd> conferma la riparazione una volta sola, entro tre minuti.</p></li>
+<li><h3>Verifica il riavvio dal disco interno</h3>
+<p>Attendi la rilettura del file. A operazione conclusa, spegni il PC, rimuovi la chiavetta e avvia Windows dal disco interno. Verifica che il sistema arrivi alla schermata di accesso. Se stai riparando un supporto WinRE, riavvia da quel supporto e cerca il menu di ripristino. Se si blocca ancora, annota il messaggio esatto e conserva il backup prima di proseguire.</p></li>
+</ol>
+<p class="tip"><strong>Prima di ricostruire il BCD.</strong> La nuova configurazione non recupera le opzioni personalizzate, il multiboot o le voci WinRE perdute. In presenza di BitLocker servono anche indizi concordanti nel registro BCD precedente. La partizione cifrata rimane chiusa.</p>
+<p><strong>Se manca il gestore di avvio</strong>, KernAid richiede una struttura BCD riconoscibile e confronta <code>EFI/Boot/bootx64.efi</code> con i file Microsoft verificati inclusi nell’immagine. Il solo nome «Windows 11» non identifica la versione giusta. Se la copia non coincide, usa il supporto Microsoft adatto al sistema.</p>
+</section>
+
+<div class="cols">
+<article id="annulla">
+<p class="label">Backup avvio · B</p>
+<h2>Come tornare allo stato precedente</h2>
+<p>KernAid conserva i dati di recupero e il registro in <code>EFI/Microsoft/Boot/KA-BCD8</code> per il BCD e in <code>EFI/Microsoft/Boot/KA-RC7</code> per il gestore di avvio. Rimangono sulla stessa partizione. Non cancellare queste cartelle, anche se la prova si interrompe.</p>
+<p>Avvia Rescue e premi <kbd>F5</kbd>. Seleziona la stessa partizione EFI e premi <kbd>B</kbd> per esaminare il backup. Se vuoi annullare, leggi il piano fino in fondo e conferma con <kbd>S</kbd>. Se lo stato risulta inatteso, fermati.</p>
+<p class="warning"><strong>Attenzione.</strong> L’annullamento ripristina lo stato precedente, compresa l’assenza del file o l’intestazione danneggiata. Se i file sono cambiati dopo un avvio, il ripristino può essere bloccato per non sovrascriverli. Windows potrebbe smettere di partire.</p>
+</article>
+
+<article>
+<p class="label">Limiti della versione</p>
+<h2>Quando serve un altro intervento</h2>
+<p>Il piano BCD richiede un disco GPT e un gestore Microsoft riconosciuto. Se la struttura interna è danneggiata, i volumi sono ambigui o un altro intervento EFI è ancora aperto, conserva la copia e interrompi la procedura. KernAid non cambia le impostazioni del firmware né la tabella delle partizioni.</p>
+<h3>Se manca winload.efi sul volume Windows</h3>
+<p>Ripeti la diagnosi dalla chat e scegli il volume Windows NTFS, con Windows spento e il volume accessibile. L’intervento richiede una copia in <code>Windows/System32/Boot</code> identica a quella del pacchetto e un kernel corrispondente. <kbd>T</kbd> mostra il piano e <kbd>S</kbd> crea il collegamento mancante in <code>Windows/System32</code>. <kbd>B</kbd> e <kbd>S</kbd> rimuovono soltanto il collegamento verificato. Il file di origine e la copia conservata in <code>KA-RC7</code> restano disponibili.</p>
+<p>La raccolta privata contiene componenti x64 controllati di Windows 10 22H2 Pro italiano e Windows 11 Enterprise Evaluation. La copertura dipende dalla versione esatta dei file. Un aggiornamento cumulativo può cambiare i file. Il test di <code>winload.efi</code> riguarda un volume NTFS di laboratorio. Per il BCD abbiamo confermato il riavvio di Windows 11 e del supporto WinRE 10 italiano.</p>
+<p>Leggere la partizione EFI non sblocca il volume BitLocker. Per accedere a un volume cifrato bloccato servono gli strumenti Windows e l’autorizzazione del proprietario.</p>
+</article>
+</div>
+
+<section id="antivirus">
+<p class="label">Rescue · Volume NTFS</p>
+<h2>Controlla Windows e cerca minacce</h2>
+<p>Apri <kbd>F5</kbd> e seleziona il volume NTFS contenente Windows. <kbd>D</kbd> cerca indizi di aggiornamenti in sospeso, arresti, errori di manutenzione e problemi di installazione dei driver.</p>
+<p><kbd>A</kbd> controlla online le firme ufficiali ClamAV e le aggiorna in memoria per la sessione corrente. Ripeti dopo un riavvio. Se le firme hanno più di sette giorni, controlla l’orologio e aggiornale prima di avviare la scansione.</p>
+<p><kbd>V</kbd> esamina le cartelle accessibili dei file temporanei di Windows, delle attività pianificate e dell’avvio comune. <kbd>C</kbd> estende la scansione al volume selezionato. Il limite è di 64 MiB per file. Collegamenti esclusi, file inaccessibili ed errori riducono la copertura. Rescue mostra gli avvisi in sola lettura e lascia i file al loro posto.</p>
+<details>
+<summary>Windows Update e blocchi nel file hosts</summary>
+<p>Con Windows completamente spento, scegli il volume NTFS della copia di prova. <kbd>P</kbd> esamina i reindirizzamenti locali di domini noti di Windows Update. Verifica che i blocchi non siano intenzionali prima di confermare con <kbd>S</kbd>.</p>
+<p>Il backup resta in <code>Windows/System32/drivers/etc/KernAid-WU-v1</code>. Per recuperarlo sullo stesso volume, premi <kbd>U</kbd>, leggi il piano e conferma con <kbd>S</kbd>. Verifica il funzionamento di Windows Update dopo il riavvio.</p>
+</details>
+</section>
+
+<div class="cols">
+<article id="usb">
+<p class="label">Preparazione · Rufus</p>
+<h2>Scrivi una sola immagine</h2>
+<ol>
+<li>Usa una chiavetta vuota da almeno 2 GB. Controlla modello e capacità in Rufus. <strong>La scrittura cancella i dati dell’unità selezionata.</strong></li>
+<li>Seleziona <code>KernAid-USB-PRIVATE-RC8-P91-x64.img</code> nella cartella <strong>Laboratorio-PRIVATO</strong> e premi <strong>Avvia</strong>. Se compare la scelta, usa <strong>Immagine DD</strong>.</li>
+<li>L’immagine occupa 1 GiB. La partizione visibile in Windows è di 960 MiB anche su una USB più grande. Lascia intatti il formato e i file nascosti. I programmi sono già inclusi.</li>
+</ol>
+</article>
+<article>
+<p class="label">Windows P91 · Se il PC parte</p>
+<h2>Apri KernAid.exe dalla USB</h2>
+<p>Da Windows apri la chiavetta ed esegui <strong>KernAid.exe</strong> versione 0.3.0.91. La firma BISP&amp;D S.R.L. riguarda l’eseguibile Windows.</p>
+<p>Usa P91 per lavorare su servizi e driver attivi, manutenzione nativa e quarantena supportata dall’app. In Rescue le misure di rete e dei driver descrivono la sessione Linux.</p>
+<p class="keys"><span><kbd>F3</kbd> Chat Rescue</span><span><kbd>F4</kbd> Rete e driver</span><span><kbd>F5</kbd> Windows offline</span><span><kbd>F10</kbd> Console di emergenza</span></p>
+</article>
+</div>
+
+<section id="prove">
+<p class="label">Prove in macchina virtuale · RC8 B3</p>
+<h2>Windows 11 con BCD mancante</h2>
+<p>Abbiamo conservato il BCD originale fuori dal percorso di avvio in una copia di Windows 11 Enterprise Evaluation. La chat ha avviato la verifica. Dopo il consulto GemRouter abbiamo scollegato la rete e verificato ricostruzione, annullamento, nuova ricostruzione e due avvii. Il volume BitLocker è rimasto chiuso durante la riparazione.</p>
+<div class="photos"><figure><a href="Prove/B3-fault.png"><img alt="1 · Guasto verificato" loading="lazy" src="Prove/B3-fault.png">1 · Guasto verificato</a></figure>
+<figure><a href="Prove/B3-response.png"><img alt="2 · Parere di GemRouter" loading="lazy" src="Prove/B3-response.png">2 · Parere di GemRouter</a></figure>
+<figure><a href="Prove/B3-plan.png"><img alt="3 · Piano locale" loading="lazy" src="Prove/B3-plan.png">3 · Piano locale</a></figure>
+<figure><a href="Prove/B3-undo.png"><img alt="4 · Annullamento" loading="lazy" src="Prove/B3-undo.png">4 · Annullamento</a></figure></div>
+<div class="photos"><figure><a href="Prove/B3-reapply.png"><img alt="5 · Nuova riparazione" loading="lazy" src="Prove/B3-reapply.png">5 · Nuova riparazione</a></figure>
+<figure><a href="Prove/B3-independent.png"><img alt="6 · Rilettura indipendente" loading="lazy" src="Prove/B3-independent.png">6 · Rilettura indipendente</a></figure>
+<figure><a href="Prove/B3-windows.png"><img alt="7 · Desktop di Windows 11" loading="lazy" src="Prove/B3-windows.png">7 · Desktop di Windows 11</a></figure>
+<figure><a href="Prove/B3-cold.png"><img alt="8 · Secondo avvio a freddo" loading="lazy" src="Prove/B3-cold.png">8 · Secondo avvio a freddo</a></figure></div>
+<h2>Ambiente di ripristino di Windows 10</h2>
+<p>Abbiamo danneggiato i primi quattro byte del BCD del supporto Microsoft italiano. Dopo il recupero si apre il menu di WinRE. L’annullamento riproduce il guasto originale. Per Windows 10 resta da provare un sistema installato fino al desktop.</p>
+<div class="photos">
+<figure><a href="Prove/RE-broken.png"><img alt="1 · Errore 0xc000000f" loading="lazy" src="Prove/RE-broken.png">1 · Errore 0xc000000f</a></figure>
+<figure><a href="Prove/RE-advice.png"><img alt="2 · Verifica con GemRouter" loading="lazy" src="Prove/RE-advice.png">2 · Verifica con GemRouter</a></figure>
+<figure><a href="Prove/RE-menu.png"><img alt="3 · Strumenti di ripristino" loading="lazy" src="Prove/RE-menu.png">3 · Strumenti di ripristino</a></figure>
+<figure><a href="Prove/RE-undone.png"><img alt="4 · Ritorno al guasto" loading="lazy" src="Prove/RE-undone.png">4 · Ritorno al guasto</a></figure>
+</div>
+<h3>Prove su volumi NTFS ridotti</h3>
+<p>La chat con GemRouter ha preceduto gli interventi sul caricatore di Windows 10 e 11. Per ciascun volume abbiamo controllato il backup e annullato la modifica dopo aver riavviato Rescue. I due volumi di prova non contengono un sistema avviabile completo.</p>
+<div class="photos">
+<figure><a href="Prove/Win10-repair-result.png"><img alt="Esito del ripristino di winload sul banco Windows 10" loading="lazy" src="Prove/Win10-repair-result.png">Windows 10 · Caricatore</a></figure>
+<figure><a href="Prove/Winload-repair-result.png"><img alt="Esito del ripristino di winload sul banco Windows 11" loading="lazy" src="Prove/Winload-repair-result.png">Windows 11 · Caricatore</a></figure>
+<figure><a href="Prove/B3-repair-live-bios-result.png"><img alt="Correzione del reindirizzamento locale di Windows Update" loading="lazy" src="Prove/B3-repair-live-bios-result.png">Windows Update · Hosts</a></figure>
+<figure><a href="Prove/B3-full-bios-result.png"><img alt="Scansione completa ClamAV sul piccolo volume NTFS" loading="lazy" src="Prove/B3-full-bios-result.png">ClamAV · Campione di prova</a></figure>
+</div>
+<p><a href="COLLAUDO-RC8.md">Rapporto di collaudo</a> · <a href="SHA256SUMS.txt">Impronte delle immagini</a></p>
+</section>
+<footer><span>KernAid · Rescue RC8 e Windows P91 · Guida del tecnico</span><a href="#inizio">Torna all’inizio</a></footer>
+</main>
+</body>
+</html>

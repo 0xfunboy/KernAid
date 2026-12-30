@@ -3,13 +3,26 @@ param(
     [switch]$PrivateTesting,
     [switch]$MaintenanceCandidate,
     [ValidatePattern('^[0-9A-Fa-f]{40}$')][string]$SigningThumbprint,
+    [ValidateNotNullOrEmpty()][string]$ArtifactSigningProfile,
+    [ValidateNotNullOrEmpty()][string]$ArtifactSigningDlib,
     [string]$OutDir
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if ($SigningThumbprint -and $PrivateTesting) {throw 'Never sign or publish a preconfigured private test folder.'}
+if (($SigningThumbprint -or $ArtifactSigningProfile -or $ArtifactSigningDlib) -and $PrivateTesting) {throw 'Never sign or publish a preconfigured private test folder.'}
+if ($ArtifactSigningProfile -or $ArtifactSigningDlib) {
+    if (!$MaintenanceCandidate -or !$ArtifactSigningProfile -or !$ArtifactSigningDlib -or $SigningThumbprint) {
+        throw 'Specify only the Artifact Signing profile and Dlib for a maintenance candidate.'
+    }
+    . "$PSScriptRoot\artifact-signing.ps1"
+    $signingPolicy=Read-KernAidSigningProfile $ArtifactSigningProfile
+}
 function Add-KernAidSignature {
     param([string]$Binary)
+    if ($ArtifactSigningProfile) {
+        Add-KernAidArtifactSignature $Binary $signingPolicy $ArtifactSigningDlib $obj
+        return
+    }
     if (!$SigningThumbprint) {return}
     $cert = Get-Item -LiteralPath "Cert:\CurrentUser\My\$SigningThumbprint"
     if (!$cert.HasPrivateKey -or $cert.NotAfter -le (Get-Date) -or
@@ -45,14 +58,20 @@ if ($PrivateTesting) {
     if ($file.PSIsContainer -or $file.FullName.StartsWith($root+'\',[StringComparison]::OrdinalIgnoreCase) -or
         $file.Attributes -band [IO.FileAttributes]::ReparsePoint -or $file.Length -gt 4096) { throw 'Invalid private profile.' }
 }
+if ($ArtifactSigningProfile -and (Test-Path -LiteralPath $dev)) {throw 'Use a fresh build tree for Artifact Signing.'}
 New-Item -ItemType Directory -Force -Path $dev | Out-Null
 if (Test-Path -LiteralPath "$dev\Gemrouter.private") { throw 'Do not mix private and public folders.' }
 $binary = Join-Path $dev 'KernAid.exe'
-$refs = @('/r:System.Management.dll','/r:System.Web.Extensions.dll','/r:System.Xaml.dll',
+$refs = @('/r:System.Security.dll','/r:System.Management.dll','/r:System.Web.Extensions.dll','/r:System.Xaml.dll',
     "/r:$fw\WPF\WindowsBase.dll","/r:$fw\WPF\PresentationFramework.dll","/r:$fw\WPF\PresentationCore.dll")
-$src = @('Agent','Collectors','Desktop','Dialogs','DriverClasses','DriverMatch','DriverOffers','Evidence','Knowledge','Ledger','MaintenanceLink','Model') |
+$src = @('Agent','BenchGuides','BootHistory','CaseArchive','Collectors','Desktop','Dialogs','DriverClasses','DriverDiagnosis','DriverMatch','DriverOffers','Evidence','Execution','ExtraCollectors','GuidedChecks','Harness','Knowledge','Ledger','MaintenanceLink','MediaDesktop','WorkProposal','WorkOrder','WorkDesktop','Model','OcrReader','PerformanceDiagnosis','ScreenshotCodes','Specialists') |
     ForEach-Object {Join-Path $PSScriptRoot "$_.cs"}
+$src += @('BenchTools','ClamPins','ClamScanner','ClamSweep','ConnectionProbe','Theme','Preferences','PortablePreferences','NextAction','ReplyView') | ForEach-Object {Join-Path $PSScriptRoot "$_.cs"}
+if (!$MaintenanceCandidate) { $refs += '/define:KERNAID_DIAGNOSIS_ONLY' }
 if ($MaintenanceCandidate) {
+    $src += Join-Path $PSScriptRoot 'MediaBackup.cs'
+    $src += Join-Path $PSScriptRoot 'ClamQuarantine.cs'
+    $src += Join-Path $PSScriptRoot 'ApplicationCatalog.cs'
     $maintenance = Join-Path $PSScriptRoot 'maintenance'
     $broker = Join-Path $dev 'KernAid.Maintenance.exe'
     $obj = Join-Path $root 'target\portable-obj'
@@ -60,7 +79,7 @@ if ($MaintenanceCandidate) {
     $manifest = Join-Path $obj 'KernAid.Maintenance.manifest'
     $xml = [IO.File]::ReadAllText("$PSScriptRoot\KernAid.manifest").Replace('KernAid.Agent','KernAid.Maintenance').Replace('asInvoker','requireAdministrator')
     [IO.File]::WriteAllText($manifest,$xml)
-    & $csc /nologo /target:winexe /platform:x64 /langversion:5 /codepage:65001 /warnaserror+ /optimize+ /main:KernAid.Maintenance.ConsoleWindow "/out:$broker" "/resource:$maintenance\Maintenance.xaml,Maintenance.xaml" "/win32manifest:$manifest" @refs /r:System.Security.dll "$maintenance\*.cs"
+    & $csc /nologo /target:winexe /platform:x64 /langversion:5 /codepage:65001 /warnaserror+ /optimize+ /main:KernAid.Maintenance.ConsoleWindow "/out:$broker" "/resource:$maintenance\Maintenance.xaml,Maintenance.xaml" "/win32icon:$PSScriptRoot\KernAid.ico" "/win32manifest:$manifest" @refs "$maintenance\*.cs"
     if ($LASTEXITCODE -ne 0) {throw 'Maintenance compilation failed.'}
     Add-KernAidSignature $broker
     $brokerHash=(Get-FileHash -LiteralPath $broker -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -71,7 +90,8 @@ if ($MaintenanceCandidate) {
     Copy-Item -LiteralPath "$maintenance\PROVA.txt" -Destination $dev -Force
     Write-Output "SHA-256  $brokerHash  KernAid.Maintenance.exe"
 }
-& $csc /nologo /target:winexe /platform:x64 /langversion:5 /codepage:65001 /warnaserror+ /optimize+ /main:KernAid.Portable.Desktop "/out:$binary" "/resource:$PSScriptRoot\Window.xaml,Window.xaml" "/win32manifest:$PSScriptRoot\KernAid.manifest" @refs @src
+$refs += @(& "$PSScriptRoot\winrt-references.ps1")
+& $csc /nologo /target:winexe /platform:x64 /langversion:5 /codepage:65001 /warnaserror+ /optimize+ /main:KernAid.Portable.Desktop "/out:$binary" "/resource:$PSScriptRoot\Window.xaml,Window.xaml" "/win32icon:$PSScriptRoot\KernAid.ico" "/win32manifest:$PSScriptRoot\KernAid.manifest" @refs @src
 if ($LASTEXITCODE -ne 0) { throw 'Compilation failed.' }
 Add-KernAidSignature $binary
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $binary).Hash.ToLowerInvariant()
@@ -99,3 +119,6 @@ if ($PrivateTesting) {
     } finally { [Array]::Clear($profile,0,$profile.Length) }
 }
 Write-Output "SHA-256  $hash  KernAid.exe"
+if ($ArtifactSigningProfile) {
+    & "$PSScriptRoot\verify-package.ps1" -Folder $dev -Profile SignedCandidate -ArtifactSigningProfile $ArtifactSigningProfile
+}

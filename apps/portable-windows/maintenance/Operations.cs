@@ -10,12 +10,20 @@ namespace KernAid.Maintenance
         public static IOperation From(Journal j)
         {
             if(j.Item.Kind==Plan.Driver) return new DriverOperation(j);
+            if(j.Item.IsConnection)return new LinkOperation(j);
             Check.Require(j.Item.Kind==Plan.Service,"Intervento sconosciuto.");
             return new ServiceOperation(j);
         }
         public static string NewFolder()
         {
-            string path=Path.Combine(Store.Root,Guid.NewGuid().ToString("N"));
+            return NewFolder(Guid.NewGuid().ToString("N"));
+        }
+        internal static string NewFolder(string id)
+        {
+            Guid parsed;
+            Check.Require(Guid.TryParseExact(id,"N",out parsed) && parsed.ToString("N")==id,
+                "Identità del piano non valida.");
+            string path=Path.Combine(Store.Root,id);
             Check.Require(!Directory.Exists(path),"Cartella già presente.");
             Store.Create(path);return path;
         }
@@ -37,42 +45,165 @@ namespace KernAid.Maintenance
             var fresh=ServiceRepair.Read(selected.Name);
             ServiceRepair.Authorize(selected,fresh,false);
             string folder=Operations.NewFolder();
-            var plan=new Plan{
-                Id=Path.GetFileName(folder),Kind=Plan.Service,Title="Riattiva "+fresh.Title,Target=fresh.Name,
+            return Journal.Prepare(folder,Describe(fresh,Path.GetFileName(folder)));
+        }
+        static Plan Describe(ServiceRepair fresh,string id)
+        {
+            return new Plan{
+                Id=id,Kind=Plan.Service,Title=fresh.RequestedSearch?"Riprendi l’indicizzazione di Windows Search":
+                    fresh.RequestedSpooler?"Riprendi lo spooler di stampa":
+                    fresh.RequestedAudio?"Riprendi il servizio Audio di Windows":"Riattiva "+fresh.Title,Target=fresh.Name,
                 Before=fresh.Fingerprint,Config=fresh.ConfigId,Desired="Running",Evidence=fresh.Summary,
-                Origin="Gestione servizi di Windows  ·  "+fresh.Name,
-                Preconditions="Servizio automatico fermo per errore, con processo dedicato e configurazione invariata. Le dipendenze devono essere pronte.",
-                Risk="Il servizio può riprendere attività in sospeso. Gli effetti del lavoro svolto restano anche se il servizio viene fermato.",
-                Backup="Registro protetto dello stato Arrestato, dell’errore e dell’impronta della configurazione. Il tipo di avvio resta invariato.",
-                Validation="Verifica stato In esecuzione, processo appena avviato e configurazione originaria.",
-                Rollback="Arresto ordinario della sola istanza avviata, con controllo dei servizi dipendenti. Il codice di errore storico resta nel registro."
+                Origin=fresh.RequestedSearch?Plan.ResumeOrigin:fresh.RequestedAudio?Plan.AudioResumeOrigin:
+                    fresh.RequestedSpooler?Plan.SpoolerResumeOrigin:"Gestione servizi di Windows  ·  "+fresh.Name,
+#if KERNAID_SCM_TRIAL
+                Preconditions="Solo KernAid-LAB. Servizio temporaneo a richiesta fermo per errore, eseguibile verificato su DVD, dipendenze pronte.",
+#else
+                Preconditions=fresh.RequestedSpooler?
+                    "Spooler automatico, arresto regolare, dipendenze pronte e cartella di stampa predefinita vuota. Chiudi le app che inviano stampe.":
+                    fresh.RequestedResume?
+                    "Arresto regolare di "+fresh.Name+", avvio automatico, configurazione invariata e dipendenze pronte. Nessuna modifica al tipo di avvio.":
+                    "Servizio automatico fermo per errore, con processo dedicato e configurazione invariata. Le dipendenze devono essere pronte.",
+#endif
+                Risk=fresh.RequestedSearch?"La ripresa può aumentare il carico su CPU e disco. Il ripristino ferma il servizio ma conserva le modifiche all’indice.":
+                    fresh.RequestedSpooler?"Il servizio può accettare nuovi documenti. Un ripristino non annulla stampe né file prodotti. Non inviare lavori durante la prova.":
+                    fresh.RequestedAudio?"Le applicazioni possono riprendere la riproduzione o la registrazione. Il ripristino interrompe il servizio ma non annulla i suoni o le registrazioni già effettuate.":
+                    "Il servizio può riprendere attività in sospeso. Gli effetti del lavoro svolto restano anche se il servizio viene fermato.",
+                Backup="Registro protetto dello stato Arrestato, del codice Windows e dell’impronta della configurazione. Il tipo di avvio resta invariato.",
+                Validation=fresh.RequestedSpooler?
+                    "Nuova istanza di spoolsv.exe, configurazione invariata e coda locale vuota riletta con Windows. Prova di stampa separata.":
+                    "Verifica stato In esecuzione, processo appena avviato e configurazione originaria.",
+                Rollback=fresh.RequestedSpooler?
+                    "Arresto ordinario della sola istanza avviata, solo con coda vuota e senza dipendenti attivi. Nessun documento eliminato.":
+                    "Arresto ordinario della sola istanza avviata, con controllo dei servizi dipendenti. Il codice di errore storico resta nel registro."
             };
-            return Journal.Prepare(folder,plan);
+        }
+        // The initial intent was durable, but no start token was ever captured.
+        // Record the local decision to keep the observed instance, never adopt it.
+        internal sealed class ArchiveReview
+        {
+            internal readonly string Instance,Id,Head,PlanHash;
+            internal static ServiceRepair ReadCurrent(Journal j)
+            {
+                Check.Require(j.CanArchiveResume,"Richiesta di archiviazione non idonea.");
+                return ServiceRepair.Read(j.Item.Target);
+            }
+            readonly long at=DateTime.UtcNow.Ticks;
+            int used;
+            static string ObserveRunning(Journal j,ServiceRepair s)
+            {
+                new ServiceOperation(j).CheckBackup();
+                Check.Require(j.CanArchiveResume && s.Running && s.CanRestore &&
+                    Classify(j.Item,j.Last,s).Position==Position.Candidate,
+                    "Il servizio o il registro non corrisponde al piano. Mantieni l’intervento in sospeso.");
+                return s.Fingerprint;
+            }
+            internal ArchiveReview(Journal j,ServiceRepair s)
+            {
+                Instance=ObserveRunning(j,s);
+                Id=j.Item.Id;Head=j.LastHash;PlanHash=j.Item.Digest();
+            }
+            internal void Accept(Journal j,ServiceRepair fresh)
+            {
+                Check.Require(Interlocked.Exchange(ref used,1)==0,"Anteprima già usata.");
+                string current=ObserveRunning(j,fresh);
+                long age=DateTime.UtcNow.Ticks-at;
+                Check.Require(age>=0 && age<=TimeSpan.FromMinutes(2).Ticks && Head==j.LastHash &&
+                    PlanHash==j.Item.Digest() && Instance==current,
+                    "Anteprima scaduta, registro o istanza cambiati. Riapri Ripristino.");
+                j.ArchiveResume(Instance);
+            }
+        }
+        static ServiceRepair ReadForPlan(Plan item)
+        {
+            if(item.Origin!=Plan.ResumeOrigin && item.Origin!=Plan.AudioResumeOrigin && item.Origin!=Plan.SpoolerResumeOrigin)
+                return ServiceRepair.Read(item.Target);
+            Check.Require(item.IsExplicitResume(),"Piano di ripresa estraneo al servizio o allo stato iniziale.");
+            if(item.Target=="Spooler")return ServiceRepair.ReadRequestedSpooler();
+            return item.Target=="WSearch"?ServiceRepair.ReadRequestedSearch():ServiceRepair.ReadRequestedAudio();
+        }
+        // A targeted launch is read-only until the technician approves the
+        // displayed plan. Its single-use proof never crosses a process boundary.
+        internal sealed class Preview
+        {
+            internal readonly Plan Item;
+            internal readonly string Digest;
+            int used;
+            internal Preview(ServiceRepair selected,string requiredName)
+            {
+                Check.Require(selected.Name==requiredName && selected.CanStart && selected.Stopped &&
+                    !selected.Running,"Il servizio non è idoneo per questo piano.");
+                Item=Describe(selected,Guid.NewGuid().ToString("N"));
+                Item.Host=Store.Host();
+                Item.Created=DateTime.UtcNow.Ticks;
+                Item.Validate();
+                Digest=Item.Digest();
+            }
+            internal void Validate(ServiceRepair fresh,string requiredName)
+            {
+                long age=DateTime.UtcNow.Ticks-Item.Created;
+                Check.Require(age>=0 && age<TimeSpan.FromMinutes(15).Ticks && Item.Digest()==Digest &&
+                    Item.Target==requiredName && fresh.Name==requiredName && fresh.CanStart && fresh.Stopped &&
+                    !fresh.Running,"Piano scaduto o stato del servizio cambiato.");
+                var now=Describe(fresh,Item.Id);
+                now.Host=Store.Host();now.Created=Item.Created;
+                Check.Require(now.Digest()==Digest,"Configurazione, prova del guasto o piano cambiati.");
+            }
+            internal void Consume()
+            {
+                Check.Require(Interlocked.Exchange(ref used,1)==0,"Piano già utilizzato.");
+            }
+            internal Journal Seal(string requiredName,long grantedAt)
+            {
+                Consume();
+                Check.Require(Item.Digest()==Digest && Item.Target==requiredName,
+                    "Il servizio richiesto non corrisponde al piano.");
+                Check.Require(!Journal.History().Any(j=>!Stage.Closed(j.Last) && j.Last!=Stage.Verified),
+                    "Rivedi il registro prima di approvare un nuovo intervento.");
+                Validate(ReadForPlan(Item),requiredName);
+                long elapsed=DateTime.UtcNow.Ticks-grantedAt;
+                Check.Require(elapsed>=0 && elapsed<=TimeSpan.FromMinutes(2).Ticks,
+                    "Approvazione scaduta durante la verifica. Ripeti il controllo.");
+                return Journal.PrepareReviewedService(Operations.NewFolder(Item.Id),Item,Digest);
+            }
         }
         public void CheckBackup(){journal.Fresh();Check.Require(P.Kind==Plan.Service && P.Desired=="Running","Piano servizio non valido.");}
         public Observation Observe()
         {
-            var s=ServiceRepair.Read(P.Target);
-            if(s.ConfigId!=P.Config) return new Observation(Position.Other,"",false);
+            return Classify(P,journal.Last,ServiceRepair.Read(P.Target));
+        }
+        internal static Observation Classify(Plan plan,string stage,ServiceRepair s)
+        {
+            if(s.Name!=plan.Target || s.ConfigId!=plan.Config || String.IsNullOrEmpty(s.Fingerprint))
+                return new Observation(Position.Other,"",false);
             if(s.Stopped) {
-                if(s.Fingerprint==P.Before || (s.CleanStop && journal.Last!=Stage.Ready))
-                    return new Observation(Position.Original,P.Before,false);
+                // Only an untouched plan or an intent without a captured start
+                // can still describe the original failure. A later crash can
+                // repeat it exactly, including on every reread of a conflict.
+                bool initial=stage==Stage.Ready || stage==Stage.Pending;
+                if((initial && s.Fingerprint==plan.Before) || (s.CleanStop && stage!=Stage.Ready))
+                    return new Observation(Position.Original,plan.Before,false);
                 return new Observation(Position.Other,"",false);
             }
-            return new Observation(s.Running?Position.Candidate:Position.Other,s.Fingerprint,s.Running);
+            // A running service without safe STOP capability cannot be
+            // recorded as a verified, reversible intervention.
+            return s.CanRestore ? new Observation(Position.Candidate,s.Fingerprint,true)
+                : new Observation(Position.Other,"",false);
         }
         public string Apply(Action beforeChange, out bool reboot)
         {
             reboot=false;
-            var s=ServiceRepair.Read(P.Target);
+            var s=ReadForPlan(P);
             Check.Require(s.ConfigId==P.Config && s.Fingerprint==P.Before,"Servizio cambiato dopo l’approvazione.");
             beforeChange();
             return ServiceRepair.Start(s).Fingerprint;
         }
         public bool Restore(string expectedCurrentToken)
         {
+            Check.Require(journal.Last==Stage.Restoring && journal.Token==expectedCurrentToken,
+                "Identità di ripristino non confermata.");
             var s=ServiceRepair.Read(P.Target);
-            Check.Require(s.ConfigId==P.Config && s.Fingerprint==expectedCurrentToken,"Istanza diversa da quella avviata.");
+            Engine.RequireRestoreOwner(journal,Classify(P,journal.Last,s));
             ServiceRepair.Restore(s);
             return false;
         }
@@ -213,16 +344,22 @@ namespace KernAid.Maintenance
             if(!reboot)WaitUntil(Position.Candidate);
             return P.Desired;
         }
+        void CheckRestoreBinding(string expectedCurrentToken,bool beforeBind)
+        {
+            Check.Require(journal.Last==Stage.Restoring && journal.Token==expectedCurrentToken && expectedCurrentToken==P.Desired,
+                "Identità di ripristino non confermata.");
+            var h=Hardware.Unique(P.Target,P.Hardware);
+            var v=Classify(P,h,h.InstalledHash(),DriverBinding.CatalogHash(DriverBinding.StoreInf(h.Inf)),false);
+            Engine.RequireRestoreOwner(journal,v);
+            if(beforeBind)Hardware.CheckRestart();
+            h.CheckNetwork();
+        }
         public bool Restore(string expectedCurrentToken)
         {
-            var h=Hardware.Unique(P.Target,P.Hardware);
-            h.CheckNetwork();
-            var v=Classify(P,h,h.InstalledHash(),DriverBinding.CatalogHash(DriverBinding.StoreInf(h.Inf)),false);
-            Check.Require(v.Position==Position.Candidate && v.Token==expectedCurrentToken && v.Token==P.Desired,"Il driver è cambiato. Ripristino sospeso.");
+            CheckRestoreBinding(expectedCurrentToken,false);
             bool reboot=DriverBinding.Apply(P.Target,Path.Combine(Backup,P.OldInf),P.ClassGuid,P.Hardware,P.OldVersion,P.OldCatalog,delegate {
                 CheckBackup();
-                var current=Current(false,true);
-                Check.Require(current.Position==Position.Candidate && current.Token==expectedCurrentToken,"Stato cambiato durante il ripristino.");
+                CheckRestoreBinding(expectedCurrentToken,true);
             });
             if(!reboot)WaitUntil(Position.Original);
             return reboot;
@@ -231,8 +368,11 @@ namespace KernAid.Maintenance
         {
             for(int i=0;i<6;i++) {
                 Thread.Sleep(700);
-                try {var now=Current(false);if(now.Position==expected && (expected==Position.Original||now.Healthy))return;}
-                catch(Exception) { if(i==5) throw; }
+                Observation now;
+                try { now=Current(false); }
+                catch(Exception) { if(i==5) throw; continue; }
+                if(now.Position==Position.Other) throw new BindingChanged();
+                if(now.Position==expected && (expected==Position.Original||now.Healthy))return;
             }
         }
     }

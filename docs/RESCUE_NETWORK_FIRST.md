@@ -1,7 +1,7 @@
 # Rescue network-first assistant
 
-Implementation checkpoint: 19 September 2026. This source change is not yet
-included in a newly qualified ISO; existing private downloads are unchanged.
+This guide covers the Pi and SearXNG integration in the network-first ISO.
+For the portable RC8 image and its separate chat flow, use the [RC8 guide](RESCUE_AI_RC8.md).
 
 The production-preparation batch binds credentials to their exact endpoint,
 restores the active provider/model when reopening the wizard and permits the

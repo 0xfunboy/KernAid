@@ -5,6 +5,7 @@ attached disk, adapter, credential, service or host filesystem in the VM.
 """
 
 import importlib.util
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -16,7 +17,7 @@ CORE = Path(__file__).resolve().parents[1]
 TARGET = CORE.parents[1] / "target"
 CACHE = TARGET / "core-cache"
 QEMU = shutil.which("qemu-system-x86_64")
-APP = TARGET / "x86_64-unknown-linux-musl/release/kernaid-rescue-core"
+APP = Path(os.environ.get("CARGO_TARGET_DIR", TARGET)) / "x86_64-unknown-linux-musl/release/kernaid-rescue-core"
 
 
 def load(name):

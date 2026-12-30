@@ -3,13 +3,13 @@ using System.Collections.Generic;
 using System.Diagnostics.Eventing.Reader;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Management;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Threading;
 using Microsoft.Win32;
 
 namespace KernAid.Portable
@@ -30,13 +30,22 @@ namespace KernAid.Portable
                 {
                     case "system": return SystemInfo();
                     case "devices": return Devices();
+                    case "pnp": return DriverMatch.Read().Inventory();
                     case "drivers": return Drivers();
                     case "updates": return Updates();
                     case "network": return Network();
+                    case "connectivity": return ConnectionProbe.Run();
                     case "events": return Events();
+                    case "antivirus": return Antivirus();
                     case "storage": return Storage();
-                    case "performance": return Performance();
+                    case "physical": return ExtraCollectors.Physical();
+                    case "reliability": return ExtraCollectors.Reliability();
+                    case "boot_history": return BootHistory.Collect();
+                    case "sound": return ExtraCollectors.Sound();
+                    case "printing": return ExtraCollectors.Printing();
+                    case "performance": return PerformanceDiagnosis.Collect();
                     case "services": return Services();
+                    case "index_query": return IndexQuery();
                     default: return new Evidence("unknown", "error", "Controllo non disponibile.", "", "unsupported");
                 }
             }
@@ -123,7 +132,7 @@ namespace KernAid.Portable
                 " logical_cpu=" + N(threads) + " ram_mib=" + (ram < 0 ? "nd" : N(ram / 1048576)) + " uptime_h=" + N(uptime));
         }
 
-        private static string Problem(long code)
+        internal static string Problem(long code)
         {
             switch (code)
             {
@@ -296,10 +305,67 @@ namespace KernAid.Portable
             string state = failed > 0 || reboot == true || disabled == true ? "warning" :
                 !history || !disabled.HasValue || !reboot.HasValue ? "unknown" : "info";
             return new Evidence("updates", state, (reboot == true ? "Riavvio richiesto. " : "") +
-                (history ? ok + " installazioni riuscite, " + failed + " tentativi falliti nel campione." : "Cronologia non disponibile."),
+                (history ? ok + (ok==1 ? " installazione riuscita, " : " installazioni riuscite, ") +
+                    failed + (failed==1 ? " tentativo fallito" : " tentativi falliti") + " nel campione." : "Cronologia non disponibile."),
                 lines.ToString(), "reboot=" + (reboot.HasValue ? Flag(reboot.Value) : "nd") +
                 " disabled=" + (disabled.HasValue ? Flag(disabled.Value) : "nd") + " history=" + Flag(history) +
                 " complete=" + Flag(complete) + " days=30 success=" + (history ? N(ok) : "nd") + " failed=" + (history ? N(failed) : "nd"));
+        }
+
+        [DllImport("wscapi.dll",ExactSpelling=true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int WscGetSecurityProviderHealth(uint providers,out int health);
+
+        private static Evidence Antivirus()
+        {
+            const uint AntivirusCategory=4;
+            int status=-1,health=-1;
+            try {status=WscGetSecurityProviderHealth(AntivirusCategory,out health);}
+            catch(DllNotFoundException) {}
+            catch(EntryPointNotFoundException) {}
+            return AntivirusStatus(status,health,ClamScanner.Available);
+        }
+
+        internal static string AntivirusSummary(int health)
+        {
+            switch(health) {
+                case 0: return "Windows non segnala problemi con la protezione antivirus.";
+                case 1: return "Il Centro sicurezza di Windows non monitora la protezione antivirus.";
+                case 2: return "Windows segnala un problema con la protezione antivirus.";
+                case 3: return "Windows indica che la protezione antivirus è sospesa.";
+                default: return "Stato antivirus non disponibile dal Centro sicurezza di Windows.";
+            }
+        }
+
+        internal static Evidence AntivirusStatus(int status,int health,bool bundle)
+        {
+            // WSC returns S_FALSE with POOR if its service is down. Only
+            // S_OK reports a category state. The portable scanner is a
+            // separate, on-demand tool and its files imply no coverage.
+            if(status!=0 || health<0 || health>3)health=-1;
+            string summary=AntivirusSummary(health);
+            return new Evidence("antivirus",health==0?"ok":health>=2?"warning":"info",summary,
+                summary+"\r\nÈ uno stato complessivo. Non identifica il prodotto e non prova l’assenza di minacce.\r\n"+
+                (bundle ? "Rilevati i file di ClamAV nella cartella Antivirus. Motore e firme si controllano all’avvio della scansione." :
+                    "File di ClamAV non rilevati nella cartella Antivirus di KernAid.")+
+                "\r\nClamAV esegue scansioni su richiesta. Questa lettura non ha avviato una scansione.",
+                "health="+N(health)+" clam_bundle="+Flag(bundle)+" complete="+Flag(health==0 || health>=2));
+        }
+
+        // Recreate the projection from its numeric fields, including when
+        // reading a case archive. Never use free-form text as evidence.
+        internal static Evidence AntivirusReading(CaseFile c)
+        {
+            var e=c.Find("antivirus");
+            if(e==null || !e.Usable)return null;
+            var expected=AntivirusStatus(0,c.Count("antivirus","health"),c.Count("antivirus","clam_bundle")==1);
+            return e.Status==expected.Status && e.SafeFacts==expected.SafeFacts ? expected : null;
+        }
+
+        internal static string EventSummary(int critical,int errors)
+        {
+            return critical+(critical==1?" evento critico":" eventi critici")+" e "+
+                errors+(errors==1?" errore":" errori")+" nel campione di 7 giorni.";
         }
 
         private static Evidence Events()
@@ -333,7 +399,7 @@ namespace KernAid.Portable
             lines.AppendLine("Un evento Kernel-Power 41 indica un arresto imprevisto. La causa richiede ulteriori verifiche.");
             string state = critical + power + whea > 0 ? "warning" : !complete ? "unknown" : errors > 0 ? "info" : "ok";
             return new Evidence("events", state, read == 0 ? "Registri non disponibili." :
-                critical + " eventi critici e " + errors + " errori nel campione di 7 giorni.", lines.ToString(),
+                EventSummary(critical,errors)+(complete ? "" : " Lettura parziale."), lines.ToString(),
                 "days=7 logs=" + N(read) + " complete=" + Flag(complete) + " critical=" + N(critical) + " errors=" +
                 N(errors) + " unexpected_power=" + N(power) + " whea=" + N(whea) + " app_errors=" + N(crashes));
         }
@@ -348,6 +414,7 @@ namespace KernAid.Portable
 
         private static Evidence Network()
         {
+            string identity=null;
             int total = 0, active = 0, addressed = 0, gateways = 0, dns = 0, configured = 0, unknown = 0;
             var lines = new StringBuilder();
             foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
@@ -355,6 +422,10 @@ namespace KernAid.Portable
                 if (nic.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
                 if (total >= 128) { unknown++; break; }
                 total++;
+                Guid adapter;
+                if(total==1 && Guid.TryParse(nic.Id,out adapter) && adapter!=Guid.Empty)
+                    using(var sha=System.Security.Cryptography.SHA256.Create())
+                        identity=BitConverter.ToString(sha.ComputeHash(adapter.ToByteArray())).Replace("-","").ToLowerInvariant();
                 lines.Append(Local(nic.Description) + "  ·  " + nic.NetworkInterfaceType + "  ·  ");
                 if (nic.OperationalStatus != OperationalStatus.Up) { lines.AppendLine("non attiva"); continue; }
                 active++;
@@ -381,7 +452,9 @@ namespace KernAid.Portable
             return new Evidence("network", configured > 0 ? "info" : unknown > 0 ? "unknown" : "warning",
                 active + " interfacce attive, " + configured + " con indirizzo, gateway e DNS.", lines.ToString(),
                 "interfaces=" + N(total) + " up=" + N(active) + " addressed=" + N(addressed) + " gateway=" + N(gateways) +
-                " dns=" + N(dns) + " configured=" + N(configured) + " unknown=" + N(unknown));
+                " dns=" + N(dns) + " configured=" + N(configured) + " unknown=" + N(unknown)) {
+                    LocalState=total==1 && unknown==0 ? identity : null
+                };
         }
 
         private static Evidence Storage()
@@ -409,33 +482,6 @@ namespace KernAid.Portable
                 " system_free_mib=" + (systemFree < 0 ? "nd" : N(systemFree / 1048576)) + " system_free_pct=" + N(percent));
         }
 
-        [DllImport("kernel32.dll")]
-        private static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
-
-        private static Evidence Performance()
-        {
-            long i, k, u, i2, k2, u2, cpu = -1, total = -1, free = -1;
-            if (GetSystemTimes(out i, out k, out u))
-            {
-                Thread.Sleep(750);
-                if (GetSystemTimes(out i2, out k2, out u2))
-                {
-                    long elapsed = k2 - k + u2 - u, idle = i2 - i;
-                    if (elapsed > 0 && idle >= 0 && idle <= elapsed) cpu = (long)Math.Round(100.0 * (elapsed - idle) / elapsed);
-                }
-            }
-            Query("SELECT TotalVisibleMemorySize, FreePhysicalMemory FROM Win32_OperatingSystem", 1, row => {
-                total = Number(row["TotalVisibleMemorySize"]);
-                free = Number(row["FreePhysicalMemory"]);
-            });
-            long memory = total > 0 && free >= 0 && free <= total ? (long)Math.Round(100.0 * (total - free) / total) : -1;
-            string summary = "CPU " + (cpu < 0 ? "n.d." : N(cpu) + "%") + "  ·  RAM in uso " + (memory < 0 ? "n.d." : N(memory) + "%");
-            return new Evidence("performance", cpu >= 90 || memory >= 90 ? "warning" : cpu < 0 || memory < 0 ? "unknown" : "info",
-                summary, summary + "\r\nRAM disponibile  " + Size(checked(free * 1024)) + " su " + Size(checked(total * 1024)) +
-                "\r\nCampione CPU di circa 750 ms. Ripeti il controllo durante il rallentamento. Una singola lettura alta può essere transitoria.",
-                "sample_ms=750 cpu_pct=" + N(cpu) + " ram_used_pct=" + N(memory));
-        }
-
         private static string ServiceState(ManagementBaseObject row)
         {
             string mode = row["StartMode"] as string, state = row["State"] as string;
@@ -443,25 +489,124 @@ namespace KernAid.Portable
                 (mode == "Auto" ? "automatico" : mode == "Manual" ? "manuale" : mode == "Disabled" ? "disabilitato" : Local(mode));
         }
 
+        // A stopped automatic service may be idle, intentionally stopped,
+        // disabled or in a shared host. Only a documented failure can trigger
+        // an automatic review. SCM revalidates the full snapshot in the broker.
+        internal static bool FailedService(string state,string mode,string kind,object exitCode,object detail)
+        {
+            return mode=="Auto" && FailureCode(state,kind,exitCode,detail);
+        }
+
+        static bool FailureCode(string state,string kind,object exitCode,object detail)
+        {
+            if(state!="Stopped" || kind!="Own Process" || !(exitCode is uint))return false;
+            uint exit=(uint)exitCode;
+            return exit==1067 || exit==1053 || exit==1068 || (exit==1066 && detail is uint && (uint)detail!=0);
+        }
+
+        // The fixed query tests the local provider only. It never requests
+        // filenames, paths, document contents, or a search string from chat.
+        // This worker runs after a confirmed start, with its own deadline.
+        static uint SearchPid()
+        {
+            uint result=0;
+            bool complete=Query("SELECT State, ProcessId FROM Win32_Service WHERE Name='WSearch'",1,row=>{
+                if((string)row["State"]=="Running" && row["ProcessId"] is uint)result=(uint)row["ProcessId"];
+            });
+            return complete?result:0;
+        }
+        static Evidence IndexQuery()
+        {
+            for(int i=0;i<3;i++) {
+                uint pid=SearchPid();
+                if(pid==0)break;
+                try {
+                    using(var db=new System.Data.OleDb.OleDbConnection(
+                        "Provider=Search.CollatorDSO.1;Extended Properties='Application=Windows';"))
+                    using(var query=new System.Data.OleDb.OleDbCommand("SELECT TOP 1 System.Size FROM SYSTEMINDEX",db)) {
+                        db.Open();
+                        using(var rows=query.ExecuteReader(System.Data.CommandBehavior.SingleRow)){
+                            rows.Read(); // an empty response is also a valid query
+                        }
+                    }
+                    if(SearchPid()!=pid)break;
+                    return new Evidence("index_query","ok","Il catalogo locale risponde.",
+                        "Interrogazione di sola lettura riuscita. Non verifica la presenza del file cercato.","responded=1");
+                } catch(System.Data.OleDb.OleDbException) {
+                    if(i<2)System.Threading.Thread.Sleep(1250);
+                }
+            }
+            return Evidence.Missing("index_query","Risposta del catalogo non confermata.");
+        }
+
+        internal sealed class ServiceReading
+        {
+            internal string Running="nd",Failed="nd",Exit="nd",Detail="nd";
+            internal string CleanStop="nd";
+            bool seen;
+            internal void Observe(ServiceTarget target,string state,string mode,string kind,object pid,object exitCode,object detail)
+            {
+                if(seen)throw new InvalidDataException();
+                seen=true;
+                if(!(pid is uint) || (state=="Running" ? (uint)pid==0 : state!="Stopped" || (uint)pid!=0))return;
+                Exit=exitCode is uint?N((uint)exitCode):"nd";
+                Detail=detail is uint?N((uint)detail):"nd";
+                bool failed=FailedService(state,mode,kind,exitCode,detail);
+                if((target.Key=="wsearch" || target.Key=="audiosrv" || target==ServiceTarget.Print) && Exit!="nd" && Detail!="nd")
+                    CleanStop=Flag(state=="Stopped" && mode=="Auto" && kind=="Own Process" && Exit=="0" && Detail=="0");
+#if KERNAID_CHAT_TRIAL
+                if(target==ServiceTarget.Trial) {
+                    if(mode!="Manual" || kind!="Own Process" || Exit=="nd" || Detail=="nd")return;
+                    failed=FailureCode(state,kind,exitCode,detail) && Exit=="1066" && Detail=="7101";
+                    if(!failed && (Exit!="0" || Detail!="0"))return;
+                }
+#endif
+                Running=Flag(state=="Running");
+                Failed=Flag(failed);
+            }
+        }
+
         private static Evidence Services()
         {
             var lines = new StringBuilder();
             int count = 0, running = 0, stoppedAuto = 0, disabled = 0;
-            Query("SELECT Name, DisplayName, State, StartMode FROM Win32_Service WHERE Name='EventLog' OR Name='Winmgmt' OR " +
-                "Name='RpcSs' OR Name='PlugPlay' OR Name='Dhcp' OR Name='Dnscache' OR Name='WlanSvc' OR Name='wuauserv' OR " +
-                "Name='BITS' OR Name='CryptSvc' OR Name='VSS' OR Name='TrustedInstaller'", 12, row => {
+            var targets=ServiceTarget.All.Concat(new[]{ServiceTarget.Print}).ToArray();
+            var readings=targets.ToDictionary(t=>t,t=>new ServiceReading());
+            var names=new[]{"EventLog","Winmgmt","RpcSs","PlugPlay","Dhcp","Dnscache","WlanSvc","wuauserv",
+                "BITS","CryptSvc","VSS","TrustedInstaller"}.Concat(targets.Select(t=>t.Name)).ToArray();
+            string filter=String.Join(" OR ",names.Select(name=>"Name='"+name+"'"));
+            bool complete=Query("SELECT Name, DisplayName, State, StartMode, ServiceType, ProcessId, ExitCode, ServiceSpecificExitCode FROM Win32_Service WHERE "+
+                filter, names.Length, row => {
                 count++;
                 string mode = row["StartMode"] as string, state = row["State"] as string;
+                string name=row["Name"] as string;
+                var target=targets.SingleOrDefault(t=>String.Equals(t.Name,name,StringComparison.OrdinalIgnoreCase));
+                string reason="";
+                if(target!=null) {
+                    var reading=readings[target];
+                    reading.Observe(target,state,mode,row["ServiceType"] as string,row["ProcessId"],row["ExitCode"],row["ServiceSpecificExitCode"]);
+                    if(state=="Stopped")reason="  ·  Codice Windows "+reading.Exit+(reading.Exit=="1066"?" / "+reading.Detail:"");
+                }
                 if (state == "Running") running++;
                 if (mode == "Disabled") disabled++;
                 if (mode == "Auto" && state == "Stopped") stoppedAuto++;
-                lines.AppendLine(Local(row["DisplayName"]) + " (" + Local(row["Name"]) + ")  ·  " + ServiceState(row));
+                lines.AppendLine(Local(row["DisplayName"]) + " (" + Local(row["Name"]) + ")  ·  " + ServiceState(row)+reason);
             });
+            if(!complete)return Evidence.Missing("services","Elenco dei servizi incompleto.");
             lines.AppendLine("I servizi manuali o avviati su richiesta possono essere fermi durante il normale funzionamento.");
             lines.AppendLine("Automatici fermi  " + stoppedAuto + "  ·  Disabilitati  " + disabled);
-            return new Evidence("services", stoppedAuto > 0 ? "warning" : count == 0 ? "unknown" : "info",
+            string facts=" spooler_clean="+readings[ServiceTarget.Print].CleanStop+
+                String.Concat(targets.Select(t=>" "+t.Key+"_running="+readings[t].Running))+
+                String.Concat(targets.Select(t=>" "+t.Key+"_failed="+readings[t].Failed))+
+                " wsearch_clean="+readings[targets.Single(t=>t.Key=="wsearch")].CleanStop+
+                " audiosrv_clean="+readings[targets.Single(t=>t.Key=="audiosrv")].CleanStop;
+#if KERNAID_CHAT_TRIAL
+            var trial=readings[ServiceTarget.Trial];
+            facts+=" trial_exit="+trial.Exit+" trial_detail="+trial.Detail;
+#endif
+            return new Evidence("services", stoppedAuto > 0 || readings.Values.Any(r=>r.Failed=="1") ? "warning" : count == 0 ? "unknown" : "info",
                 running + " in esecuzione su " + count + " servizi di sistema rilevati.", lines.ToString(),
-                "selected=" + N(count) + " running=" + N(running) + " disabled=" + N(disabled) + " auto_stopped=" + N(stoppedAuto));
+                "selected=" + N(count) + " running=" + N(running) + " disabled=" + N(disabled) + " auto_stopped=" + N(stoppedAuto)+facts);
         }
     }
 }

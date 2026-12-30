@@ -1,29 +1,13 @@
 # Rescue Linux repair v1
 
-Status: **implemented, off-default private candidate; unavailable through the
-product site/Release Channel, unqualified and not promoted**. The last
-documented terminal exact-image run passed BIOS/UEFI boot and apply in QEMU,
-but failed the UEFI post-commit rollback gate. A later requalification run is
-tracked separately and creates no qualification claim until its complete
-terminal evidence is reviewed. The default/stable image remains diagnosis-only.
-This document describes the gated candidate implementation, not a claim that a
-shipping image can repair a customer filesystem.
+The Linux filesystem repair candidate is disabled by default and remains
+unqualified for production. The UEFI rollback test failed at
+`repair-rollback-service-ready`. The restart reconciliation test was skipped.
+Keep both gates open until independently verified on the same image.
 
-The separately gated crypttab action that reuses this transaction engine is
-documented in [Rescue crypttab repair v1](rescue-crypttab-repair-v1.md).
-
-The last documented terminal candidate was built from
-[`64db3bcf4050df01e96e1b55e08750b6957df801`](https://github.com/0xfunboy/KernAid/commit/64db3bcf4050df01e96e1b55e08750b6957df801)
-by [repair run 33306646523, attempt 1](https://github.com/0xfunboy/KernAid/actions/runs/33306646523).
-That run is terminal failure: the formal candidate ISO publish step was
-skipped, while a one-day Actions forensics artifact retained ISO and checksum
-only for CI investigation. Nothing was promoted to the product site or Release
-Channel. Requalification [run 33334118587](https://github.com/0xfunboy/KernAid/actions/runs/33334118587)
-is separate; this document intentionally makes no claim about its outcome
-until its terminal evidence is reviewed. The current immutable
-`0.1.0-internal.6` stable Rescue release comes from commit
-[`5db47001fad2a3814d90837bcdcea545b2da0fa9`](https://github.com/0xfunboy/KernAid/commit/5db47001fad2a3814d90837bcdcea545b2da0fa9),
-was built with repair disabled and remains diagnosis-only.
+The [crypttab candidate](rescue-crypttab-repair-v1.md) shares this transaction
+engine. The Windows boot repairs in [Rescue RC8](../RESCUE_AI_RC8.md)
+use a separate implementation and qualification procedure.
 
 ## First supported action
 
@@ -38,24 +22,6 @@ mounts, swap, bind and network entries, optional `nofail`/`noauto` entries and
 other filesystem types or every mount point outside that data-only allowlist.
 Provider output cannot
 select the entry, path, command or replacement bytes.
-
-## Exact-image evidence
-
-Run `33306646523` built and checksum-verified one private image, then passed
-ordinary QEMU boot smoke under BIOS and UEFI. The same run passed
-`linux.fstab.disable-missing-uuid.v1` apply under both BIOS and UEFI on
-disposable direct-leaf ext4 fixtures with a distinct LUKS2/ext4 Vault. It
-verified the exact expected-after bytes, terminal `committed`, unchanged
-unrelated sentinel and immutable ISO prefix.
-
-The next gate, UEFI post-commit rollback, failed at the fixed sanitized marker
-`repair-rollback-service-ready`. The subsequent restart-reconciliation gate was
-skipped. Because the workflow failed, its formal ISO publish step was skipped;
-only a temporary Actions forensics artifact retained ISO and checksum. There is
-no promoted product download or release digest to trust. The successful
-boot/apply steps do not qualify rollback, restart reconciliation, injected
-faults, automatic restore, process interruption, destructive power loss,
-physical media/hardware/firmware, Secure Boot, customer data or production use.
 
 ## Trust boundaries
 

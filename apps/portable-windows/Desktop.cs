@@ -18,7 +18,8 @@ using Microsoft.Win32;
 [assembly:System.Reflection.AssemblyTitle("KernAid Agent")]
 [assembly:System.Reflection.AssemblyProduct("KernAid")]
 [assembly:System.Reflection.AssemblyCompany("0xfunboy")]
-[assembly:System.Reflection.AssemblyVersion("0.2.0.0")]
+[assembly:System.Reflection.AssemblyVersion("0.3.0.0")]
+[assembly:System.Reflection.AssemblyFileVersion("0.3.0.91")]
 
 namespace KernAid.Portable
 {
@@ -36,7 +37,7 @@ namespace KernAid.Portable
         Button Btn(string name) { return Find<Button>(name); }
         TextBlock Text(string name) {return Find<TextBlock>(name);}
         TextBox Prompt {get {return Find<TextBox>("Prompt");}}
-        static SolidColorBrush Ink(string hex) {return (SolidColorBrush)new BrushConverter().ConvertFromString(hex);}
+        static SolidColorBrush Ink(string hex) {return Theme.Ink(hex);}
         static TextBlock Label(string s, double sz=14,string color="#19354C",bool bold=false)
         {
             return new TextBlock { Text=s, TextWrapping=TextWrapping.Wrap, FontSize=sz, Foreground=Ink(color),
@@ -67,8 +68,14 @@ namespace KernAid.Portable
                 if(args.Length==0) MessageBox.Show("Apri KernAid con un account standard o senza elevazione. Soltanto la manutenzione richiede privilegi amministrativi.","KernAid");
                 return 2;
             }
-            if(args.Length>0) return Workers.Child(args);
+            if(args.Length==1 && args[0]=="--image-code")return OcrReader.Child();
+            bool portable=args.Length==1 && args[0]=="--portable-profile";
+            if(args.Length>0 && !portable) return Workers.Child(args);
             try {
+                if(portable) {
+                    if(!Console.IsInputRedirected)return 2;
+                    using(var input=Console.OpenStandardInput())Model.ReadPortableProfile(input);
+                }
                 var app = new Application();
                 var desk=new Desktop();
                 return app.Run(desk.MainWindow);
@@ -82,136 +89,224 @@ namespace KernAid.Portable
         {
             using (var stream=typeof(Desktop).Assembly.GetManifestResourceStream("Window.xaml"))
                 MainWindow=(Window)XamlReader.Load(stream);
+            Theme.Attach(MainWindow,appearance);
+            Find<RadioButton>(MaintenanceLink.Included?"Auto":"Diagnose").IsChecked=true;
             MainWindow.Width=Math.Min(MainWindow.Width,SystemParameters.WorkArea.Width-8);
             MainWindow.Height=Math.Min(MainWindow.Height,SystemParameters.WorkArea.Height-8);
             MainWindow.MinWidth=Math.Min(890,SystemParameters.WorkArea.Width-8);
             MainWindow.MinHeight=Math.Min(608,SystemParameters.WorkArea.Height-8);
             MainWindow.Closing+=delegate{closing=true;if(active!=null)active.Cancel();manual=null;};
             MainWindow.ContentRendered+=delegate{ Prompt.Focus(); };
-            AddChoice("drivers","\uE950","Verifica driver e dispositivi","Controlla problemi e offerte disponibili","Verifica i driver e i dispositivi di questo PC. Ci sono aggiornamenti pertinenti?");
-            AddChoice("network","\uE701","Problemi di rete","Controlla schede, gateway e DNS","Verifica la connessione di rete e il Wi-Fi su questo PC.");
-            AddChoice("crashes","\uE7BA","Blocchi e riavvii","Analizza gli eventi degli ultimi 7 giorni","Cerca le possibili cause di blocchi e riavvii improvvisi.");
-            AddChoice("updates","\uE895","Windows Update","Verifica errori e riavvii in sospeso","Perché Windows Update non si completa?");
-            AddChoice("performance","\uE9D9",null,null,"Il computer è lento. Individua le risorse sotto pressione.");
-            AddChoice("storage","\uEDA2",null,null,"Controlla lo spazio su disco e gli eventi recenti.");
-            AddChoice("generic","\uE9D2",null,null,"Esegui un controllo generale e indica le priorità.");
+            AddChoice("drivers","\uE950","Controlla i driver presenti e cerca aggiornamenti pertinenti.");
+            AddChoice("network","\uE701","La rete non funziona. Controlla la connessione e il Wi-Fi.");
+            AddChoice("crashes","\uE7BA","Cerca le possibili cause di blocchi e riavvii improvvisi.");
+            AddChoice("updates","\uE895","Perché Windows Update non si completa?");
+            AddChoice("protection","\uE83D","Controlla lo stato della protezione e le opzioni di scansione con ClamAV.");
+            AddChoice("performance","\uE9D9","Ottimizza il PC. Misura il carico e individua la causa dei rallentamenti.");
+            AddChoice("storage","\uEDA2","Controlla lo spazio su disco e gli eventi recenti.");
+            AddChoice("generic","\uE9D2","Esegui un controllo generale e indica le priorità.");
+            AddExample("\uE9D9","PC lento","CPU, memoria e processi","Il PC è lento. Trova la causa dei rallentamenti.");
+            AddExample("\uE701","Rete e Wi-Fi","Connessione, IP e DNS","Non riesco a navigare. Verifica la connessione.");
+            AddExample("\uE950","Driver e dispositivi","Errori e compatibilità","Controlla le periferiche e individua i driver mancanti.");
+            AddExample("\uE749","Non stampa","Coda e servizi Windows","La stampante non stampa. Controlla la coda e lo spooler.");
+            AddExample("\uE7BA","Blocchi e riavvii","Eventi e stabilità","Il PC si riavvia da solo. Cerca la causa nei registri.");
+            AddExample("\uE74E","Backup dati","File o esportazioni","Prima salva i dati che selezionerò sulla chiavetta.",true);
+            foreach(var name in new[]{"Diagnose","Assist","Auto"})Find<RadioButton>(name).Checked+=delegate{ModeChanged();};
+            Find<CheckBox>("Media").Checked+=delegate{ModeChanged();};
+            Find<CheckBox>("Media").Unchecked+=delegate{if(active==null)ModeChanged();};
             Btn("New").Click+=delegate { Reset(); };
-            Btn("Profile").Click+=delegate { Profile(); };
+            Btn("Profile").Click+=delegate { Preferences(0); };
+            Btn("Privacy").Click+=delegate { Preferences(1); };
             if(MaintenanceLink.Included) {
                 Btn("Maintenance").Visibility=Visibility.Visible;
-                Btn("Maintenance").Click+=delegate {MaintenanceLink.Open(MainWindow);};
+                Btn("Maintenance").Click+=delegate {OpenMaintenance();};
+#if !KERNAID_DIAGNOSIS_ONLY
+                var quarantine=ControlButton("",OpenQuarantine,"Nav");
+                var row=new StackPanel {Orientation=Orientation.Horizontal};
+                row.Children.Add(Icon("\uE72E","#A6C8D6",16));
+                row.Children.Add(Label("Quarantena",14,"#D7E6F1"));
+                quarantine.Content=row;
+                System.Windows.Automation.AutomationProperties.SetName(quarantine,"Quarantena");
+                var menu=Find<StackPanel>("Menu");
+                menu.Children.Insert(menu.Children.IndexOf(Btn("Maintenance"))+1,quarantine);
+#endif
             }
             Btn("Guides").Click+=delegate { Library(); };
-            Btn("Export").Click+=delegate { Export(); };
+            Btn("Export").Click+=delegate { Export(false); };
+            Btn("Customer").Click+=delegate { Export(true); };
+            Btn("Resume").Click+=delegate { ResumePractice(); };
+            Btn("Archive").Click+=delegate { SavePractice(); };
+            Btn("Practice").Click+=delegate { Overview(); };
+            Btn("Findings").Click+=delegate { ShowFindings(); };
+            Btn("Screenshot").Click+=delegate { ImageCode(); };
             Btn("Send").Click+=delegate { Submit(); };
-            Prompt.TextChanged+=delegate{Text("Hint").Visibility=Prompt.Text.Length==0?Visibility.Visible:Visibility.Collapsed;};
-            Prompt.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Enter && Keyboard.Modifiers==ModifierKeys.None){e.Handled=true; if(active==null)Submit();}};
-            Find<CheckBox>("AI").Checked+=delegate{
-                if (!Ready) { Profile(); if(!Ready) Find<CheckBox>("AI").IsChecked=false; }
+            Prompt.TextChanged+=delegate{ DraftChanged(); };
+            Btn("InsertSuggestion").Click+=delegate { AcceptSuggestion(); };
+            Prompt.PreviewKeyDown+=(s,e)=>{
+                if(e.Handled || Keyboard.Modifiers!=ModifierKeys.None)return;
+                if(e.Key==Key.Tab || e.Key==Key.Escape)e.Handled=SuggestionKey(e.Key);
+                else if(e.Key==Key.Enter){e.Handled=true; if(!e.IsRepeat && active==null)Submit();}
             };
-            SetProfile();
+            ConfigureSharing();
+#if KERNAID_CHAT_TRIAL
+            ApplyAccess(Sharing.Local,false,false,true);
+            MainWindow.Title="KernAid-LAB   ·   "+TrialChat.Name;
+            foreach(var name in new[]{"Web","AI"}) {
+                Find<CheckBox>(name).IsChecked=false;
+                Find<CheckBox>(name).IsEnabled=false;
+            }
+            Btn("Profile").IsEnabled=false;
+            Btn("Privacy").IsEnabled=false;
+            Text("ProfileLabel").Text="Prova locale";
+            Text("ProfileDetail").Text=TrialChat.Name;
+#endif
+            SetReportButtons(false);
+            ModeChanged();
         }
         bool Ready { get { return !String.IsNullOrEmpty(manual) || Model.Configured(); } }
-        void SetProfile()
-        {
-            Find<CheckBox>("AI").IsChecked=Ready;
-            Text("ProfileLabel").Text=Ready ? "Gemrouter" : "Diagnosi locale";
-            Text("ProfileDetail").Text=!Ready ? "Configura AI" : String.IsNullOrEmpty(manual) ? "Profilo privato" : "Profilo in memoria";
-            Find<System.Windows.Shapes.Ellipse>("Light").Fill=Ink(Ready?"#61E7CB":"#95ACBD");
-        }
 
-        void AddChoice(string topic,string glyph,string title,string hint,string question)
+        void AddChoice(string topic,string glyph,string question)
         {
             Action go=()=>{ if (active==null) Begin(question,false,true); };
             var b=ControlButton("",go,"Nav");
             var row=new StackPanel { Orientation=Orientation.Horizontal };
             row.Children.Add(Icon(glyph,"#A6C8D6",16));
-            row.Children.Add(Label(Triage.Labels[topic],14,"#D7E6F1"));
+            row.Children.Add(Label(topic=="protection"?"Antivirus":Triage.Labels[topic],14,"#D7E6F1"));
             b.Content=row;
             Find<StackPanel>("Shortcuts").Children.Add(b);
-            if(title==null)return;
-            var card=ControlButton("",go);
-            card.Padding=new Thickness(17,17,14,17);card.Margin=new Thickness(6);
+        }
+
+        // Build an editable order without launching collectors or granting a
+        // permission. Only remove a line if the operator has not changed it.
+        void AddExample(string glyph,string title,string detail,string example,bool first=false)
+        {
+            Func<string[]> lines=()=>Prompt.Text.Split(new[]{"\r\n","\r","\n"},StringSplitOptions.None);
+            var card=ControlButton("",()=>{
+                if(active!=null)return;
+                var existing=lines().ToList();
+                string text;
+                if(existing.Remove(example))text=String.Join(Environment.NewLine,existing);
+                else if(Prompt.Text=="")text=example;
+                else text=first ? example+Environment.NewLine+Prompt.Text : Prompt.Text+Environment.NewLine+example;
+                if(text.Length>Prompt.MaxLength) {
+                    MessageBox.Show(MainWindow,"Accorcia la richiesta prima di aggiungere un’altra voce.","KernAid");return;
+                }
+                Prompt.Text=text;
+                Prompt.CaretIndex=first ? Math.Min(example.Length,text.Length) : text.Length;
+                Prompt.Focus();
+            });
             card.HorizontalContentAlignment=HorizontalAlignment.Stretch;
-            var p=new DockPanel();
-            var icon=Icon(glyph,"#0C8278",21); DockPanel.SetDock(icon,Dock.Left); p.Children.Add(icon);
-            var pair=new StackPanel();
-            pair.Children.Add(Label(title,15,"#19334B",true));
-            var sub=Label(hint,13,"#5A7285");sub.Margin=new Thickness(0,4,0,0);pair.Children.Add(sub);
-            p.Children.Add(pair);card.Content=p;
+            card.Padding=new Thickness(12,10,12,11);card.Margin=new Thickness(4);
+            var body=new StackPanel();
+            var head=new DockPanel();
+            var sign=Icon("\uE710","#507083",12);
+            sign.Margin=new Thickness(5,0,0,0);
+            DockPanel.SetDock(sign,Dock.Right);head.Children.Add(sign);
+            var icon=Icon(glyph,"#086F67",16);icon.Margin=new Thickness(0,0,9,0);
+            head.Children.Add(icon);
+            head.Children.Add(Label(title,14,"#19334B",true));
+            body.Children.Add(head);
+            var note=Label(detail,13,"#506C81");
+            note.Margin=new Thickness(0,5,0,0);body.Children.Add(note);
+            card.Content=body;
+            System.Windows.Automation.AutomationProperties.SetName(card,"Aggiungi · "+title);
+            Prompt.TextChanged+=delegate {
+                bool selected=lines().Contains(example);
+                sign.Text=selected?"\uE73E":"\uE710";
+                sign.Foreground=Ink(selected?"#056352":"#507083");
+                card.Background=Ink(selected?"#DDF6F0":"#FFFFFF");
+                card.BorderBrush=Ink(selected?"#269F92":"#D8E3EB");
+                System.Windows.Automation.AutomationProperties.SetName(card,(selected?"Rimuovi · ":"Aggiungi · ")+title);
+            };
             Find<UniformGrid>("Cards").Children.Add(card);
         }
 
         void Submit()
         {
             if (active!=null) {active.Cancel(); Text("State").Text="Interruzione in corso…";return;}
-            if (String.IsNullOrWhiteSpace(Prompt.Text)) {Prompt.Focus();return;}
-            Begin(Prompt.Text.Trim(),false,false);
+            if (String.IsNullOrWhiteSpace(Prompt.Text)) {
+                if(MediaSelected)Prompt.Text="Salva i dati su USB.";
+                else {Prompt.Focus();return;}
+            }
+            if(!SubmitSuggestion())Begin(Prompt.Text.Trim(),false,false);
         }
+        async void ImageCode()
+        {
+            if(active!=null)return;
+            var open=new OpenFileDialog {Title="Cerca codici sul PC · nessun invio della foto · limite 6 MiB",Filter="Immagini (*.png, *.jpg, *.jpeg)|*.png;*.jpg;*.jpeg",CheckFileExists=true};
+            if(open.ShowDialog(MainWindow)!=true)return;
+            var cts=active=new CancellationTokenSource();
+            var token=cts.Token;
+            string path=open.FileName;
+            Text("State").Text="Cerco codici KB e 0x nell’immagine sul PC…";Wait(true);
+            try {
+                var codes=await Task.Run(()=>ScreenshotCodes.Read(path,token),token);
+                if(closing || token.IsCancellationRequested)return;
+                if(codes.Length==0){MessageBox.Show(MainWindow,"Nessun codice KB o 0x riconosciuto. Puoi digitarlo nella domanda.","KernAid");return;}
+                DockPanel p;
+                var dialog=Dialog("Verifica il codice sull’originale",335,out p);
+                Top(p,Label("Verrà aggiunto alla domanda solo il codice scelto. L’immagine e il testo completo restano fuori dalla chat."));
+                var pick=new ComboBox {ItemsSource=codes,SelectedIndex=0,Padding=new Thickness(9)};
+                Top(p,pick);
+                var bottom=Bottom(p);
+                var close=ControlButton("Annulla",()=>dialog.Close());close.IsCancel=true;bottom.Children.Add(close);
+                bottom.Children.Add(ControlButton("Inserisci nella domanda",()=>{dialog.DialogResult=true;},"Primary"));
+                if(dialog.ShowDialog()==true && pick.SelectedIndex>=0) {
+                    string value=(Prompt.Text+" "+codes[pick.SelectedIndex]).Trim();
+                    if(value.Length>Prompt.MaxLength)MessageBox.Show(MainWindow,"Accorcia la domanda prima di aggiungere il codice.","KernAid");
+                    else { Prompt.Text=value; Prompt.CaretIndex=value.Length; }
+                }
+            } catch(OperationCanceledException) {
+            } catch {
+                if(!closing && !token.IsCancellationRequested)MessageBox.Show(MainWindow,"Immagine non leggibile o riconoscimento locale non disponibile. Inserisci il codice nella domanda.","KernAid");
+            } finally {active=null;cts.Dispose();if(!closing)Wait(false);}
+        }
+
         void Reset()
         {
             if (active!=null) return;
             Log.Children.Clear(); Log.Visibility=Visibility.Collapsed;
             Find<StackPanel>("Welcome").Visibility=Visibility.Visible;
-            Last=null; cases.Clear(); turns.Clear(); Btn("Export").IsEnabled=false;
-            Text("Section").Text="Nuova diagnosi"; Prompt.Clear(); Prompt.Focus();
+            Last=null; cases.Clear(); turns.Clear(); ClearOrder(); Wait(false);
+            Text("Section").Text="Nuovo lavoro"; Prompt.Clear(); Prompt.Focus();
+        }
+        void SetReportButtons(bool enabled)
+        {
+            foreach(var name in new[]{"Archive","Export","Customer"}) {
+                Btn(name).IsEnabled=enabled;
+                Btn(name).Visibility=Last==null?Visibility.Collapsed:Visibility.Visible;
+            }
         }
         void Wait(bool busy)
         {
-            foreach(string k in new[]{"Menu","New","Profile","AI","Web","Prompt","Cards"}) Find<UIElement>(k).IsEnabled=!busy;
+            if(busy)ResetSuggestion();
+            foreach(string k in new[]{"Menu","New","Profile","Privacy","AI","Web","Plan","Prompt","Cards","Modes","Media"}) Find<UIElement>(k).IsEnabled=!busy;
+            if(!busy)RefreshAccess();
+#if KERNAID_CHAT_TRIAL
+            foreach(string k in new[]{"Profile","Privacy","AI","Web","Media"})Find<UIElement>(k).IsEnabled=false;
+#endif
             foreach(string k in new[]{"Busy","State"}) Find<UIElement>(k).Visibility=busy?Visibility.Visible:Visibility.Collapsed;
-            Btn("Export").IsEnabled=!busy && Last!=null;
-            Text("SendText").Text=busy?"Ferma":"Analizza";
+            SetReportButtons(!busy && Last!=null);
+            Btn("Practice").IsEnabled=!busy;
+            Btn("Findings").Visibility=!busy && currentWork.Count>0 ? Visibility.Visible : Visibility.Collapsed;
+            UpdatePhase(busy);
+            Btn("Practice").Content=Last==null ? "Apri pratica" : "Pratica · "+Last.CaseId.Substring(0,6).ToUpperInvariant();
+            Text("SendText").Text=busy?"Ferma":SendLabel;
             Text("Arrow").Text=busy?"\uE71A":"\uE74A";
             Btn("Send").Background=Ink(busy?"#973D38":"#08786F");
             if (!busy) Prompt.Focus();
         }
         void EndScroll() {Find<ScrollViewer>("Scroll").ScrollToEnd();}
-        void UI(Action a) { if(!closing && !MainWindow.Dispatcher.HasShutdownStarted) MainWindow.Dispatcher.Invoke(()=>{if(!closing)a();}); }
-
-        async void Begin(string question, bool online, bool shortcut, CaseFile origin=null)
+        internal void ShowReply(FrameworkElement reply)
         {
-            if(active!=null || closing)return;
-            var previous=origin ?? (shortcut ? null : Last);
-            if(online && MessageBox.Show(MainWindow,"Windows contatterà il servizio Windows Update configurato su questo PC per cercare driver compatibili. Il servizio può aggiornare i dati locali della ricerca. KernAid non scaricherà né installerà pacchetti.\n\nAvviare la ricerca?","Ricerca driver online",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
-            var cts=active=new CancellationTokenSource();
-            var token=cts.Token;
-            var agent=new Agent { Web=Find<CheckBox>("Web").IsChecked==true, Online=online };
-            if(Find<CheckBox>("AI").IsChecked==true && Ready) {
-                agent.Ask=(s,t)=>Model.Complete(s,manual,t);
-                agent.Approve=s=>{bool ok=false;UI(()=>{ if(!token.IsCancellationRequested)ok=Consent(s); });return ok;};
-            }
-            if (!shortcut && Prompt.Text.Trim()==question) Prompt.Clear();
-            Find<StackPanel>("Welcome").Visibility=Visibility.Collapsed;
-            Log.Visibility=Visibility.Visible;
-            var group=new StackPanel { Margin=new Thickness(0,12,0,16) };
-            turns.Add(group);Log.Children.Add(group);
-            if(turns.Count>10){ Log.Children.Remove(turns[0]); turns.RemoveAt(0); }
-            var bubble=Label(question,16,"#173E46",true);
-            group.Children.Add(new Border { Background=Ink("#DAF4EF"),CornerRadius=new CornerRadius(14,14,2,14),
-                HorizontalAlignment=HorizontalAlignment.Right,MaxWidth=620,Padding=new Thickness(16,12,16,12),Child=bubble });
-            var heading=Label("CONTROLLI   /   " + DateTime.Now.ToString("HH:mm"),11,"#547184",true);
-            heading.Margin=new Thickness(2,17,0,6);group.Children.Add(heading);
-            Text("Section").Text=Triage.Labels[Triage.Topic(question,previous==null?"":previous.Topic)];
-            Text("State").Text="Preparo i controlli…"; Wait(true); EndScroll();
-            agent.Progress=s=>UI(()=>{ Text("State").Text=s; Text("State").ToolTip=s; });
-            agent.Collected=(e,ms,m)=>UI(()=>{group.Children.Add(ResultRow(e,ms,m));EndScroll();});
-            try {
-                var report=await Task.Run(()=>agent.Run(question,previous,token),token);
-                if (closing)return;
-                token.ThrowIfCancellationRequested();
-                Last=report; cases.Add(report);
-                if (cases.Count>10) cases.RemoveAt(0);
-                AddReply(group,report);
-            } catch(OperationCanceledException) {
-                if(!closing)group.Children.Add(Label("Analisi interrotta. I risultati parziali restano consultabili.",14,"#934923",true));
-            } catch {
-                if(!closing)group.Children.Add(Label("Analisi incompleta. Nessuna conclusione disponibile. Riprova in modalità locale.",14,"#934923",true));
-            } finally {
-                active=null; cts.Dispose();
-                if(!closing) { Wait(false); EndScroll(); }
-            }
+            var scroll=Find<ScrollViewer>("Scroll");
+            // Removing the progress bar changes the viewport. Anchor to the start
+            // of the reply after layout so a long answer doesn't open at its footer.
+            scroll.UpdateLayout();
+            double top=reply.TranslatePoint(new Point(),(UIElement)scroll.Content).Y;
+            scroll.ScrollToVerticalOffset(Math.Max(0,top-4));
         }
+        void UI(Action a) { if(!closing && !MainWindow.Dispatcher.HasShutdownStarted) MainWindow.Dispatcher.Invoke(()=>{if(!closing)a();}); }
 
         Button ResultRow(Evidence e,long ms,bool model)
         {
@@ -226,22 +321,46 @@ namespace KernAid.Portable
             var title=Label(Workers.Titles[e.Id],14,"#1C3954",true);
             title.Width=205;p.Children.Add(title);
             p.Children.Add(Label(e.Summary,13,"#496373"));
-            b.Content=p; b.ToolTip="Apri dettagli raccolti sul PC";return b;
+            b.Content=p;
+            // Rows move while collectors finish. A tooltip can stay on top of
+            // the next view even after the row has scrolled out of sight.
+            System.Windows.Automation.AutomationProperties.SetName(b,"Apri dettagli · "+Workers.Titles[e.Id]+" · "+e.Summary);
+            return b;
         }
 
-        void AddReply(Panel parent, CaseFile report)
+        internal Border AddReply(Panel parent, CaseFile report)
         {
             var content=new StackPanel();
-            var h=Label(report.Consulted?"Gemrouter  ·  Parere AI da verificare":"KernAid  ·  Analisi locale",15,"#086F67",true);
+            var h=Label(TopicTitle(report)+"   /   "+OriginLabel(report),15,"#086F67",true);
             h.Margin=new Thickness(0,0,0,8);content.Children.Add(h);
+            string lead=report.Outcome;
+            if(!report.Archived && !report.Superseded && report.Receipt=="" && report.ExecutionLog=="" &&
+                !report.Verified && !report.MediaWarning && !String.IsNullOrEmpty(report.Question)) {
+                var brief=NextAction.For(report,false,false).Summary;
+                if(!String.IsNullOrEmpty(brief))lead=brief;
+            }
+            var outcome=Label(lead,15,report.Verified ? "#086F67" : "#173E46",true);
+            if(lead.Length>0) {
+                var pane=new Border {Child=outcome,Padding=new Thickness(12,9,12,9),Margin=new Thickness(0,0,0,10),
+                    Background=Ink(report.Verified ? "#DAF4EF" : "#EDF4FA"),CornerRadius=new CornerRadius(8)};
+                content.Children.Add(pane);
+            }
+            if(report.Requests.Count>0) {
+                var last=report.Requests.Last();
+                string served=last.ServedModel.Length>0 ? last.ServedModel : "modello non comunicato";
+                string status=last.Status>0 ? "HTTP "+last.Status : "senza risposta HTTP";
+                var info=Label("Ultima richiesta · "+status+"  ·  "+served+"  ·  "+last.ElapsedMs+" ms",12,"#506576");
+                info.Margin=new Thickness(0,0,0,10); content.Children.Add(info);
+            }
             if(!String.IsNullOrEmpty(report.Notice)) {
                 var warn=Label(report.Notice,14,"#9B4D14",true);warn.Margin=new Thickness(0,0,0,10);content.Children.Add(warn);
             }
-            var answer=new TextBox { IsReadOnly=true,TextWrapping=TextWrapping.Wrap,Text=report.Reply,
-                Padding=new Thickness(0),BorderThickness=new Thickness(0), Background=Brushes.Transparent,
-                FontSize=15,Foreground=Ink("#203C51"),Cursor=Cursors.IBeam, IsUndoEnabled=false };
-            TextBlock.SetLineHeight(answer,22);
-            content.Children.Add(answer);
+            var body=report.Reply??"";
+            if(!report.Consulted && !String.IsNullOrEmpty(report.Outcome) &&
+                (body==report.Outcome || body.StartsWith(report.Outcome+"\n",StringComparison.Ordinal) ||
+                 body.StartsWith(report.Outcome+"\r\n",StringComparison.Ordinal)))
+                body=body.Substring(report.Outcome.Length).TrimStart('\r','\n');
+            if(body.Length>0)content.Children.Add(ReplyBody(body));
             string matches=Triage.Matches(report);
             if(matches.Length>0) {
                 var match=Label(matches,14,"#145B65");
@@ -251,12 +370,10 @@ namespace KernAid.Portable
                 var diff=Label("Confronto con il controllo precedente\n"+report.Difference,14,"#176760");
                 diff.Margin=new Thickness(0,12,0,0);content.Children.Add(diff);
             }
-            bool canReview=MaintenanceLink.Included && !Triage.Advisory(report.Topic) &&
-                (report.Topic=="drivers" || report.Find("services")!=null);
-            if(canReview) {
-                string hint=report.Topic=="drivers" ?
-                    "In Manutenzione scegli Windows Update o Pacchetto INF. Il controllo verifica la singola periferica e prepara il backup del driver OEM. Senza un driver esportabile non è possibile procedere." :
-                    "In Manutenzione scegli Servizi per verificare se un servizio automatico arrestato per errore può essere riavviato in sicurezza.";
+            bool canReviewDrivers=report.Mode==WorkMode.Assisted && !report.Archived && !report.Superseded && MaintenanceLink.Included && report.Topic=="drivers" &&
+                (report.Find("driver_online")==null || Triage.CompleteOffers(report,true)>0);
+            if(canReviewDrivers) {
+                const string hint="In Manutenzione scegli Windows Update o Pacchetto INF. Il controllo verifica la singola periferica e prepara il backup del driver OEM. Senza un driver esportabile non è possibile procedere.";
                 var note=Label("Solo su Windows di prova   ·   "+hint,14,"#7F4B1A");
                 note.TextWrapping=TextWrapping.Wrap;
                 note.Margin=new Thickness(0,12,0,0);content.Children.Add(note);
@@ -266,20 +383,34 @@ namespace KernAid.Portable
                 var b=ControlButton(title,()=>{if(active==null)run();});b.Margin=new Thickness(0,3,7,3);b.FontSize=13;
                 b.Padding=new Thickness(11,7,11,7);actions.Children.Add(b);
             };
-            if(report.Topic=="drivers") {
-                add("Cerca driver online",()=>Begin(report.Question,true,false,report));
-                add("Gestione dispositivi",()=>OpenPanel("devices"));
-                add("Windows Update",()=>OpenPanel("updates"));
-            } else if(!Triage.Advisory(report.Topic)) {
-                add("Apri strumenti Windows",()=>OpenPanel(report.Topic));
+            if(report.Plan.Length>0)add("Piano e verifiche",()=>ReadOnly("Pratica · "+TopicTitle(report),PlanDetails(report),null));
+            if(CanConfirm(report))add("Ho riprovato e il problema è risolto",()=>{
+                if(ConfirmFunction(report))outcome.Text="Prova funzionale confermata dal tecnico.";
+            });
+            if(report.Topic=="drivers" && !report.Archived && report.Mode!=WorkMode.Diagnosis) {
+                if(!LocalOnly)add("Cerca driver online",()=>Begin(report.Question,true,false,report));
+                add("Gestione dispositivi",()=>{if(Mode!=WorkMode.Diagnosis)OpenPanel("devices");});
+                add("Windows Update",()=>{if(Mode!=WorkMode.Diagnosis)OpenPanel("updates");});
+            } else if(!report.SystemIntegrity && !report.Archived && report.Mode!=WorkMode.Diagnosis && !Triage.Advisory(report.Topic)) {
+                add("Apri strumenti Windows",()=>{if(Mode!=WorkMode.Diagnosis)OpenPanel(report.Topic);});
             }
-            if(!Triage.Advisory(report.Topic)) add("Ripeti e confronta",()=>Begin(report.Question,report.Find("driver_online")!=null,false,report));
-            if(canReview)
-                add("Manutenzione",()=>MaintenanceLink.Open(MainWindow));
+            if(!Triage.Advisory(report.Topic)) add(WorkOrder.RepeatCaption,()=>Begin(report.Question,!LocalOnly && Mode!=WorkMode.Diagnosis && !report.Archived && report.Find("driver_online")!=null,false,report));
+            if(canReviewDrivers)
+                add("Manutenzione",()=>OpenMaintenance(report));
+            if(report.Mode==WorkMode.Diagnosis && !report.Archived)
+                add("Rapporto tecnico",()=>Export(false));
+            var guide=report.Find("knowledge");
+            if(guide!=null && guide.Usable) add("Guida al caso",()=>Details(guide));
             if(report.Citations.Length>0) add("Dati citati",()=>ReadOnly("Riferimenti della risposta",String.Join("\n",report.Citations),null));
+            if(report.Requests.Count>0) add("Richieste AI",()=>ReadOnly("GemRouter · dati tecnici",
+                "Modello richiesto · "+Model.Name+"\nOgni fase può essere servita da un modello diverso. HTTP 0 indica assenza di risposta.\n\n"+
+                (report.Validation.Count==0 ? "" : "Risposte scartate dal controllo locale\n"+String.Join("\n",report.Validation)+"\n\n")+
+                String.Join("\n\n",report.Requests.Select(t=>t.ToString())),null));
             content.Children.Add(actions);
-            parent.Children.Add(new Border{Background=Brushes.White,CornerRadius=new CornerRadius(12),Padding=new Thickness(19,15,19,15),
-                Margin=new Thickness(0,13,0,0),BorderBrush=Ink("#D7E4EA"),BorderThickness=new Thickness(1),Child=content});
+            var reply=new Border{Background=Ink("#FFFFFF"),CornerRadius=new CornerRadius(12),Padding=new Thickness(19,15,19,15),
+                Margin=new Thickness(0,13,0,0),BorderBrush=Ink("#D7E4EA"),BorderThickness=new Thickness(1),Child=content};
+            parent.Children.Add(reply);
+            return reply;
         }
     }
 }

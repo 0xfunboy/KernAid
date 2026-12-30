@@ -1,6 +1,6 @@
-//! Optional graphical frontend. Same read-only collectors, stable device
-//! identity, selection allowlist and fixed assistant transport as the VT.
+//! Graphical frontend. The local offline workspace is isolated from chat.
 mod canvas;
+mod desk;
 mod input;
 mod view;
 
@@ -22,6 +22,9 @@ use std::{
 enum Page {
     Home,
     Storage,
+    Volumes,
+    Windows,
+    Confirm,
     Assistant,
     Review,
     Credential,
@@ -33,11 +36,20 @@ enum Page {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
     Open(Page),
+    Offline(desk::Intent),
+    SelectVolume(usize),
+    StartOffline(desk::Task),
+    ConfirmOffline,
+    CancelOffline,
+    StopOffline,
+    ConsultOffline,
+    ReturnOffline,
     Refresh,
     Renew,
     Check(usize),
     Scroll(i32),
     Preview,
+    Local,
     Approve,
     SendKey,
     Console,
@@ -73,11 +85,18 @@ struct Question {
     symptom: String,
 }
 
+impl Question {
+    fn local(&self) -> assistant::Advice {
+        assistant::local(&self.summary, &self.prior, &self.symptom, &self.available)
+    }
+}
+
 enum Update {
     Scan(Option<Snapshot>),
+    Offline(desk::Task, crate::offline::Report),
     Check(usize, &'static str, &'static str),
     Changed,
-    Answer(Result<assistant::Advice, &'static str>),
+    Answer(assistant::Advice, Option<&'static str>),
 }
 
 struct Work {
@@ -100,6 +119,9 @@ struct App {
     allow_click_after: Instant,
     key: String,
     reply: Option<assistant::Advice>,
+    desk: desk::Desk,
+    offline_context: Option<String>,
+    followup: Option<desk::Followup>,
     net: (&'static str, &'static str),
     work: Option<Work>,
     stuck: Option<JoinHandle<Update>>,
@@ -125,6 +147,9 @@ impl App {
             allow_click_after: Instant::now(),
             key: String::new(),
             reply: None,
+            desk: desk::Desk::default(),
+            offline_context: None,
+            followup: None,
             net: network::current(),
             work: None,
             stuck: None,
@@ -164,6 +189,14 @@ impl App {
     }
 
     fn open(&mut self, page: Page) {
+        if self.page == Page::Reply
+            || !matches!(
+                page,
+                Page::Assistant | Page::Review | Page::Credential | Page::Reply
+            )
+        {
+            self.followup = None;
+        }
         self.focus = None;
         self.page = page;
         self.offset = 0;
@@ -171,6 +204,12 @@ impl App {
         self.notice.clear();
         self.error = false;
         self.key = String::new();
+        if !matches!(page, Page::Assistant | Page::Review | Page::Credential) {
+            self.offline_context = None;
+        }
+        if !matches!(page, Page::Volumes | Page::Windows | Page::Confirm) {
+            self.desk = desk::Desk::default();
+        }
         if !matches!(page, Page::Review | Page::Credential) {
             self.question = None;
         }
@@ -186,12 +225,17 @@ impl App {
     }
 
     fn refresh(&mut self) {
+        let resume = (self.page == Page::Volumes).then_some(self.desk.intent);
         if self.stuck.as_ref().is_some_and(|t| !t.is_finished()) {
             self.warn("Controllo precedente ancora in corso. Riprova tra poco.");
             return;
         }
         self.stuck = None;
         self.clear_scan();
+        if let Some(intent) = resume {
+            self.open(Page::Volumes);
+            self.desk.intent = intent;
+        }
         self.start("Rilevamento dischi e lettura SMART…", SCAN_LIMIT, || {
             Update::Scan(Snapshot::collect())
         });
@@ -223,8 +267,8 @@ impl App {
     }
 
     fn preview(&mut self) {
-        if !assistant::ready() {
-            self.warn("Collega il cavo Ethernet. Con F4 puoi controllare la rete.");
+        if let Err(error) = assistant::validate_symptom(self.draft.trim()) {
+            self.warn(error);
             return;
         }
         let m = &self.machine;
@@ -234,18 +278,49 @@ impl App {
         );
         let (summary, available) = match &self.snapshot {
             Some(s) => evidence(&system, &s.lines, &s.choices, &self.results),
-            None => (
-                format!("{system}Inventario dei dischi non disponibile.\n"),
-                vec![],
+            None => evidence(
+                &system,
+                &["Inventario dei dischi non disponibile.".into()],
+                &[],
+                &self.results,
             ),
         };
+        let summary = if let Some(extra) = &self.offline_context {
+            let focus = self
+                .followup
+                .as_ref()
+                .map_or("", |link| link.focus(&self.draft));
+            format!("{}{focus}{extra}\n{summary}", assistant::OFFLINE)
+        } else {
+            summary
+        };
+        if summary.lines().any(|s| s == crate::triage::STOP) {
+            if let Some(followup) = self.followup.as_mut() {
+                followup.next = None;
+            }
+        }
         self.question = Some(Question {
             summary,
             available,
             prior: self.prior.clone(),
             symptom: self.draft.trim().to_owned(),
         });
-        self.open(Page::Review);
+        if self.net.0 == "ready" && assistant::ready() {
+            self.open(Page::Review);
+        } else {
+            self.local_reply();
+        }
+    }
+
+    fn local_reply(&mut self) {
+        if let Some(q) = self.question.take() {
+            self.open(Page::Assistant);
+            self.start(
+                "Controlli locali in sola lettura…",
+                Duration::from_secs(10),
+                move || Update::Answer(q.local(), None),
+            );
+        }
     }
 
     fn send(&mut self) {
@@ -256,8 +331,8 @@ impl App {
         let disks = self.snapshot.as_ref().map(|s| s.disks.clone());
         self.open(Page::Assistant);
         self.start(
-            "Analisi AI in corso. Può richiedere fino a due minuti…",
-            Duration::from_secs(132),
+            "Scelta degli strumenti, misure e verifica AI…",
+            Duration::from_secs(175),
             move || {
                 // A late or changed disk probe cannot authorize a later send.
                 if let Some(disks) = disks {
@@ -268,22 +343,28 @@ impl App {
                         return Update::Changed;
                     }
                 }
-                Update::Answer(assistant::ask(
+                match assistant::ask(
                     &q.summary,
                     &q.prior,
                     &q.symptom,
                     &q.available,
                     key.as_deref(),
-                ))
+                ) {
+                    Ok((reply, error)) => Update::Answer(reply, error),
+                    Err(error) => Update::Answer(q.local(), Some(error)),
+                }
             },
         );
     }
 
     fn complete(&mut self) -> bool {
+        self.desk.poll();
         let Some(work) = self.work.as_ref() else {
             return false;
         };
-        if !work.thread.is_finished() && Instant::now() < work.deadline {
+        // Never detach an offline worker. Even a cancelled reader may still
+        // need to release its private mount before the next operation.
+        if !work.thread.is_finished() && (self.desk.busy() || Instant::now() < work.deadline) {
             return false;
         }
         let Some(work) = self.work.take() else {
@@ -296,7 +377,19 @@ impl App {
             return true;
         }
         match work.thread.join() {
-            Ok(Update::Scan(Some(s))) => self.snapshot = Some(s),
+            Ok(Update::Scan(Some(s))) => {
+                self.snapshot = Some(s);
+                if self.page == Page::Volumes {
+                    self.open_volumes(self.desk.intent);
+                }
+            }
+            Ok(Update::Offline(task, report)) => self.offline_result(task, report),
+            Err(_) if self.desk.busy() => {
+                self.clear_scan();
+                self.warn(
+                    "Operazione interrotta. Verifica lo stato del volume e del backup con F5.",
+                );
+            }
             Ok(Update::Scan(None)) | Err(_) => {
                 self.clear_scan();
                 self.warn("Inventario non verificato. Riprova con R.");
@@ -315,21 +408,34 @@ impl App {
                     mark(&format!("KERNAID_CORE_CHECK fs={} state={code}", sel.fs));
                 }
             }
-            Ok(Update::Answer(Ok(reply))) => {
-                self.prior = std::mem::take(&mut self.draft);
+            Ok(Update::Answer(reply, error)) => {
+                let remote = reply.remote;
                 self.reply = Some(reply);
                 self.open(Page::Reply);
-                mark("KERNAID_AI_ANSWER_OK");
-            }
-            Ok(Update::Answer(Err(err))) => {
-                self.warn(err);
-                mark("KERNAID_AI_UNAVAILABLE");
+                if let Some(error) = error {
+                    self.warn(error);
+                    mark("KERNAID_AI_UNAVAILABLE");
+                } else if remote {
+                    self.prior = std::mem::take(&mut self.draft);
+                    mark("KERNAID_AI_ANSWER_OK");
+                } else {
+                    mark("KERNAID_LOCAL_GUIDE");
+                }
+                if let Some(next) = self.followup.as_ref().and_then(|f| f.next) {
+                    mark(&format!("KERNAID_OFFLINE_CHAT_PLAN action={}", next.id()));
+                }
             }
         }
         true
     }
 
     fn act(&mut self, a: Action) -> Option<u8> {
+        if self.desk.busy() {
+            if a == Action::StopOffline {
+                self.desk.stop();
+            }
+            return None;
+        }
         if a == Action::Console {
             return Some(22);
         }
@@ -338,6 +444,16 @@ impl App {
         }
         match a {
             Action::Open(page) => self.open(page),
+            Action::Offline(intent) => self.open_volumes(intent),
+            Action::SelectVolume(i) if self.page == Page::Volumes => self.choose_volume(i),
+            Action::StartOffline(task) if self.page == Page::Windows => self.read_offline(task),
+            Action::StartOffline(task) if self.page == Page::Reply => {
+                self.return_offline(Some(task))
+            }
+            Action::ReturnOffline if self.page == Page::Reply => self.return_offline(None),
+            Action::ConsultOffline if self.page == Page::Windows => self.consult_offline(),
+            Action::ConfirmOffline if self.page == Page::Confirm => self.confirm_offline(),
+            Action::CancelOffline if self.page == Page::Confirm => self.cancel_offline(),
             Action::Refresh => self.refresh(),
             Action::Renew => {
                 self.notice = network::refresh().into();
@@ -350,8 +466,10 @@ impl App {
                     .saturating_add_signed(n as isize)
                     .min(self.limit);
                 self.focus = None;
+                self.desk.cursor = None;
             }
             Action::Preview if self.page == Page::Assistant => self.preview(),
+            Action::Local if self.page == Page::Review => self.local_reply(),
             Action::Approve if self.page == Page::Review => {
                 if assistant::has_local_key() {
                     self.send();
@@ -374,6 +492,16 @@ impl App {
     fn event(&mut self, event: Event) -> Option<Action> {
         use Action::*;
         use Page::*;
+        if self.desk.busy() {
+            return match event {
+                Event::Escape if self.desk.can_stop() => Some(StopOffline),
+                Event::Click(x, y) if self.desk.can_stop() => self
+                    .hit((x, y))
+                    .map(|i| self.targets[i].1)
+                    .filter(|a| *a == StopOffline),
+                _ => None,
+            };
+        }
         if event == Event::F(10) {
             return Some(Console);
         }
@@ -383,20 +511,27 @@ impl App {
         let typing = matches!(self.page, Assistant | Credential);
         match event {
             Event::Click(x, y) => self.hit((x, y)).map(|i| self.targets[i].1).filter(|a| {
-                !matches!(a, Approve | Restart | Shutdown)
+                !matches!(a, Approve | Restart | Shutdown | ConfirmOffline)
                     || Instant::now() >= self.allow_click_after
             }),
             Event::Tab if !self.targets.is_empty() => {
+                self.desk.cursor = None;
                 self.focus = Some(self.focus.map_or(0, |i| (i + 1) % self.targets.len()));
                 None
             }
             Event::Enter if self.focus.is_some() => {
                 self.focus.and_then(|i| self.targets.get(i)).map(|t| t.1)
             }
+            Event::Escape if self.page == Confirm => Some(CancelOffline),
+            Event::Escape if self.page == Windows => Some(Offline(self.desk.intent)),
+            Event::Escape if self.page == Volumes && self.desk.intent != desk::Intent::General => {
+                Some(Open(Assistant))
+            }
             Event::Escape | Event::F(1) => Some(Open(Home)),
             Event::F(2) => Some(Open(Storage)),
             Event::F(3) => Some(Open(Assistant)),
             Event::F(4) => Some(Open(Drivers)),
+            Event::F(5) => Some(Offline(desk::Intent::General)),
             Event::F(9) => Some(Open(Power)),
             Event::Key(c) if typing => {
                 self.focus = None;
@@ -406,6 +541,9 @@ impl App {
                         self.key.push(c);
                     }
                 } else if !c.is_control() && self.draft.len() + c.len_utf8() <= 500 {
+                    if let Some(followup) = self.followup.as_mut() {
+                        followup.next = None;
+                    }
                     self.draft.push(c);
                 }
                 None
@@ -414,20 +552,52 @@ impl App {
                 if self.page == Credential {
                     self.key.pop();
                 } else {
+                    if let Some(followup) = self.followup.as_mut() {
+                        followup.next = None;
+                    }
                     self.draft.pop();
                 }
                 None
             }
             Event::Enter => match self.page {
                 Home | Reply => Some(Open(Assistant)),
-                Assistant => Some(Preview),
+                Assistant => Some(self.chat_action()),
                 Credential => Some(SendKey),
+                Volumes => self.desk.cursor.map(SelectVolume),
                 _ => None,
             },
+            Event::Down | Event::Up if self.page == Volumes => {
+                self.volume_cursor(event == Event::Down);
+                None
+            }
+            Event::Key(c @ '1'..='9') if self.page == Volumes => {
+                let i = (c as u8 - b'1') as usize;
+                self.targets
+                    .iter()
+                    .any(|t| t.1 == SelectVolume(i))
+                    .then_some(SelectVolume(i))
+            }
+            Event::Key('r' | 'R') if self.page == Volumes => Some(Refresh),
+            Event::Key('s' | 'S') if self.page == Confirm => Some(ConfirmOffline),
+            Event::Key('g' | 'G') if self.page == Windows && self.desk.summary.is_some() => {
+                Some(ConsultOffline)
+            }
+            Event::Key(c) if self.page == Windows => desk::Task::shortcut(c)
+                .filter(|&task| self.desk.permits(task))
+                .map(StartOffline),
+            Event::Key('w' | 'W') if self.page == Reply && self.followup.is_some() => {
+                Some(ReturnOffline)
+            }
+            Event::Key(c @ ('t' | 'T' | 'p' | 'P')) if self.page == Reply => {
+                desk::Task::shortcut(c)
+                    .filter(|&task| self.followup.as_ref().and_then(|l| l.next) == Some(task))
+                    .map(StartOffline)
+            }
             Event::Up | Event::Left => Some(Scroll(-1)),
             Event::Down | Event::Right => Some(Scroll(1)),
             Event::Scroll(n) => Some(Scroll(n)),
             Event::Key('s' | 'S') if self.page == Review => Some(Approve),
+            Event::Key('l' | 'L') if self.page == Review => Some(Local),
             Event::Key('r' | 'R') if matches!(self.page, Home | Storage) => Some(Refresh),
             Event::Key('d' | 'D') => Some(Open(Drivers)),
             Event::Key('c' | 'C') if self.page == Drivers => Some(Renew),
@@ -473,6 +643,10 @@ impl App {
             Page::Assistant => mark("KERNAID_AI_PREVIEW"),
             Page::Review => mark("KERNAID_AI_CONFIRM"),
             Page::Storage => mark("KERNAID_GUI_STORAGE"),
+            Page::Volumes => mark(&format!(
+                "KERNAID_OFFLINE_TARGETS count={}",
+                self.desk.labels.len()
+            )),
             _ => {}
         }
     }
@@ -537,7 +711,10 @@ pub(super) fn run() -> io::Result<ExitCode> {
         if input.has_keyboard() {
             last_keyboard = Instant::now();
         }
-        if last_keyboard.elapsed() > Duration::from_secs(10) && app.mouse.is_none() {
+        if last_keyboard.elapsed() > Duration::from_secs(10)
+            && app.mouse.is_none()
+            && !app.desk.busy()
+        {
             return Err(io::ErrorKind::NotFound.into());
         }
         if redraw || moved {
@@ -588,6 +765,29 @@ mod tests {
         let cancel = a.event(Event::Escape).expect("cancel");
         a.act(cancel);
         assert!(a.page == Page::Home && a.question.is_none());
+        a.act(Action::Approve);
+        assert!(a.work.is_none());
+    }
+
+    #[test]
+    fn local_review_never_starts_a_transport_or_promotes_private_context() {
+        let mut a = pending();
+        a.draft = "La rete non funziona".into();
+        let local = a.event(Event::Key('l')).expect("local");
+        assert!(local == Action::Local);
+        a.act(local);
+        assert!(a.question.is_none() && a.work.is_some());
+        let start = Instant::now();
+        while !a.complete() && start.elapsed() < Duration::from_secs(12) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(a.page == Page::Reply && a.question.is_none() && a.work.is_none());
+        assert!(
+            a.reply
+                .as_ref()
+                .is_some_and(|r| !r.remote && r.body.contains("Misure della sessione Rescue"))
+        );
+        assert!(a.prior.is_empty() && !a.draft.is_empty());
         a.act(Action::Approve);
         assert!(a.work.is_none());
     }

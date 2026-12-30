@@ -18,7 +18,8 @@ namespace KernAid.Portable
 
         public static int Main(string[] args)
         {
-            foreach (string topic in Topics)
+            Check(Topics.Concat(BenchGuides.Labels.Keys).OrderBy(s=>s).SequenceEqual(Triage.Labels.Keys.OrderBy(s=>s)),"all guides reachable");
+            foreach (string topic in Triage.Labels.Keys)
             {
                 var e = Knowledge.Local(topic);
                 Check(e.Id == "knowledge" && e.Status == "info" && e.Details.Contains("Fonti ufficiali") &&
@@ -70,7 +71,7 @@ namespace KernAid.Portable
                 var result = Knowledge.SelectLinks(parser.Serialize(test), "boot", null);
                 Check(result.Excerpts == "[{\"titolo\":\"Documento\",\"estratto\":\"\"}]", "unsafe external data");
             }
-            Console.WriteLine("PASS 11 local guides, query validation and untrusted result handling");
+            Console.WriteLine("PASS "+Triage.Labels.Count+" local guides, query validation and untrusted result handling");
             if (args.Length != 1 || args[0] != "--live") return 0;
             System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.Tls12;
             foreach (string topic in Topics.Take(9))

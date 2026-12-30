@@ -38,8 +38,9 @@ interpolate input from a provider or observed data into a command.
 
 The public `resident` module is the single fixed path/argument and projection
 normalization contract reused by Desk and the off-default Fleet Resident.
-Process execution remains in those platform adapters and cannot be selected by
-a diagnostic request or work order.
+Process execution remains in those platform adapters. The Desk follow-up
+contract below selects observations by name. No request or work order can
+choose an executable, address, path or argument.
 
 The Desk adapter follows that contract and never forwards raw command output to
 the UI. It also derives a hashed storage identity from the same bounded
@@ -50,9 +51,8 @@ normalized JSON too.
 The launchd collector uses only the documented tabular `launchctl list` output
 in the current user's launchd context. It requires the exact header, decimal PID
 or `-`, a numeric last-exit status or `-` when launchd has no status, and one
-bounded tab-delimited label. A running PID must carry `-`; a stopped job may carry `-`
-or its numeric status. Labels are
-validated but discarded. It never queries or invents system-domain services,
+bounded tab-delimited label. A running job can retain its previous exit status.
+Labels are validated and discarded. It never queries or invents system-domain services,
 signing state, or consecutive-failure counts.
 
 The update projection never invokes `softwareupdate` and never interprets the
@@ -65,6 +65,74 @@ The startup projection invokes only numeric `sysctl -n kern.safeboot`. It does
 not invoke or parse the human-readable `sfltool dumpbtm` output. Login-item and
 background-item states therefore remain explicit limitations with `null`
 counts until a stable read-only schema is qualified.
+
+## Local checks in Desk
+
+The `checks` module requests fixed observations from the Desk adapter after
+the first collection. Missing or ambiguous storage evidence and a failing
+SMART result stop all additional probes. The adapter limits the follow-up
+to six requests, eight process starts, two seconds per command and ten
+seconds overall within the existing 90-second collection budget.
+
+| Trigger | Local checks | Interpretation |
+| --- | --- | --- |
+| Valid storage baseline without a reported failure | `/usr/bin/pmset -g batt` | Power source and level of one internal battery when available |
+| Same baseline | Two `/usr/bin/vm_stat` reads at least a second apart | Difference in swap-out page counts, unavailable on counter reset or page-size change |
+| Missing interface, default route or DNS | Repeat the three fixed network queries | Compare local configuration without contacting an external endpoint |
+| Nonzero last exit codes | Repeat the user launchd query | Compare aggregate counts across both samples |
+| Low APFS space and valid snapshot baseline | Repeat the root snapshot inventory | Compare counts without estimating recoverable space |
+
+Failed or incomplete repeats yield unknown results. The webview only receives
+typed aggregate values for these checks. They remain outside the eight P0
+documents, provider payloads, signed reports and Fleet commands. Only the
+technician sees these supplemental readings. A change between readings
+does not establish that a repair occurred.
+
+### Provider-selected follow-up
+
+Offline mode runs the automatic checks only. When the technician selects
+an available Resident provider and starts a Mac diagnosis, the same
+diagnostic request to OpenAI, Anthropic or Gemini can return a selection
+in `requestedEvidence`. The macOS schema permits an empty list or at most
+three distinct names among `power`, `memory`, `network`, `user-services`
+and `snapshots`. Each selects the corresponding local reading in the table
+above, including a repeat when the initial configuration appeared normal.
+Unknown names, duplicate names, extra arguments and oversized selections
+are rejected together. Only the normalized macOS corpus enables this
+schema. The selected provider receives the same redacted objective,
+deterministic proposal and collector references as before.
+
+The Desk session holds a single-use local ticket for 120 seconds. Before
+running any selected checks, the existing inventory adapter consumes it,
+reads storage again and verifies the original identity. Changed identity,
+expired or replayed tickets, unavailable storage and a SMART failure
+prevent selected probes. A new initial inventory invalidates the previous
+ticket. The follow-up has its own 90-second deadline including the identity
+check, with at most ten seconds for selected probes. Provider adapters
+cannot dispatch probes. The command accepts no model-provided text beyond
+the tool names. The UI shows the second results separately. The report
+may include the requested names but no follow-up values. No additional
+provider request is made. The model cannot infer whether a later check
+succeeded or revised diagnosis is necessary.
+
+Replay tests use synthetic samples on every platform. On a disposable Mac
+with healthy storage, the following opt-in test runs the actual read-only
+checks and fails on missing readings or timeouts.
+
+```sh
+cargo test --locked -p kernaid-desk-shell --bin kernaid-desk-shell resident_macos_local_checks_native_probe -- --ignored
+```
+
+Confirm that the test runner actually executed one test. Record macOS
+version, CPU family and the outcome without hardware identifiers. Compare
+the Desk results on AC and battery where applicable and repeat with the
+test network disconnected. For the provider path, choose a configured
+Resident provider on a test Mac and use a non-identifying problem description.
+Verify that requested names in the report match the second set of UI
+readings, that a discarded or empty selection initiates no repeat and
+that neither the ticket nor the later readings leave the application.
+Record provider and platform without recording prompts or credentials.
+Physical qualification and live provider testing remain pending.
 
 ## Deterministic rules
 

@@ -3,6 +3,8 @@
 #[cfg(all(target_os = "linux", feature = "fixture-repair-lab"))]
 mod fixture_repair_lab;
 #[cfg(any(target_os = "macos", test))]
+mod macos_checks;
+#[cfg(any(target_os = "macos", test))]
 mod macos_resident;
 mod resident_openai;
 mod resident_structured_provider;
@@ -1236,20 +1238,31 @@ fn collect_macos_p0_observations() -> Vec<Observation> {
         .collect()
 }
 
+#[derive(Serialize)]
+struct MacosInventory {
+    observations: Vec<Observation>,
+    checks: Vec<kernaid_macos_pack::checks::Check>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ticket: Option<String>,
+}
+
 #[tauri::command]
-async fn collect_macos_p0_inventory() -> Result<Vec<Observation>, String> {
+async fn collect_macos_p0_inventory(
+    follow_up: Option<serde_json::Value>,
+) -> Result<MacosInventory, String> {
     #[cfg(target_os = "macos")]
     {
-        tauri::async_runtime::spawn_blocking(|| {
-            let started = Instant::now();
-            let observations = collect_macos_p0_observations();
-            if started.elapsed() > macos_resident::P0_WALL_CLOCK_BUDGET {
-                return Err(
-                    "La raccolta macOS ha superato il budget P0 di 90 secondi; nessuna diagnosi è stata formulata."
-                        .to_owned(),
-                );
-            }
-            Ok(observations)
+        tauri::async_runtime::spawn_blocking(move || {
+            macos_checks::ACTIVE.dispatch(
+                follow_up,
+                macos_resident::P0_WALL_CLOCK_BUDGET,
+                collect_macos_p0_observations,
+                || {
+                    let (storage, identity) = collect_macos_storage();
+                    (storage.into_observation(), identity.into_observation())
+                },
+                run_fixed_command,
+            )
         })
         .await
         .map_err(|_| "La raccolta macOS non è stata completata.".to_owned())?
@@ -1257,6 +1270,7 @@ async fn collect_macos_p0_inventory() -> Result<Vec<Observation>, String> {
 
     #[cfg(not(target_os = "macos"))]
     {
+        let _ = follow_up;
         Err("Il corpus macOS è disponibile solo su sistemi macOS.".to_owned())
     }
 }

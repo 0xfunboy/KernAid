@@ -13,6 +13,7 @@ import {
   collectLinuxNormalizedSnapshot,
   collectLocalInventory,
   collectMacosP0Inventory,
+  collectRequestedMacosChecks,
   collectWindowsP0Inventory,
   getResidentOpenAiStatus,
   getResidentStructuredProviderStatus,
@@ -155,6 +156,10 @@ function App() {
   const [markdownReport, setMarkdownReport] = useState<MarkdownReportExport>();
   const [markdownReportError, setMarkdownReportError] = useState(false);
   const [nativeEvidence, setNativeEvidence] = useState<NativeObservation[]>([]);
+  const [macosChecks, setMacosChecks] = useState<string[]>([]);
+  const [requestedMacosChecks, setRequestedMacosChecks] = useState<string[]>(
+    [],
+  );
   const [filesystemHealth, setFilesystemHealth] =
     useState<LinuxFilesystemHealthSnapshot>();
   const [inventoryReady, setInventoryReady] = useState(!hasLocalCollector());
@@ -371,6 +376,8 @@ function App() {
     if (isRescueRuntime())
       rescueProviderBinding.current.clearSessionAndPreparation();
     setEvidence([]);
+    setMacosChecks([]);
+    setRequestedMacosChecks([]);
     setFilesystemHealth(undefined);
     clearRescueOpenAiPreview();
     setProposal(undefined);
@@ -535,12 +542,16 @@ function App() {
     }
     if (!objective.trim() || busy || !driver) return;
     let activeDriver = driver;
+    let verifiedMacosChecks: string[] = [];
+    let completedMacosChecks: string[] = [];
+    let macosTicket: string | undefined;
     setBusy(true);
     invalidateSession();
     try {
       setWorkflow("Observe");
       setStatus("Raccolta evidenze in sola lettura…");
       let currentNativeEvidence: NativeObservation[] = [];
+      let pendingMacosChecks: string[] = [];
       let currentLinuxSnapshot:
         Awaited<ReturnType<typeof collectLinuxNormalizedSnapshot>> | undefined;
       if (hasLocalCollector()) {
@@ -585,9 +596,12 @@ function App() {
                 "Identità storage macOS rapida non disponibile: diagnosi bloccata.",
               );
             setStatus(
-              "Raccolta macOS P0 in parallelo (otto proiezioni native, sola lettura, budget 90 s)…",
+              "Diagnosi macOS e controlli locali in sola lettura (massimo 90 s)…",
             );
-            currentNativeEvidence = await collectMacosP0Inventory();
+            const macos = await collectMacosP0Inventory(
+              providerMode !== "offline",
+            );
+            currentNativeEvidence = macos.observations;
             const diagnosticIdentity = currentNativeEvidence.filter(
               (item) => item.collector === "macos.storage.identity",
             );
@@ -600,6 +614,8 @@ function App() {
               throw new Error(
                 "Il target storage macOS è cambiato durante la raccolta: diagnosi annullata.",
               );
+            pendingMacosChecks = macos.checks;
+            macosTicket = macos.ticket;
           } else currentNativeEvidence = currentIdentity;
         } catch (error) {
           const message = `Inventario locale non disponibile: ${String(error)}`;
@@ -653,6 +669,8 @@ function App() {
       const targetFingerprint = currentNativeEvidence.length
         ? await fingerprintNativeTarget(currentNativeEvidence)
         : `sha256:${"0".repeat(64)}`;
+      verifiedMacosChecks = pendingMacosChecks;
+      setMacosChecks(verifiedMacosChecks);
       setTargetFingerprint(targetFingerprint);
       const session = await activeDriver.startSession({
         mode: isNative() ? "resident" : "rescue",
@@ -708,6 +726,24 @@ function App() {
       }
       if (!diagnosis)
         throw new Error("Il provider non ha restituito una diagnosi valida.");
+      if (
+        providerMode !== "offline" &&
+        macosTicket &&
+        diagnosis.requestedEvidence.length
+      ) {
+        setStatus(
+          "Eseguo sul Mac i controlli in sola lettura scelti dal modello…",
+        );
+        verifiedMacosChecks = [];
+        setMacosChecks([]);
+        completedMacosChecks = await collectRequestedMacosChecks(
+          macosTicket,
+          diagnosis.requestedEvidence,
+        );
+        verifiedMacosChecks = pendingMacosChecks;
+        setMacosChecks(verifiedMacosChecks);
+        setRequestedMacosChecks(completedMacosChecks);
+      }
       setProposal(diagnosis);
       const staged = await activeDriver.stagePlan(session.id, diagnosis);
       setPlan(staged);
@@ -717,6 +753,9 @@ function App() {
       setStatus("Diagnosi completata. Nessuna modifica eseguita.");
     } catch (error) {
       invalidateSession();
+      // Local readings survive a provider failure only after both identity checks.
+      setMacosChecks(verifiedMacosChecks);
+      setRequestedMacosChecks(completedMacosChecks);
       await refreshSecureRuntimeAfterFailure();
       setStatus(error instanceof Error ? error.message : "Errore inatteso");
     } finally {
@@ -1680,6 +1719,10 @@ function App() {
             PC. Il testo libero può comunque contenere nomi o altri dati
             personali: non inserirli; questa versione non offre ancora
             un’anteprima del contesto.
+            {nativeEvidence.some(
+              (item) => item.collector === "macos.storage.identity",
+            ) &&
+              " Il modello può richiedere fino a tre controlli locali su alimentazione, memoria, rete, servizi utente e istantanee. Gli esiti restano sul Mac."}
           </p>
         )}
         {!isRescueRuntime() && (
@@ -1713,6 +1756,27 @@ function App() {
                     : "Diagnostica"}
             </button>
           </>
+        )}
+        {macosChecks.length > 0 && (
+          <section aria-label="Controlli locali macOS">
+            <strong>Controlli locali macOS</strong>
+            <ul>
+              {macosChecks.map((message) => (
+                <li key={message}>{message}</li>
+              ))}
+            </ul>
+            {requestedMacosChecks.length > 0 && (
+              <>
+                <strong>Controlli scelti dal modello dopo la diagnosi</strong>
+                <ul>
+                  {requestedMacosChecks.map((message) => (
+                    <li key={message}>{message}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+            <small>Esiti locali, esclusi dal contesto AI e dal report.</small>
+          </section>
         )}
         {plan &&
           workflow !== "Verify" &&

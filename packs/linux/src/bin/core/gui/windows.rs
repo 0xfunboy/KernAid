@@ -1,0 +1,386 @@
+//! Offline operations on one human-selected NTFS or EFI target. Keep the device label
+//! fixed above the scroll region, including on the local approval page.
+use super::*;
+
+pub(super) fn volumes(c: &mut Canvas, app: &mut App, r: Rect) {
+    let Rect(x, y, w, h) = r;
+    let left = x + 21;
+    panel(c, r);
+    c.text(left, y + 23, 19, true, INK, "Scegli il volume");
+    button(
+        c,
+        app,
+        Rect(x + w - 159, y + 15, 140, 35),
+        Action::Refresh,
+        "Aggiorna   R",
+        false,
+    );
+    let text = match app.desk.intent {
+        Intent::General => "NTFS per Windows e ClamAV. EFI per Boot Manager e BCD.",
+        Intent::Antivirus => "Antivirus · Scegli la partizione NTFS da controllare con ClamAV.",
+        Intent::Diagnose => "Scelto il volume, avvio la diagnosi in sola lettura.",
+        Intent::Repair => "Controllo Windows Update e hosts sul volume NTFS che scegli.",
+        Intent::Restore => "Recupero · Scegli il volume NTFS con il backup di hosts.",
+        Intent::Boot => "EFI per Boot Manager e BCD. NTFS per winload.efi.",
+        Intent::Bcd => {
+            "Scegli la partizione EFI di Windows per controllare il BCD in sola lettura."
+        }
+        Intent::RestoreBcd => "Scegli la partizione EFI su cui hai ricostruito il BCD.",
+        Intent::RestoreBoot => {
+            "Recupero · Scegli la partizione su cui è stato eseguito l’intervento."
+        }
+    };
+    c.text(left, y + 64, 15, false, MUTED, text);
+    let pitch = 54;
+    let visible = ((h - 158) / pitch).max(1) as usize;
+    let total = app.desk.labels.len();
+    app.limit = total.saturating_sub(visible);
+    app.offset = app.offset.min(app.limit);
+    if app.limit > 0 {
+        arrows(c, app, x + w - 176, y + 17, visible as i32);
+    }
+    if total == 0 {
+        let top = y + (h - 107) / 2;
+        c.rect(Rect(left, top, w - 42, 105), 10, BG);
+        icon(c, left + 19, top + 19, Icon::Disk, MUTED);
+        c.text(
+            left + 50,
+            top + 21,
+            16,
+            true,
+            INK,
+            if app.work.is_some() {
+                "Ricerca dei volumi…"
+            } else {
+                "Nessuna partizione NTFS o EFI disponibile"
+            },
+        );
+        if app.work.is_none() {
+            c.text(
+                left + 20,
+                top + 61,
+                14,
+                false,
+                MUTED,
+                "Controlla i dischi e premi R. I volumi BitLocker bloccati restano cifrati.",
+            );
+        }
+    }
+    for i in app.offset..(app.offset + visible).min(total) {
+        let box_y = y + 102 + pitch * (i - app.offset) as i32;
+        let area = Rect(left, box_y, w - 42, pitch - 7);
+        let hot = target(c, app, area, Action::SelectVolume(i));
+        let cursor = app.desk.cursor == Some(i);
+        c.rect(area, 8, if hot || cursor { PALE } else { BG });
+        if cursor {
+            c.rect(Rect(left, box_y + 7, 4, pitch - 21), 2, TEAL);
+        }
+        if i < 9 {
+            c.rect(Rect(left + 11, box_y + 9, 29, 29), 7, WHITE);
+            c.text(left + 20, box_y + 16, 14, true, TEAL, &(i + 1).to_string());
+        } else {
+            icon(c, left + 15, box_y + 13, Icon::Disk, TEAL);
+        }
+        let label = c.fit(&app.desk.labels[i], 15, true, w - 216);
+        c.text(left + 54, box_y + 16, 15, true, INK, &label);
+        c.text(x + w - 119, box_y + 17, 14, true, TEAL, "Scegli");
+        icon(c, x + w - 62, box_y + 13, Icon::Arrow, TEAL);
+    }
+    c.rect(Rect(left, y + h - 54, w - 42, 1), 0, EDGE);
+    c.text(
+        left,
+        y + h - 35,
+        13,
+        false,
+        MUTED,
+        "Nessun dato inviato. Scegliere un volume non lo modifica.",
+    );
+}
+
+fn volume(c: &mut Canvas, app: &mut App, r: Rect) {
+    let Rect(x, y, w, h) = r;
+    c.rect(r, 11, SIDE);
+    icon(c, x + 18, y + h / 2 - 10, Icon::Disk, MINT);
+    let label = c.fit(app.desk.label(), 16, true, w - 250);
+    c.text(x + 54, y + h / 2 - 8, 16, true, WHITE, &label);
+    if app.desk.busy() {
+        let seconds = app
+            .work
+            .as_ref()
+            .map(|work| work.started.elapsed().as_secs())
+            .unwrap_or_default();
+        let clock = format!(
+            "{:02}:{:02}:{:02}",
+            seconds / 3600,
+            (seconds / 60) % 60,
+            seconds % 60
+        );
+        let len = c.measure(&clock, 15, true);
+        c.text(x + w - 20 - len, y + h / 2 - 7, 15, true, MINT, &clock);
+    } else if app.page == Page::Confirm {
+        c.text(
+            x + w - 154,
+            y + h / 2 - 6,
+            13,
+            true,
+            0xffd5a4,
+            "Solo laboratorio",
+        );
+    } else {
+        button(
+            c,
+            app,
+            Rect(x + w - 179, y + (h - 34) / 2, 164, 34),
+            Action::Offline(app.desk.intent),
+            "Cambia volume",
+            false,
+        );
+    }
+}
+
+// Never fit or elide approval text. Keep the controls at the bottom, away
+// from report content even at the 800×540 minimum framebuffer resolution.
+fn lines(c: &mut Canvas, app: &mut App, r: Rect, title: &str, content: &str, review: bool) {
+    let Rect(x, y, w, h) = r;
+    panel(c, r);
+    c.text(
+        x + 20,
+        y + 18,
+        18,
+        true,
+        if review { WARN } else { INK },
+        title,
+    );
+    c.rect(Rect(x + 20, y + 51, w - 40, 1), 0, EDGE);
+    let rows = c.wrap(content, 15, w - 47);
+    let visible = ((h - 72) / 22).max(1) as usize;
+    app.limit = rows.len().saturating_sub(visible);
+    app.offset = app.offset.min(app.limit);
+    let consult = !review && app.desk.summary.is_some();
+    if consult {
+        button(
+            c,
+            app,
+            Rect(x + w - 158, y + 9, 138, 34),
+            Action::ConsultOffline,
+            if app.net.0 == "ready" {
+                "Chiedi all’AI   G"
+            } else {
+                "Prepara chat   G"
+            },
+            false,
+        );
+    }
+    if app.limit > 0 {
+        arrows(
+            c,
+            app,
+            x + w - if consult { 169 } else { 20 },
+            y + 10,
+            visible as i32,
+        );
+    }
+    for (i, line) in rows.iter().skip(app.offset).take(visible).enumerate() {
+        c.text(x + 21, y + 65 + i as i32 * 22, 15, false, INK, line);
+    }
+}
+
+fn running(c: &mut Canvas, app: &mut App, r: Rect, task: Task) {
+    let Rect(x, y, w, h) = r;
+    panel(c, r);
+    c.text(x + 21, y + 23, 18, true, INK, task.title());
+    let width = w - 42;
+    let left = x + 21;
+    let p = app
+        .work
+        .as_ref()
+        .map(|work| work.started.elapsed().as_millis())
+        .unwrap_or_default();
+    let at = (p / 6 % (2 * width as u128)) as i32;
+    let at = if at > width { 2 * width - at } else { at };
+    c.rect(Rect(left, y + 65, width, 6), 3, PALE);
+    c.rect(Rect(left + at * 3 / 4, y + 65, width / 4, 6), 3, TEAL);
+    for (i, line) in c
+        .wrap(&app.desk.progress, 15, width)
+        .iter()
+        .take(3)
+        .enumerate()
+    {
+        c.text(left, y + 96 + i as i32 * 22, 15, false, MUTED, line);
+    }
+    if app.desk.can_stop() {
+        button(
+            c,
+            app,
+            Rect(left, y + h - 60, 174, 38),
+            Action::StopOffline,
+            "Ferma   Esc",
+            false,
+        );
+    }
+}
+
+pub(super) fn workbench(c: &mut Canvas, app: &mut App, r: Rect) {
+    let Rect(x, y, w, h) = r;
+    let compact = h < 520;
+    let bar = if compact { 57 } else { 70 };
+    volume(c, app, Rect(x, y, w, bar));
+    if let Some(task) = app.desk.task.filter(|_| app.desk.busy()) {
+        running(c, app, Rect(x, y + bar + 14, w, h - bar - 14), task);
+        return;
+    }
+    let bh = if compact { 37 } else { 45 };
+    let top = y + bar + 11;
+    let efi = app.desk.efi;
+    let columns = if efi { 3 } else { 4 };
+    let col = (w + 8) / columns - 8;
+    let first = match app.desk.intent {
+        Intent::Antivirus => Task::Quick,
+        Intent::Restore => Task::Recovery,
+        Intent::RestoreBoot | Intent::RestoreBcd => Task::BootRecovery,
+        _ => Task::Inspect,
+    };
+    for (i, (task, text)) in [
+        (Task::Inspect, "Diagnosi   D"),
+        (Task::Quick, "AV rapido   V"),
+        (Task::Full, "AV completo   C"),
+        (Task::Update, "Firme online   A"),
+        (Task::BootPlan, "Piano avvio   T"),
+        (Task::BootRecovery, "Backup avvio   B"),
+        (Task::Plan, "Piano hosts   P"),
+        (Task::Recovery, "Backup hosts   U"),
+    ]
+    .into_iter()
+    .filter(|(task, _)| !efi || task.for_efi())
+    .enumerate()
+    {
+        let area = Rect(
+            x + (col + 8) * (i as i32 % columns),
+            top + (bh + 8) * (i as i32 / columns),
+            col,
+            bh,
+        );
+        let highlight = app.desk.next.or(app.desk.task).unwrap_or(first) == task;
+        button(c, app, area, Action::StartOffline(task), text, highlight);
+    }
+    let body = if app.desk.efi {
+        top + bh + 13
+    } else {
+        top + bh * 2 + 21
+    };
+    let rect = Rect(x, body, w, y + h - body);
+    if let Some(task) = app.desk.task {
+        let text = app.desk.lines.join("\n");
+        lines(
+            c,
+            app,
+            rect,
+            task.title(),
+            if text.trim().is_empty() {
+                "Nessun risultato verificabile. Ripeti la diagnosi."
+            } else {
+                &text
+            },
+            false,
+        );
+    } else {
+        let top = body;
+        panel(c, rect);
+        let left = x + 20;
+        let pitch = if compact { 65 } else { 79 };
+        let instructions = if app.desk.efi {
+            [
+                (
+                    "Windows Boot Manager e archivio BCD",
+                    "D controlla il gestore e la configurazione di avvio sulla partizione EFI.",
+                ),
+                (
+                    "Piano di riparazione",
+                    "T prepara il piano. B cerca il backup sulla stessa partizione.",
+                ),
+                (
+                    "Volume Windows protetto",
+                    "L’accesso alla partizione EFI non sblocca i dati cifrati da BitLocker.",
+                ),
+            ]
+        } else {
+            [
+                (
+                    "Avvio di Windows",
+                    "D verifica il sistema. T esamina winload.efi e B cerca il suo backup.",
+                ),
+                (
+                    "ClamAV · Scansione locale",
+                    "A aggiorna le firme in RAM. Scegli V per il controllo rapido o C per il volume.",
+                ),
+                (
+                    "Laboratorio · Windows Update",
+                    "P esamina i blocchi in hosts. U controlla il backup prima del ripristino.",
+                ),
+            ]
+        };
+        for (i, (title, note)) in instructions.into_iter().enumerate() {
+            let line = top + 16 + pitch * i as i32;
+            c.text(left, line, 16, true, INK, title);
+            c.text(left, line + 25, 14, false, MUTED, note);
+        }
+    }
+}
+
+pub(super) fn confirmation(c: &mut Canvas, app: &mut App, r: Rect) {
+    let Rect(x, y, w, h) = r;
+    volume(c, app, Rect(x, y, w, 58));
+    let undo = matches!(app.desk.proposed(), Some(Task::Undo | Task::BootUndo));
+    let title = match app.desk.proposed() {
+        Some(Task::Undo) => "Ripristinare il file hosts dal backup?",
+        Some(Task::Apply) => "Applicare la modifica a hosts?",
+        Some(Task::BootApply) if app.desk.bcd => "Ricostruire l’archivio BCD?",
+        Some(Task::BootUndo) if app.desk.bcd => "Annullare la ricostruzione del BCD?",
+        Some(Task::BootApply) if app.desk.efi => "Riparare Windows Boot Manager?",
+        Some(Task::BootApply) => "Riparare winload.efi?",
+        Some(Task::BootUndo) if app.desk.efi => "Annullare la riparazione di Boot Manager?",
+        Some(Task::BootUndo) => "Annullare la riparazione di winload.efi?",
+        _ => "Nessun piano verificato",
+    };
+    let content = app.desk.lines.join("\n");
+    lines(c, app, Rect(x, y + 70, w, h - 137), title, &content, true);
+    let bottom = y + h - 48;
+    button(
+        c,
+        app,
+        Rect(x, bottom, 167, 42),
+        Action::CancelOffline,
+        "Annulla   Esc",
+        false,
+    );
+    if app.offset < app.limit {
+        button(
+            c,
+            app,
+            Rect(x + w - 234, bottom, 234, 42),
+            Action::Scroll(4),
+            "Leggi il resto del piano",
+            false,
+        );
+    } else {
+        let area = Rect(x + w - 248, bottom, 248, 42);
+        let hot = target(c, app, area, Action::ConfirmOffline);
+        c.rect(area, 8, if hot { 0x792710 } else { WARN });
+        let label = if app.desk.proposed() == Some(Task::BootUndo) {
+            "Confermo l’annullamento   S"
+        } else if undo {
+            "Confermo il ripristino   S"
+        } else {
+            "Confermo la riparazione   S"
+        };
+        let width = c.measure(label, 14, true);
+        c.text(
+            area.0 + (area.2 - width) / 2,
+            bottom + 14,
+            14,
+            true,
+            WHITE,
+            label,
+        );
+    }
+}

@@ -1,21 +1,52 @@
-KernAid Manutenzione Windows   |   Candidato sperimentale 0.2.0
+KernAid Manutenzione Windows   |   Candidato sperimentale 0.3.0
 
 SOLO PER WINDOWS DI PROVA. Non usare sulla macchina di lavoro, su macchine
 di clienti o su dati non sostituibili. Non qualificato per la produzione.
-Questa versione permette modifiche reali. Non è firmata digitalmente.
-La versione senza credenziali è quella da usare nel laboratorio.
+Questa versione permette modifiche reali. Nella candidata firmata verifica
+editore e firma digitale sia su KernAid.exe sia su KernAid.Maintenance.exe.
+Per la manutenzione non serve una chiave AI. Il profilo GemRouter della
+cartella privata serve alla diagnosi su macchine di prova fidate.
+Il componente amministrativo non lo legge. Conserva la cartella in privato.
 
 Da KernAid scegli Manutenzione e verifica il consenso amministratore.
 Il componente si apre sul registro protetto del PC, senza credenziali AI.
-Le modifiche del sistema richiedono una seconda conferma sul singolo piano.
+In Full Auto la chat può chiedere al componente firmato una singola
+riparazione idonea di servizi, Ethernet o WinHTTP. Dopo l'autorizzazione
+di Windows, il piano viene verificato e applicato senza altre conferme.
+Un registro in sospeso blocca le nuove operazioni. Il canale automatico
+non installa driver, non elimina file o cartelle e non accetta comandi.
 Prima della prova prepara un'immagine indipendente del PC o un checkpoint.
 Una copia locale del pacchetto non ripristina un PC che non si avvia.
 
 Servizi
+Nel percorso manuale per Audio di Windows, Acquisizione immagini Windows
+o Windows Search la finestra mostra il piano del servizio.
+Verifica le prove e i rischi. «Approva e applica» avvia il controllo finale,
+il backup e l’intervento. «Annulla» chiude il piano senza salvarlo.
+Se compare un registro in sospeso, torna in Manutenzione e apri Ripristino.
+Anche quando il servizio riparte, prova la funzione che segnalava il guasto.
+
 La riparazione consente di avviare alcuni servizi Windows automatici arrestati
 per un errore riconosciuto. La configurazione rimane invariata. Il ripristino
 ferma solo la medesima istanza se è possibile farlo in modo ordinario. Non
 annulla il lavoro svolto nel frattempo dal servizio.
+
+Per Windows Search e Audio di Windows una richiesta di ripresa dalla chat
+può aprire anche il piano dedicato a un arresto regolare. Verifica che il
+servizio debba essere attivo. L'annullamento riporta il servizio allo stato
+fermo, senza eliminare dati indicizzati o registrazioni. Se manca la prova
+dell'identità di un'istanza, il ripristino resta bloccato. L'archiviazione
+separata conserva il processo e registra l'intervento come non verificato.
+
+Stampa
+Su un PC di prova con la sola Microsoft Print to PDF locale puoi chiedere
+alla chat di riprendere lo spooler se si è fermato regolarmente. Chiudi
+prima le applicazioni che possono inviare documenti e non stampare durante
+la prova. Il controllo si interrompe con code condivise, altre stampanti,
+percorsi personalizzati o lavori in attesa. KernAid non svuota la coda.
+Verifica il servizio e la coda dopo l'avvio. Il ripristino arresta solo
+la stessa istanza con coda vuota e non annulla stampe né PDF già prodotti.
+Per verificare il problema originale stampa separatamente un PDF di prova.
 
 Driver
 Driver in cache usa il catalogo locale. Windows Update esegue una ricerca
@@ -34,4 +65,7 @@ Non cancellare i file dei controlli, del backup o del registro. Se Windows
 richiede un riavvio, eseguilo manualmente. Poi apri Ripristino e scegli
 Rileggi e verifica. In caso di conflitto fermati, conserva il registro e usa
 l'immagine indipendente. Non tentare di forzare il ripristino.
+Se KernAid ha rilevato una sostituzione del driver da parte di terzi,
+il ripristino della vecchia operazione rimane bloccato anche se in seguito
+ricompare lo stesso pacchetto. Il registro conserva l'evento.
 Dopo la verifica tecnica controlla anche il funzionamento della periferica.

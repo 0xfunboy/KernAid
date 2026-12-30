@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { macosSelection, parseMacosChecks } from "./macos-checks";
 import {
   OfflineRulesProvider,
   ProviderError,
@@ -713,10 +714,54 @@ export async function collectWindowsP0Inventory(): Promise<
   return parseNativeObservations(await invoke("collect_windows_p0_inventory"));
 }
 
-export async function collectMacosP0Inventory(): Promise<NativeObservation[]> {
+export async function collectMacosP0Inventory(
+  prepareFollowUp = false,
+): Promise<{
+  observations: NativeObservation[];
+  checks: string[];
+  ticket?: string;
+}> {
   if (!isNative())
     throw new Error("La raccolta P0 macOS richiede KernAid Resident.");
-  return parseNativeObservations(await invoke("collect_macos_p0_inventory"));
+  const result = exactRecord(
+    await invoke(
+      "collect_macos_p0_inventory",
+      prepareFollowUp ? { followUp: { mode: "prepare" } } : {},
+    ),
+    ["observations", "checks", "ticket"],
+    true,
+  );
+  const ticket = result.ticket;
+  if (
+    ticket !== undefined &&
+    (!prepareFollowUp ||
+      typeof ticket !== "string" ||
+      !/^[1-9][0-9]{0,19}$/u.test(ticket))
+  )
+    throw new Error("Sessione controlli macOS non valida.");
+  return {
+    observations: parseNativeObservations(result.observations),
+    checks: parseMacosChecks(result.checks),
+    ticket,
+  };
+}
+
+export async function collectRequestedMacosChecks(
+  ticket: string,
+  tools: readonly string[],
+): Promise<string[]> {
+  if (!isNative() || !/^[1-9][0-9]{0,19}$/u.test(ticket))
+    throw new Error("Sessione controlli macOS non valida.");
+  const selected = macosSelection(tools);
+  const result = exactRecord(
+    await invoke("collect_macos_p0_inventory", {
+      followUp: { mode: "execute", ticket, tools: [...selected] },
+    }),
+    ["observations", "checks"],
+  );
+  if (!Array.isArray(result.observations) || result.observations.length !== 0)
+    throw new Error("Risposta controlli macOS non valida.");
+  return parseMacosChecks(result.checks, selected);
 }
 
 export function isRescueRuntime(): boolean {

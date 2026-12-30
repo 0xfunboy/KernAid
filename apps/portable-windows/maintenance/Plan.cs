@@ -48,6 +48,19 @@ namespace KernAid.Maintenance
     {
         public const string Driver="windows.driver.update.v1";
         public const string Service="windows.service.start.v1";
+        public const string Link="windows.ethernet.enable.v1";
+        public const string Proxy="windows.update.remove-dead-local-proxy.v1";
+        public bool IsConnection {get{return Kind==Link || Kind==Proxy;}}
+        internal const string ResumeOrigin="Windows Search · ripresa esplicita dopo arresto regolare";
+        internal const string AudioResumeOrigin="Audio di Windows · ripresa esplicita dopo arresto regolare";
+        internal const string SpoolerResumeOrigin="Spooler di stampa · ripresa esplicita dopo arresto regolare";
+        internal bool IsExplicitResume()
+        {
+            return Kind==Service && Desired=="Running" &&
+                ((Target=="WSearch" && Origin==ResumeOrigin) || (Target=="Audiosrv" && Origin==AudioResumeOrigin) ||
+                 (Target=="Spooler" && Origin==SpoolerResumeOrigin)) &&
+                Before==Check.Join(Config,"1","0","0","0","0","0","1","0");
+        }
         public string Id, Kind, Title, Target, Before, Config, Desired;
         public string Evidence, Risk, Preconditions, Backup, Validation, Rollback;
         public string Hardware="", ClassGuid="", OldVersion="", NewVersion="", OldInf="", NewInf="", OldHash="", NewHash="";
@@ -63,9 +76,13 @@ namespace KernAid.Maintenance
         }
         public void Validate()
         {
-            Check.Require(Regex.IsMatch(Id??"",@"\A[a-f0-9]{32}\z") && (Kind==Driver||Kind==Service),"Piano non riconosciuto.");
+            SystemFilePolicy.RequireSupported(Kind);
+            if(IsConnection)LinkOperation.Validate(this);
+            Check.Require(Regex.IsMatch(Id??"",@"\A[a-f0-9]{32}\z"),"Piano non riconosciuto.");
             foreach(string field in new[]{Title,Target,Before,Config,Desired,Evidence,Risk,Preconditions,Backup,Validation,Rollback,Host})
                 Check.Require(!String.IsNullOrWhiteSpace(field) && field.Length<=4096,"Metadati del piano incompleti.");
+            if(Kind==Service && (String.Equals(Target,"Spooler",StringComparison.OrdinalIgnoreCase) || Origin==SpoolerResumeOrigin))
+                Check.Require(Target=="Spooler" && IsExplicitResume(),"Lo spooler richiede un piano dedicato dopo arresto regolare.");
             if(Kind==Driver) {
                 foreach(string field in new[]{Hardware,ClassGuid,OldVersion,NewVersion,OldInf,NewInf,OldHash,NewHash,OldCatalog,NewCatalog,OriginalProblem,Origin,BackupTree,CandidateTree})
                     Check.Require(!String.IsNullOrWhiteSpace(field) && field.Length<=1024,"Metadati del pacchetto incompleti.");
@@ -111,12 +128,19 @@ namespace KernAid.Maintenance
     {
         public const string Ready="Ready",Importing="Importing",ImportOnly="ImportOnly",Pending="Pending",Applied="Applied",Reboot="Reboot",Verified="Verified",
             Restoring="Restoring",Restored="Restored",Unchanged="Unchanged",Conflict="Conflict",
-            RestoreReboot="RestoreReboot",Cancelled="Cancelled";
+            RestoreReboot="RestoreReboot",Cancelled="Cancelled",StopObserved="StopObserved1061",
+            Retained="SearchRetainedWithoutAttribution",AudioRetained="AudioRetainedWithoutAttribution",
+            SpoolerRetained="SpoolerRetainedWithoutAttribution",
+            LinkRetained="EthernetRetainedWithoutAttribution",ProxyRetained="WinHttpRetainedWithoutAttribution";
+        internal static bool IsConnectionRetained(string stage){return stage==LinkRetained || stage==ProxyRetained;}
+        internal static bool IsRetained(string stage){
+            return stage==Retained || stage==AudioRetained || stage==SpoolerRetained || IsConnectionRetained(stage);
+        }
         public static bool Closed(string stage)
         {
-            return stage==Restored || stage==Unchanged || stage==Cancelled || stage==ImportOnly;
+            return stage==Restored || stage==StopObserved || stage==Unchanged || stage==Cancelled || stage==ImportOnly || IsRetained(stage);
         }
-        public static bool Allows(string from,string to)
+        public static bool Allows(string from,string to,string previousToken,string nextToken)
         {
             switch(from) {
                 case "": return to==Ready;
@@ -125,9 +149,14 @@ namespace KernAid.Maintenance
                 case Pending: return to==Applied || to==Unchanged || to==Conflict || to==Reboot;
                 case Applied: case Reboot: return to==Verified || to==Restoring || to==Conflict || to==Unchanged;
                 case Verified: return to==Restoring || to==Conflict || to==Unchanged;
-                case Restoring: return to==Restored || to==RestoreReboot || to==Conflict;
+                case Restoring: return to==Restored || to==RestoreReboot || to==Conflict ||
+                    (to==StopObserved && !String.IsNullOrEmpty(previousToken) && nextToken=="");
                 case RestoreReboot: return to==Restored || to==Conflict;
-                case Conflict: return to==Restored || to==Restoring || to==Unchanged;
+                // A still-owned but unhealthy binding may subsequently be
+                // replaced. Only a one-way token revocation can repeat Conflict.
+                case Conflict: return to==Restored || to==Restoring || to==Unchanged ||
+                    (IsRetained(to) && previousToken=="" && nextToken=="") ||
+                    (to==Conflict && !String.IsNullOrEmpty(previousToken) && nextToken=="");
                 default: return false;
             }
         }
@@ -144,8 +173,11 @@ namespace KernAid.Maintenance
                 case Restoring: return "Ripristino da verificare";
                 case RestoreReboot: return "Riavvia per verificare il ripristino";
                 case Restored: return "Stato precedente verificato";
+                case StopObserved: return "Arresto regolare verificato. Comando non confermato da Windows (1061).";
                 case Unchanged: return "Stato iniziale rilevato";
                 case Conflict: return "Stato incerto, intervento sospeso";
+                case Retained: case AudioRetained: case SpoolerRetained: return "Archiviato senza attribuire l’avvio";
+                case LinkRetained: case ProxyRetained: return "Configurazione conservata senza attribuzione";
                 case Cancelled: return "Piano annullato";
                 default: return "Non disponibile";
             }
@@ -156,10 +188,13 @@ namespace KernAid.Maintenance
     {
         string digest;
         readonly long at;
-        internal Approval(Journal j,bool rollback)
+        internal Approval(Journal j,bool rollback) : this(j,rollback,DateTime.UtcNow.Ticks) {}
+        // Time spent rechecking and sealing a reviewed service plan counts
+        // towards the consent deadline.
+        internal Approval(Journal j,bool rollback,long grantedAt)
         {
             digest=Check.Join(j.LastHash,j.Item.Digest(),rollback?"rollback":"apply");
-            at=DateTime.UtcNow.Ticks;
+            at=grantedAt;
         }
         public void Consume(Journal j,bool rollback)
         {

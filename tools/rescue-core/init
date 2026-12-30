@@ -1,11 +1,12 @@
 #!/usr/bin/busybox sh
-# Fixed-purpose PID 1. Mount only kernel pseudo-filesystems, never installed volumes.
+# At startup mount only kernel pseudo-filesystems. F5 uses a separate, local selection.
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin LC_ALL=C
 bb=/usr/bin/busybox
 $bb mount -t devtmpfs devtmpfs /dev
 exec </dev/tty1 >/dev/tty1 2>&1
 $bb mount -t proc -o nosuid,nodev,noexec proc /proc
 $bb mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
+$bb ln -s /proc/self/mounts /etc/mtab
 $bb stty sane
 echo "KernAid Rescue AI   |   Avvio in RAM"
 echo "Inizializzazione separata di tastiera, dischi e rete..."

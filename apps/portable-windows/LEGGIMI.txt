@@ -1,39 +1,225 @@
-KernAid Agent per Windows x64    |    Anteprima tecnica 0.2.0
+KernAid Agent per Windows x64    |    Anteprima tecnica 0.3.0 · P91
 
 AVVIO
-Copia la cartella intera su una chiavetta di fiducia e apri KernAid.exe
-da Windows con il tuo account normale. Servono Windows x64 e .NET
-Framework 4.8. Non occorre formattare la chiavetta o avviare il PC da USB.
+Sul file ZIP scegli Estrai tutto e apri KernAid.exe dalla cartella estratta.
+Puoi estrarre direttamente su USB. Non aprire l'app dentro lo ZIP.
+Usa un account normale su Windows x64 con .NET Framework 4.8.
+KernAid.Maintenance.exe si apre automaticamente quando serve.
+
+LEGGERE LA RISPOSTA
+Parti da «In breve». Espandi i dettagli per controllare misure e limiti.
+Se compare «Passo suggerito», premi Tab o fai clic sul pulsante Tab per
+inserirlo. Puoi cambiare il testo, ignorarlo con Esc prima di inserirlo
+o scrivere una domanda diversa. Il passo parte con Invio o Avvia lavoro.
+Prima di inviare controlla la modalità. In Full Auto la richiesta può
+avviare una riparazione. Se modifichi il testo diventa una nuova domanda.
+Lo stato riportato da Centro sicurezza riguarda la protezione di Windows.
+La scansione separata con ClamAV richiede la cartella Antivirus.
+
+SCELTA DELLA MODALITÀ
+Scrivi il guasto e il risultato desiderato. Gli esempi sono modificabili.
+Puoi selezionare più problemi nella pagina iniziale, poi inviare la richiesta.
+Nei riscontri controlla le misure, i dati mancanti e le consultazioni AI.
+La versione con Manutenzione si apre in Full Auto. Diagnosi prepara il
+rapporto senza interventi. Assistita ti permette di scegliere i passi.
+Full Auto coordina fino a quattro ambiti e ripete la misura se rileva carico
+persistente o una scheda di rete senza connessione. Quando chiedi di riparare
+un guasto supportato, la coppia firmata può eseguire il piano senza conferme
+interne. Sono previsti avvii mirati di servizi, riattivazione Ethernet e
+correzione di un proxy WinHTTP locale inattivo. Il componente amministrativo
+ricontrolla requisiti e identità, salva lo stato e registra l'intervento.
+Windows può chiedere l'elevazione. Nessun comando di cancellazione è disponibile.
+Se hai appena diagnosticato un unico guasto di servizio, in Full Auto
+puoi scrivere «Ora risolvilo». KernAid verifica di nuovo il servizio.
+Quando più sintomi possono indicare componenti diversi, specifica il guasto.
+Dopo l'avvio o il ripristino confermato di un servizio, KernAid ripete
+i controlli locali sugli altri problemi del lavoro. Non ripete copie,
+consultazioni AI o ricerche online. Se mancano dati, la pratica resta aperta.
+La sola esecuzione del servizio non dimostra che la periferica funzioni.
+
+Se non funzionano sia la stampa sia la ricerca di Windows, indica entrambi
+i sintomi e chiedi di ripararli. Quando i due servizi sono fermi, Full Auto
+può avviare lo spooler e poi Windows Search. Prima del secondo intervento
+ricontrolla lo stato di entrambi e verifica che la coda sia vuota.
+Gli interventi hanno backup e annullamenti distinti. Verifica una pagina
+di prova e la ricerca di un documento noto prima di chiudere la pratica.
+Se entrambi risultano fermi dopo la diagnosi, Tab può inserire una
+proposta per riattivarli. Puoi modificarla prima di premere Invio.
+La sola pressione di Tab non esegue nulla. Esc nasconde la proposta.
+
+Se Audio di Windows risulta arrestato regolarmente, verifica prima che
+l'arresto non fosse intenzionale. Per richiedere il piano scrivi «Riattiva
+Audio di Windows». L'avvio può far riprendere anche registrazioni o chiamate.
+Verifica l'uscita selezionata e ripeti la prova che non funzionava. In assenza
+di una periferica non confermare l'ascolto. Dal riepilogo puoi aprire
+Registro e ripristino. Controlla servizio e ora prima di annullare il piano.
+
+Se Windows Search è automatico ma è stato arrestato senza errori, chiedi
+esplicitamente «Riattiva Windows Search» solo se vuoi riprendere la ricerca.
+Dopo l'avvio l'assistente interroga
+l'indice locale in lettura. Cerca anche un file noto. Il ripristino arresta
+la sola istanza avviata e conserva le modifiche apportate all'indice da Windows.
+
+Se chiedi di aggiornare i driver, KernAid cerca le offerte di Windows Update.
+In presenza di una sola offerta diretta con driver precedente identificato,
+apri la verifica amministrativa. Il tecnico controlla dispositivo,
+licenza e piano per il singolo pacchetto. Nessun aggiornamento in blocco.
+Un esito generico della console non attesta la riparazione della periferica.
+L'inventario delle periferiche è separato dalle offerte di Windows Update.
+Se il catalogo è incompleto puoi confrontare le periferiche rilevate prima
+e dopo il controllo, ma il catalogo parziale non abilita un aggiornamento.
+
+PRIMA SALVA I DATI
+Solo nella versione con Manutenzione, in Assistita o Automatica, su PC di prova.
+Descrivi il risultato desiderato. Per esempio «Salvatemi i PDF e poi sistemate
+l'audio». GemRouter propone gli ambiti e gli eventuali tipi di file. Controlla
+la selezione e aggiungi o rimuovi le estensioni. Puoi scegliere anche
+un'intera cartella, con i file nascosti e senza estensione. Se manca l’AI,
+scegli «Prima salva i dati» per precisare la selezione in locale.
+Per un'applicazione seleziona il programma sul PC e usa un'esportazione
+nativa coerente già preparata. Non copiare la directory di installazione.
+Il ripristino va provato separatamente dal tecnico prima di procedere.
+I dati di accesso non sono ammessi. Alcuni tipi di archivio sono rifiutati.
+Nessun filtro può identificare tutti i segreti dentro documenti e archivi.
+Usa solo file che hai già verificato e sei autorizzato a trasferire.
+Scegli una cartella NTFS di origine sul disco fisso e una destinazione NTFS su
+una chiavetta USB rimovibile distinta. In Full Auto la selezione avvia la copia.
+Massimo 2.048 file, 256 cartelle e 128 GiB. La selezione per estensione
+include le sottocartelle. Collegamenti, file cifrati EFS e segnaposto cloud
+possono impedire la copia. I nomi e le copie sono in chiaro sulla USB.
+Il registro adiacente deve terminare con VERIFIED e il sigillo del piano.
+In caso di errore conserva originali e copia parziale e sospendi le riparazioni.
+Per annullare, dopo la verifica degli originali rimuovi manualmente soltanto
+i file nuovi identificati nel registro. La copia non equivale a un'immagine
+del PC. Non usare dati di clienti. La prova su USB fisica resta da completare.
+
+PRATICHE DI LABORATORIO
+Con «Piano e verifiche» puoi vedere obiettivo, controlli mancanti e risultato.
+Per il confronto ripeti la stessa attività sullo stesso PC. «Conferma prova»
+è riservato al tecnico dopo la prova della funzione segnalata. La sola
+configurazione di rete non dimostra l’accesso a Internet. Con Ricerca web
+attiva, il riscontro HTTPS riguarda esclusivamente Microsoft Learn.
+«Salva pratica» conserva le misure degli ultimi dieci controlli e gli eventuali
+riferimenti iniziali in un file .kac cifrato per questo account su questo PC.
+Non conserva chat, nomi, credenziali o permessi. Ripeti il controllo alla
+riapertura. Per il passaggio a un collega usa il rapporto tecnico. I rapporti
+sono file di testo in chiaro. Controllali prima di consegnarli.
+
+PRIMA DI SFC E DISM
+Scrivi la richiesta nella chat. Per creare una copia completa o rileggere
+un'immagine di KernAid scegli «Crea o verifica immagine USB (admin)».
+Usa un disco esterno dedicato diverso dalla chiavetta con il programma.
+Serve un disco USB fisso, GPT e NTFS, con BitLocker attivo e sbloccato.
+Conserva la chiave di recupero separatamente. La verifica di una copia
+esistente richiede lo stesso PC e account. Le riparazioni SFC e DISM
+restano sospese finché il recupero avviabile non sarà qualificato.
+
+ANTIVIRUS
+Il motore e le firme sono già inclusi nell'archivio. Scegli
+Antivirus nei controlli rapidi, poi un file, una cartella o le unità fisse.
+In Full Auto la scansione parte subito dopo la selezione. FreshClam cerca
+le firme mancanti o da aggiornare. Preferisci «Solo locale» per escludere
+il contatto, «Chiedi conferma» in Lavoro per decidere a ogni scansione.
+Le firme giornaliere devono essere verificate e avere al massimo sette
+giorni. La scansione riguarda i file accessibili fino a 64 MiB. Controlla
+sempre le esclusioni e i rilevamenti.
+
+Con Full Auto, scegliendo Cartella autorizzi anche la quarantena dei file
+ammessi se la scansione è completa e il motore conferma i rilevamenti.
+Per vedere prima i nomi attiva Chiedi conferma. Per controllare senza
+spostamenti usa Diagnosi. File singolo e unità fisse restano in sola lettura.
+La quarantena è locale a questo PC e account. Crea una copia cifrata,
+sposta l'originale in un'area con esecuzione negata e non lo elimina.
+In Strumenti > Quarantena puoi controllare o ripristinare il file, solo
+dopo aver escluso che sia pericoloso. Non sovrascrive un file sostitutivo.
+Nelle scansioni di cartelle e unità, KernAid controlla anche i file NTFS
+con più nomi quando tutti rientrano nella selezione e sono verificabili.
+Due percorsi possono rappresentare lo stesso file. Espandi «Dettagli della
+scansione ed esclusioni» per leggere il conteggio e i limiti riscontrati.
 
 DATI PRIVATI
 Nella versione privata il profilo di test Gemrouter è già nella cartella.
 Chi può leggere i file della chiavetta o controlla il PC può riutilizzare
 la credenziale. Mantieni il supporto sotto il tuo controllo. Non condividere
-la cartella e non usarla su PC non fidati. Usa la versione senza profilo
-per la sola diagnosi in locale. Non inserire password o dati personali.
+la cartella e non usarla su PC non fidati. Non inserire password o dati personali.
+Con un profilo attivo l'invio a GemRouter è automatico. Il filtro locale
+è parziale. Non garantisce l'anonimato della domanda.
+Prima di scrivere puoi aprire Privacy e scegliere Chiedi conferma per
+un'anteprima a ogni nuova richiesta, oppure Solo locale per escludere
+GemRouter, Microsoft Learn, ricerche online Windows Update e aggiornamento
+firme dalla chat. I programmi aperti a parte hanno impostazioni proprie.
+Impostazioni > Lavoro > Chiedi conferma attiva la revisione delle riparazioni,
+delle ricerche Windows Update, degli aggiornamenti delle firme e delle copie.
+In Aspetto scegli Sistema (iniziale), Chiaro o Scuro. Manutenzione segue
+Windows. Su una chiavetta USB verificata le opzioni sono salvate in
+KernAid.preferenze.v1 accanto a KernAid.exe. Le preferenze restano con
+questa estrazione. Il file non contiene chiavi o pratiche.
+Su disco del PC, ISO o supporto non scrivibile le scelte valgono per la sessione.
+Se il file risulta illeggibile KernAid si apre in Diagnosi e Solo locale.
 
 COME LAVORARE
 1. Descrivi il problema e quando è iniziato, oppure usa un controllo rapido.
 2. Apri le righe dei risultati per ispezionare e filtrare i dettagli locali.
-3. Con AI Gemrouter selezionata, controlla l'anteprima. Vengono inviati domanda,
-   eventuale contesto della stessa sessione, misure aggregate e riferimenti.
-   Il modello può richiedere altri controlli in lettura. Puoi rifiutare
-   l'invio e tenere i risultati locali. Le ipotesi AI vanno verificate.
-4. Ricerca web consulta Microsoft Learn per un argomento predefinito o un
+3. GemRouter riceve la domanda, le misure aggregate e i riferimenti dei
+   controlli pertinenti. Il modello può richiedere altri controlli in lettura.
+   Le ipotesi AI vanno verificate.
+4. Ricerca web è preselezionata e consulta Microsoft Learn per un argomento o un
    codice KB o 0x riconosciuto. La ricerca web è facoltativa ed è separata
    dalla ricerca di driver sul servizio Windows Update del computer.
 5. Per i driver controlla i dispositivi in errore e l'inventario. La cache
-   può essere superata. Usa Cerca driver online per una nuova ricerca con
-   conferma. Nessuna offerta garantisce che l'aggiornamento sia necessario.
+   può essere superata. Usa Cerca driver online per una nuova ricerca.
+   Nessuna offerta garantisce che l'aggiornamento sia necessario.
 6. Dopo un intervento manuale usa Ripeti e confronta e prova la periferica.
-   La funzione Salva rapporto esporta solo i riepiloghi e i confronti.
-   Nuova diagnosi azzera la conversazione. La sessione resta in memoria.
+   In alto a destra, Pratica raccoglie verifiche, avvisi e rapporti.
+   Nuovo lavoro azzera la conversazione. Salva prima le misure utili.
+
+Con Approfondisci e AI Gemrouter selezionati, fino a due specialisti possono
+valutare in parallelo parti distinte della diagnosi. Quando le misure sono
+sufficienti il coordinatore le valuta subito e può chiedere altre letture
+se emerge un dubbio. Se attivi l'anteprima,
+la scelta include le misure aggregate successive della stessa richiesta,
+in tutte le modalità. L'analisi di ogni ambito è limitata a sei
+richieste logiche, comprese le correzioni di formato. Ciascuno specialista
+ha fino a 20 secondi. L'attesa complessiva per l'AI è limitata a 90 secondi
+per ambito. Il tempo che dedichi alle conferme non viene conteggiato.
+Se il servizio non risponde puoi continuare con i riscontri locali.
+
+IN LABORATORIO
+Inizia ogni PC con Nuovo lavoro. Non inserire nomi, indirizzi, numeri
+di serie, chiavi o testo delle pratiche. Indica sintomo, fase e codice.
+Guida al caso apre la procedura pertinente. Guide tecniche raccoglie
+17 schede offline, comprese schermo nero, backup e recupero dati,
+reinstallazione, protezione, Office e posta, stampa e scanner.
+
+Se il controllo driver trova dispositivi in errore con inventario completo,
+oppure la diagnosi di stampa rileva lo spooler fermo, KernAid propone
+controlli legati alle misure del caso. L'AI ne suggerisce la priorità.
+I codici restano quelli di Windows. Le offerte aggregate non identificano
+il dispositivo guasto. In caso di lavori di stampa sospesi conserva la coda.
+
+«Codice da foto» cerca localmente codici KB e 0x in una singola immagine
+PNG o JPEG fino a 6 MiB. Controlla il codice sull’originale prima di inserirlo.
+Il riconoscimento è sperimentale. Se il motore Windows non è disponibile o
+il risultato non coincide, digita il codice a mano. L’immagine non viene
+allegata alla pratica né trasmessa a GemRouter.
+
+Se la rete è assente, controlla il collegamento e ripeti la diagnosi.
+Il passaggio da zero a una connessione configurata indica che Windows
+vede una scheda con IP, gateway e DNS. Prova sempre il servizio segnalato.
+Con errori di lettura o dati mancanti interrompi le prove sull'originale.
+
+Il profilo chiede gemini-4-helium. GemRouter sceglie quale modello serve
+ogni fase. Richieste AI mostra orari, codici HTTP, modello effettivo se
+disponibile, durata e identificativi tecnici. Questi dati restano nella
+sessione. Se il servizio non risponde, usa i risultati locali. Un errore
+429 richiede di attendere. Non avviare altre copie per aggirare il limite.
 
 LIMITI
-La chat esegue solo diagnosi e assistenza. Se la cartella include
+La chat non dispone di comandi amministrativi. Se la cartella include
 KernAid.Maintenance.exe, leggi PROVA.txt prima di qualsiasi intervento
 su un ambiente sacrificabile. Il componente amministrativo è separato
 dalla chat. Le finestre di sistema aperte a richiesta restano
 sotto il tuo controllo. Windows può aggiornare i propri registri e la cache.
 Le guide Linux e macOS offrono consulenza. Nessuna scansione di altri OS.
-Questa build di prova non è firmata né qualificata per la produzione.
+Solo per il laboratorio. Verifica le firme dei due eseguibili prima di
+usare una candidata firmata. La qualifica per la produzione resta aperta.

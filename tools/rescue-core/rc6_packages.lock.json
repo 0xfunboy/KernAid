@@ -1,0 +1,130 @@
+{
+  "ClamAV": {
+    "release": "https://github.com/Cisco-Talos/clamav/releases/tag/clamav-1.5.5",
+    "signatureKey": "5BADCA2665EF59DCF8A23D8B707F0DB480836771"
+  },
+  "Debian": {
+    "archiveKey": "04B54C3CDCA79751B16BC6B5225629DF75B188BD",
+    "main/binary-amd64/Packages.xz": "be3d7d96a040eda0505c1808cccc67f183bbc05dff0842c50f88e6c396557412",
+    "main/source/Sources.xz": "b449439c113900c8607c1005f7a1ec0704d0f3b7376ba312b2150c79e4e4e06c",
+    "release": "https://deb.debian.org/debian/dists/trixie/InRelease",
+    "sha256": "bfacad4ca61899ce20d4a0d439f29339f66541561b67506364efb88e27dee870"
+  },
+  "files": {
+    "base-files_13.8+deb13u8_amd64.deb": {
+      "bytes": 88324,
+      "sha256": "f5a0546098f38bad5843380521781fe7214e5a283d3bed63f79c505545f262af",
+      "url": "https://deb.debian.org/debian/pool/main/b/base-files/base-files_13.8+deb13u8_amd64.deb"
+    },
+    "clamav-1.5.5.linux.x86_64.deb": {
+      "bytes": 107577342,
+      "sha256": "fff17fb1f8917d1ea1308c9736dabe376077458aba000a5dadcce7193a8c538c",
+      "url": "https://www.clamav.net/downloads/production/clamav-1.5.5.linux.x86_64.deb"
+    },
+    "clamav-1.5.5.linux.x86_64.deb.sig": {
+      "bytes": 801,
+      "sha256": "fc5b3280babd60b95b9ba51d1c8bb3d1923f873b202f0e7a4c030008c8535bc4",
+      "url": "https://www.clamav.net/downloads/production/clamav-1.5.5.linux.x86_64.deb.sig"
+    },
+    "gcc-14-base_14.2.0-19_amd64.deb": {
+      "bytes": 49432,
+      "sha256": "5b6825de4263824b78c4c51f6476414f3b4e89c2ab63e81dc8b9b5501e867cf6",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-14/gcc-14-base_14.2.0-19_amd64.deb"
+    },
+    "libc6_2.41-12+deb13u5_amd64.deb": {
+      "bytes": 2850108,
+      "sha256": "b59b0625cd1a791375d40dab23a4d5d3d0641e3d0a773501becdc3725b7f99cf",
+      "url": "https://deb.debian.org/debian/pool/main/g/glibc/libc6_2.41-12+deb13u5_amd64.deb"
+    },
+    "libgcc-s1_14.2.0-19_amd64.deb": {
+      "bytes": 72772,
+      "sha256": "3c71917b490d1a17aed43196a2787a256ecf060526cdb20216a74bedc061b150",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-14/libgcc-s1_14.2.0-19_amd64.deb"
+    },
+    "libntfs-3g89t64_2022.10.3-5+deb13u3_amd64.deb": {
+      "bytes": 167724,
+      "sha256": "eac375d5e7b0c0a4bfba7f228218e61296362bd19f2851a48f292ec417a6d690",
+      "url": "https://deb.debian.org/debian/pool/main/n/ntfs-3g/libntfs-3g89t64_2022.10.3-5+deb13u3_amd64.deb"
+    },
+    "libstdc++6_14.2.0-19_amd64.deb": {
+      "bytes": 713628,
+      "sha256": "ab1fa05837aa7a92aae748fd07a18a35f7d18bb4a71c4724fe2bbf0e32089de0",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-14/libstdc++6_14.2.0-19_amd64.deb"
+    },
+    "ntfs-3g_2022.10.3-5+deb13u3_amd64.deb": {
+      "bytes": 409952,
+      "sha256": "2e2f42d3051f5ddd6f5c0d449543f23fc0e3fc4631a8a82207dfaab9213bdfaa",
+      "url": "https://deb.debian.org/debian/pool/main/n/ntfs-3g/ntfs-3g_2022.10.3-5+deb13u3_amd64.deb"
+    },
+    "sources/base-files_13.8+deb13u8.dsc": {
+      "bytes": 1247,
+      "sha256": "034d399f488ceb536a407fd1138eb6b564ec709be4c19f636ff9166bb7295472",
+      "url": "https://deb.debian.org/debian/pool/main/b/base-files/base-files_13.8+deb13u8.dsc"
+    },
+    "sources/base-files_13.8+deb13u8.tar.xz": {
+      "bytes": 83524,
+      "sha256": "a86beb649384499dfa575d52dca5cc8418a51b60b4ea081dd00a68c1abd792c2",
+      "url": "https://deb.debian.org/debian/pool/main/b/base-files/base-files_13.8+deb13u8.tar.xz"
+    },
+    "sources/cisco-talos.gpg": {
+      "bytes": 3858,
+      "sha256": "5bfca75f112f04b89cd992f5f925018e8dfc28e0e7f6e33f6a4c33ed9e29d911",
+      "url": "https://raw.githubusercontent.com/Cisco-Talos/clamav-documentation/main/src/manual/cisco-talos.gpg"
+    },
+    "sources/clamav-1.5.5.tar.gz": {
+      "bytes": 63759806,
+      "sha256": "90284644e5568732c15fc4f4312fd0f09ac14c14e5b29fba3909d4da4e281b1e",
+      "url": "https://www.clamav.net/downloads/production/clamav-1.5.5.tar.gz"
+    },
+    "sources/clamav-1.5.5.tar.gz.sig": {
+      "bytes": 801,
+      "sha256": "78d28ab2a2ea5b1b8fd51dd0eecaa9a6334e88fbc8bc24e43132a0a8884791e2",
+      "url": "https://www.clamav.net/downloads/production/clamav-1.5.5.tar.gz.sig"
+    },
+    "sources/gcc-14_14.2.0-19.debian.tar.xz": {
+      "bytes": 2577016,
+      "sha256": "31cbab4bafa48aa1c540497bd8098cbcf98e673778f927651ed944709f687781",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-14/gcc-14_14.2.0-19.debian.tar.xz"
+    },
+    "sources/gcc-14_14.2.0-19.dsc": {
+      "bytes": 47347,
+      "sha256": "7db1e202cce66617e9134a662c877a3a773de5b612fd52179815877e0ecfb847",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-14/gcc-14_14.2.0-19.dsc"
+    },
+    "sources/gcc-14_14.2.0.orig.tar.gz": {
+      "bytes": 94299633,
+      "sha256": "e162a5ef3f0077ecae598c6556908d2ab80841532df3398072a96a6df6e6aa29",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-14/gcc-14_14.2.0.orig.tar.gz"
+    },
+    "sources/glibc_2.41-12+deb13u5.debian.tar.xz": {
+      "bytes": 522972,
+      "sha256": "9f2cc9eaafec40954c7120e593376d6c964f531d596005529409dbaffdba16a6",
+      "url": "https://deb.debian.org/debian/pool/main/g/glibc/glibc_2.41-12+deb13u5.debian.tar.xz"
+    },
+    "sources/glibc_2.41-12+deb13u5.dsc": {
+      "bytes": 7576,
+      "sha256": "eba607a62d96947f8b7dbef8606d2e0c87f115393105bcf0f5bc1cee882a1e63",
+      "url": "https://deb.debian.org/debian/pool/main/g/glibc/glibc_2.41-12+deb13u5.dsc"
+    },
+    "sources/glibc_2.41.orig.tar.xz": {
+      "bytes": 20323540,
+      "sha256": "f24aa441021121a79266f0d75242706cab8843a47901fefe74527491807f1998",
+      "url": "https://deb.debian.org/debian/pool/main/g/glibc/glibc_2.41.orig.tar.xz"
+    },
+    "sources/ntfs-3g_2022.10.3-5+deb13u3.debian.tar.xz": {
+      "bytes": 36732,
+      "sha256": "833dadd65ececb5e0f77063214a5af32ae124cb7be8fe83bcc61b664629be80b",
+      "url": "https://deb.debian.org/debian/pool/main/n/ntfs-3g/ntfs-3g_2022.10.3-5+deb13u3.debian.tar.xz"
+    },
+    "sources/ntfs-3g_2022.10.3-5+deb13u3.dsc": {
+      "bytes": 2314,
+      "sha256": "d74be6b202256a74d24b5925b469299a34bdd53b05eedbbefada3525f2798727",
+      "url": "https://deb.debian.org/debian/pool/main/n/ntfs-3g/ntfs-3g_2022.10.3-5+deb13u3.dsc"
+    },
+    "sources/ntfs-3g_2022.10.3.orig.tar.gz": {
+      "bytes": 900425,
+      "sha256": "8bd7749ea9d8534c9f0664d48b576e90b96d45ec8803c9427f6ffaa2f0dde299",
+      "url": "https://deb.debian.org/debian/pool/main/n/ntfs-3g/ntfs-3g_2022.10.3.orig.tar.gz"
+    }
+  }
+}

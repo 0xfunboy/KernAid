@@ -56,8 +56,139 @@ namespace KernAid.Portable
             if (!success) throw new InvalidOperationException("DriverOffers " + test);
         }
 
+        private static DriverMatch Pair(int first, int second, string key = @"PRIVATE\A", string hardware = @"HW\A",
+            string version = "1.2.3")
+        {
+            var index = new DriverMatch();
+            if (key != null)
+            {
+                index.AddDevice(key, first == 0 ? "Renamed adapter" : "Private adapter",
+                    hardware == null ? null : new[] { hardware }, null, first);
+                if (version != null) index.AddDriver(key, "Private driver", version);
+            }
+            index.AddDevice(@"private\b", "Second adapter", new[] { @"HW\B" }, null, second);
+            index.AddDriver(@"PRIVATE\B", "Second driver", "9.8.7");
+            return index;
+        }
+
+        private static Evidence Recheck(DriverMatch devices)
+        {
+            return DriverOffers.Scan(new Searcher(), true, () => devices);
+        }
+
+        private static void InstanceCases()
+        {
+            var catalog = new Searcher();
+            catalog.Entries.Add(new Entry(Guid.NewGuid(), 1) { DriverHardwareID = @"HW\B" });
+            var initial = Pair(28, 0, version: null);
+            Evidence before = DriverOffers.Scan(catalog, false, () => initial);
+            Check(before.SafeFacts.Contains("match_faulted=0 match_healthy=1 match_disabled=0 match_unverified=0") &&
+                before.SafeFacts.Contains("pnp_complete=1 pnp_present=2 pnp_faults=1 pnp_disabled=0") &&
+                before.Details.Contains("Codice 28") && before.Details.Contains("Nessuna offerta diretta per questa istanza") &&
+                before.Details.Contains("Nessun errore PnP") && before.Details.Contains("9.8.7"),
+                "healthy adapter offer cannot be assigned to a different failing device");
+            Check(DriverDiagnosis.ValidState(before.LocalState) && !before.LocalState.Contains("\\") &&
+                !before.Details.Contains("\\"), "local state contains no device paths");
+            var c = new CaseFile { Topic = "drivers", Question = "Verifica driver" };
+            c.Items.Add(before);
+            string payload = Agent.Input(c, null, new string[0], DecisionIssue.None);
+            foreach (string field in new[] { "pnp1:", "PRIVATE", "Private adapter", "Second driver", "9.8.7", "Vendor-A" })
+                Check(!payload.Contains(field) && !before.SafeFacts.Contains(field), "provider receives aggregate counts only");
+
+            catalog.Entries.Add(new Entry(Guid.NewGuid(), 1) { DriverHardwareID = @"hw\a" });
+            catalog.Entries.Add(new Entry(Guid.NewGuid(), 1) { DriverHardwareID = @"HW\A" });
+            Evidence direct = DriverOffers.Scan(catalog, false, () => initial);
+            Check(direct.SafeFacts.Contains("match_faulted=2 match_healthy=1") && direct.SafeFacts.Contains("pnp_faults=1") &&
+                direct.Details.Contains("Offerte dirette per questa istanza · 2"), "offers counted separately from devices");
+            var ambiguous = Pair(28, 0);
+            ambiguous.AddDevice(@"PRIVATE\C", "Third adapter", null, new[] { @"HW\A" }, 0);
+            Evidence mixed = DriverOffers.Scan(catalog, false, () => ambiguous);
+            Check(mixed.SafeFacts.Contains("match_ambiguous=2") && mixed.SafeFacts.Contains("match_faulted=0"),
+                "an alternative on another device prevents assignment");
+            Check(DriverOffers.Scan(catalog, false, () => Pair(22, -1)).SafeFacts.Contains(
+                "match_faulted=0 match_healthy=0 match_disabled=2 match_unverified=1"), "disabled and unknown are not healthy");
+
+            Evidence after = Recheck(Pair(0, 0, @"private\a", @"hw\a"));
+            after = Wire.Json().Deserialize<Evidence>(Wire.Json().Serialize(after));
+            var priorCase=new CaseFile {Topic="drivers",ObservedUtc=DateTime.UtcNow.AddSeconds(-1)};
+            var newCase=new CaseFile {Topic="drivers",CaseId=priorCase.CaseId};
+            priorCase.Items.Add(DriverOffers.Scan(new Searcher(),false,()=>Pair(0,0)));
+            newCase.Items.Add(DriverOffers.Scan(new Searcher(),false,()=>Pair(0,0)));
+            foreach(var reading in new[]{priorCase,newCase}) {
+                reading.Items.Add(Pair(0,0).Inventory());
+                reading.Items.Add(new Evidence("devices","info","","","complete=1 present=2 unknown=0 disabled=0 faults=0"));
+                reading.Items.Add(new Evidence("drivers","info","","","complete=1 drivers=2"));
+            }
+            Check(GuestDriverTests.Exercise(priorCase,newCase)==0,"fault simulation with two test inventories");
+            newCase.Items[0]=DriverOffers.Scan(new Searcher(),false,()=>Pair(0,0,hardware:@"HW\C"));
+            Check(GuestDriverTests.Exercise(priorCase,newCase)==46,"catalog and device inventory disagree");
+            newCase.Items[1]=Pair(0,0,hardware:@"HW\C").Inventory();
+            Check(GuestDriverTests.Exercise(priorCase,newCase)==33,"insufficient shared hardware for simulation");
+            newCase.ObservedUtc=priorCase.ObservedUtc;
+            Check(GuestDriverTests.Exercise(priorCase,newCase)==31,"stale second reading");
+            Check(DriverDiagnosis.Recovered(before, after) && DriverDiagnosis.Compare(before, after).Contains("stesse istanze") &&
+                !DriverDiagnosis.Recovered(after, after), "recheck named differently, exact instance, version and no new faults");
+            Check(DriverDiagnosis.Recovered(Recheck(Pair(28, 43)), after) &&
+                !DriverDiagnosis.Recovered(Recheck(Pair(28, 43)), Recheck(Pair(0, 43))), "all initial faults must clear");
+            var missing = Recheck(Pair(0, 0, key: null));
+            Check(!DriverDiagnosis.Recovered(before, missing) && DriverDiagnosis.Compare(before, missing).Contains("assenti"),
+                "vanished device is not recovered");
+            foreach (var devices in new[] { Pair(0, 0, @"private\c"), Pair(0, 0, hardware: @"HW\C"),
+                Pair(0, 43), Pair(43, 0), Pair(0, 22), Pair(22, 0), Pair(-1, 0),
+                Pair(0, 0, version: null), Pair(0, 0, version: "unreadable") })
+                Check(!DriverDiagnosis.Recovered(before, Recheck(devices)), "replacement, new problem or unreadable version");
+            Check(!DriverDiagnosis.Recovered(Recheck(Pair(28, 0, hardware: null)), Recheck(Pair(0, 0, hardware: null))),
+                "instance alone without hardware identity does not qualify");
+            var duplicate = Pair(0, 0);
+            duplicate.AddDriver(@"private\a", "Other version", "4.5.6");
+            Check(!DriverDiagnosis.Recovered(before, Recheck(duplicate)), "conflicting driver versions");
+            duplicate.AddDevice(@"private\a", "Both devices", new[] { @"HW\C" }, null, 0);
+            Check(!DriverDiagnosis.ValidState(Recheck(duplicate).LocalState), "duplicate instance invalidates inventory");
+            var incomplete = Pair(0, 0);
+            incomplete.DriversComplete = false;
+            Check(!DriverDiagnosis.Recovered(before, Recheck(incomplete)), "incomplete driver query");
+            incomplete = Pair(0, 0);
+            incomplete.DevicesComplete = false;
+            Check(!DriverDiagnosis.Recovered(before, Recheck(incomplete)) &&
+                !DriverDiagnosis.Recovered(before, DriverOffers.Scan(new Searcher { Code = 3 }, true, () => Pair(0, 0))),
+                "partial device or catalog query");
+            after.SafeFacts += " pnp_faults=0";
+            Check(!DriverDiagnosis.Recovered(before, after), "duplicate counters");
+            after = Recheck(Pair(0, 0));
+            after.SafeFacts = after.SafeFacts.Replace("pnp_faults=0", "pnp_faults=1");
+            Check(!DriverDiagnosis.Recovered(before, after), "inconsistent inventory counters");
+            after = Recheck(Pair(0, 0));
+            string state = after.LocalState;
+            foreach (var malformed in new[] { null, "", "pnp1:bad!", state.Substring(0, state.Length - 2),
+                state.Substring(0, 5) + (state[5] == 'A' ? "B" : "A") + state.Substring(6) })
+            {
+                after.LocalState = malformed;
+                Check(!DriverDiagnosis.ValidState(malformed) && !DriverDiagnosis.Recovered(before, after),
+                    "missing or corrupt inventory is inconclusive");
+            }
+            Console.WriteLine("PASS same-device driver diagnosis, local privacy and recovery evidence");
+        }
+
         public static void Run()
         {
+            InstanceCases();
+            var local=new Searcher();
+            local.Entries.Add(new Entry(Guid.NewGuid(),1));
+            var prior=new CaseFile { Topic="drivers" };
+            prior.Items.Add(DriverOffers.Scan(local,false));
+            var online=new CaseFile { Topic="drivers" };
+            online.Items.Add(DriverOffers.Scan(new Searcher(),true));
+            string diff=Triage.Difference(prior,online);
+            Check(Triage.CompleteOffers(prior,false)==1 && Triage.CompleteOffers(online,true)==0 &&
+                diff.Contains("precedente   1") && diff.Contains("attuali   0") && !diff.Contains("1 → 0") &&
+                Triage.Local(online).Contains("Nessun pacchetto da valutare"),"different catalog sources are not a driver change");
+            online.Items[0]=DriverOffers.Scan(new Searcher{Code=3},true);
+            Check(Triage.CompleteOffers(online,true)<0 && Triage.Difference(prior,online).Contains("non disponibile") &&
+                Triage.Local(online).Contains("non conclusiva"),"partial online observation never equals zero");
+            online.Items[0]=DriverOffers.Scan(local,true);
+            Check(Triage.CompleteOffers(online,true)==1 && Triage.Local(online).Contains("Apri il risultato"),
+                "review a nonempty online result");
+            Console.WriteLine("PASS different, incomplete and matching cache and online driver searches");
             var fake = new Searcher();
             Evidence e = DriverOffers.Scan(fake, false);
             Check(!fake.Online && !fake.CanAutomaticallyUpgradeService, "cache-only mode");

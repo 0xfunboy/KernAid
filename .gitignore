@@ -22,3 +22,22 @@ rescue/live-build/.build
 .env
 .env.*
 !.env.example
+
+# Local lab and release artifacts. Only source and public manifests go in Git.
+*.iso
+*.img
+*.qcow2
+*.vhd
+*.vhdx
+*.avhdx
+*.wim
+*.esd
+*.pfx
+*.p12
+*.private
+*.isolated
+*.vmrs
+*.vmcx
+*.vmgs
+*.dmp
+*.ppm

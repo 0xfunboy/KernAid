@@ -1,4 +1,4 @@
-//! Console frontend for the existing R0 collectors. No user paths, mounts or repair broker.
+//! Rescue console and GUI. Offline targets are selected locally from the protected inventory.
 #![forbid(unsafe_code)]
 
 use kernaid_linux_pack::{
@@ -24,8 +24,14 @@ mod drivers;
 mod gui;
 #[path = "core/network.rs"]
 mod network;
+#[path = "core/offline/mod.rs"]
+mod offline;
 #[path = "core/probes.rs"]
 mod probes;
+#[path = "core/tools.rs"]
+mod tools;
+#[path = "core/triage.rs"]
+mod triage;
 
 const SCAN_LIMIT: Duration = Duration::from_secs(8);
 const PAGE: usize = 8;
@@ -348,6 +354,7 @@ fn input_line() -> String {
 }
 
 fn scan() -> Option<(Vec<Device>, storage_health::StorageHealthSnapshot)> {
+    let _lease = offline::DISK_GATE.try_lock().ok()?;
     let disks = inventory()
         .filter(|ds| protect(ds))
         .and_then(|_| inventory())
@@ -397,6 +404,22 @@ fn evidence(
     results: &Results,
 ) -> (String, Vec<usize>) {
     let mut summary = system.to_owned();
+    summary.push_str(&format!("Ethernet Rescue · {}\n", network::current().1));
+    for (group, title) in [("net", "rete"), ("storage", "dischi"), ("input", "USB")] {
+        summary.push_str(&format!(
+            "Moduli {title} · {}\n",
+            drivers::driver_status(group)
+        ));
+    }
+    // A warning out of preview range still takes priority over all tests.
+    let danger = lines.iter().any(|l| l.starts_with("  ! Interrompi"))
+        || results
+            .values()
+            .any(|s| s.ends_with(": repair-required") || s.ends_with(": degraded"));
+    if danger {
+        summary.push_str(triage::STOP);
+        summary.push('\n');
+    }
     for line in lines.iter().take(32) {
         summary.push_str(line);
         summary.push('\n');
@@ -410,7 +433,9 @@ fn evidence(
     }
     let available: Vec<_> = (1..=choices.len())
         .filter(|n| {
-            !results.contains_key(&n.to_string()) && summary.contains(&format!("[{n}] Verifica"))
+            !danger
+                && !results.contains_key(&n.to_string())
+                && summary.contains(&format!("[{n}] Verifica"))
         })
         .collect();
     summary.push_str(&format!(
@@ -472,7 +497,7 @@ fn main() -> ExitCode {
             "Nessun volume montato. Per i dati importanti lavora su una copia.".to_owned();
         loop {
             print!(
-                "\x1b[2J\x1b[H\x1b[1;36m  KernAid   /   Rescue AI   0.1.0-rc.3\x1b[0m      SOLA LETTURA\n\n"
+                "\x1b[2J\x1b[H\x1b[1;36m  KernAid   /   Rescue AI   0.1.0-rc.8\x1b[0m      SOLA LETTURA\n\n"
             );
             let net = network::current();
             network::show(net);
@@ -502,14 +527,6 @@ fn main() -> ExitCode {
             let input = network::read_choice(net);
             match input.as_str() {
                 "" | "ai" => {
-                    if !assistant::ready() {
-                        message = if network::current().0 == "disabled" {
-                            "Per usare l'AI riavvia con Diagnosi assistita.".into()
-                        } else {
-                            "AI in attesa di rete. Collega il cavo o premi C e Invio.".into()
-                        };
-                        continue;
-                    }
                     if stable.is_some() && probes.run(SCAN_LIMIT, inventory).flatten() != stable {
                         break;
                     }

@@ -14,18 +14,28 @@ namespace KernAid.Maintenance
 {
     // The caller owns approval, the exclusive transaction and its durable journal.
     // Never change startup policy, start a dependency explicitly or stop a process.
-    internal sealed class ServiceRepair
+    internal sealed partial class ServiceRepair
     {
         public string Name, Title, Fingerprint, Summary, ConfigId;
         public bool CanStart, Running, Stopped, CleanStop;
+        internal bool RequestedResume {get; private set;}
+        internal bool RequestedSearch {get{return RequestedResume && Name=="WSearch";}}
+        internal bool RequestedAudio {get{return RequestedResume && Name=="Audiosrv";}}
+        internal bool RequestedSpooler {get{return RequestedResume && Name=="Spooler";}}
         private bool canStop;
+        internal bool CanRestore { get {return Running && canStop;} }
+        private uint processId;
         private long created;
 
         private const uint OwnProcess=16, Automatic=2, StateStopped=1, Starting=2, Stopping=3, StateRunning=4;
         private const uint QueryRights=1|4|8, StartRight=16, StopRight=32;
 
-        // Exclude the spooler (starting it can resume queued work) and shared
-        // hosts (PID + birth time cannot identify a service restart in that host).
+        // PID + birth time cannot identify a service restart in a shared host.
+        // Only the spooler may also have Windows' interactive-service flag.
+        static bool Dedicated(string name,uint type)
+        {
+            return type==OwnProcess || (name=="Spooler" && type==(OwnProcess|0x100));
+        }
         private sealed class Profile
         {
             public readonly string Name, Title, Exe, Args, Dll, Account;
@@ -37,12 +47,19 @@ namespace KernAid.Maintenance
         }
 
         private static readonly Profile[] Profiles={
+#if KERNAID_SCM_TRIAL
+            // Dedicated test compilation. No production service is addressable.
+            new Profile(TrialMedia.ServiceName,"Servizio temporaneo KernAid-LAB",TrialMedia.Binary,
+                "","",@"NT AUTHORITY\LocalService","RpcSs")
+#else
             new Profile("Audiosrv","Audio di Windows","svchost.exe"," -k LocalServiceNetworkRestricted -p",
                 "Audiosrv.dll",@"NT AUTHORITY\LocalService","AudioEndpointBuilder","RpcSs"),
             new Profile("StiSvc","Acquisizione immagini Windows","svchost.exe"," -k imgsvc",
                 "wiaservc.dll",@"NT AUTHORITY\LocalService","RpcSs"),
             new Profile("WSearch","Windows Search","SearchIndexer.exe"," /Embedding",
-                "","LocalSystem","RpcSs","BrokerInfrastructure")
+                "","LocalSystem","RpcSs","BrokerInfrastructure"),
+            new Profile("Spooler","Spooler di stampa","spoolsv.exe","","","LocalSystem","RPCSS","http")
+#endif
         };
 
         private static bool Same(string a,string b) { return String.Equals(a,b,StringComparison.OrdinalIgnoreCase); }
@@ -56,6 +73,7 @@ namespace KernAid.Maintenance
         {
             var result=new List<ServiceRepair>();
             foreach(var p in Profiles) {
+                if(p.Name=="Spooler")continue; // Explicit review only. Never wake print providers in inventory.
                 try {
                     using(var scm=Connect())
                     using(var service=Open(scm,p.Name,QueryRights))
@@ -77,9 +95,63 @@ namespace KernAid.Maintenance
                 return Capture(scm,service,p);
         }
 
+        // A planned stop is not a crash. Only a separate, explicitly requested
+        // review may offer a clean start. Evaluate sets CleanStop only
+        // after checking the automatic, isolated process and all dependencies.
+        internal static ServiceRepair ReadRequestedSearch()
+        {
+            return RequestedSearchRow(Read("WSearch"));
+        }
+        internal static ServiceRepair RequestedSearchRow(ServiceRepair row)
+        {
+            Check.Require(row!=null && row.Name=="WSearch","Richiesta diversa da Windows Search.");
+            return RequestedRow(row);
+        }
+        internal static ServiceRepair ReadRequestedAudio()
+        {
+            return RequestedAudioRow(Read("Audiosrv"));
+        }
+        internal static ServiceRepair RequestedAudioRow(ServiceRepair row)
+        {
+            Check.Require(row!=null && row.Name=="Audiosrv","Richiesta diversa da Audio di Windows.");
+            return RequestedRow(row);
+        }
+        internal static ServiceRepair ReadRequestedSpooler()
+        {
+            return RequestedSpoolerRow(Read("Spooler"));
+        }
+        internal static ServiceRepair RequestedSpoolerRow(ServiceRepair row)
+        {
+            Check.Require(row!=null && row.Name=="Spooler","Richiesta diversa dallo spooler di stampa.");
+            return RequestedRow(row);
+        }
+        static ServiceRepair RequestedRow(ServiceRepair row)
+        {
+            if(!row.CleanStop || !row.Stopped || row.Running || row.CanStart ||
+                String.IsNullOrEmpty(row.ConfigId) || String.IsNullOrEmpty(row.Fingerprint)) {
+                row.CanStart=false;
+                row.Summary="Stato diverso dall'arresto regolare richiesto. "+row.Summary;
+                return row;
+            }
+            row.RequestedResume=true;
+            row.CanStart=true;
+            row.Summary=row.RequestedSpooler ?
+                "Spooler automatico, arresto regolare con codice 0. Processo dedicato spoolsv.exe, RPCSS e HTTP attivi. "+
+                "Nessun servizio dipendente attivo. Solo Microsoft Print to PDF locale. Cartella di stampa vuota. "+
+                "Non verranno eliminati documenti. La stampa effettiva richiede una prova separata." :
+                row.RequestedAudio ?
+                "Audio di Windows (Audiosrv) automatico, arrestato regolarmente, codice 0. "+
+                "Processo dedicato. AudioEndpointBuilder e RpcSs attivi. Nessun servizio dipendente in esecuzione. "+
+                "Conferma solo se vuoi riprendere il servizio audio. Il funzionamento di altoparlanti e microfono richiede una prova separata." :
+                "Windows Search (WSearch) automatico, arrestato regolarmente, codice 0. "+
+                "SearchIndexer.exe ha un processo dedicato. Dipendenze attive e nessun servizio dipendente in esecuzione. "+
+                "L'arresto potrebbe essere intenzionale. Conferma solo se vuoi riprendere l'indicizzazione.";
+            return row;
+        }
+
         internal struct Snapshot
         {
-            internal string Name, Config;
+            internal string Name, Config, QueueProfile;
             internal uint Type, Start, State, Exit, Detail, Pid, Controls;
             internal long Birth;
             internal bool DependenciesReady, ActiveDependents, Delayed;
@@ -91,16 +163,26 @@ namespace KernAid.Maintenance
         {
             var p=Find(s.Name);
             Check.Require(!String.IsNullOrEmpty(s.Config),"Configurazione del servizio incompleta.");
+            if(p.Name=="Spooler") {
+                Check.Require(System.Text.RegularExpressions.Regex.IsMatch(s.QueueProfile??"",@"\A[0-9a-f]{64}\z"),
+                    "Profilo della coda di stampa non confermato.");
+                s.Config=Check.Join(s.Config,s.QueueProfile);
+            }
             var row=new ServiceRepair {Name=p.Name,Title=p.Title,Stopped=s.State==StateStopped,
-                Running=s.State==StateRunning,created=s.Birth};
+                Running=s.State==StateRunning,processId=s.Pid,created=s.Birth};
             row.ConfigId=Check.Join("SCM.1",p.Name,s.Config,Number(s.Type),Number(s.Start),s.Delayed?"1":"0");
             row.Fingerprint=Check.Join(row.ConfigId,Number(s.State),Number(s.Exit),Number(s.Detail),
                 Number(s.Pid),Number(s.Birth),Number(s.Controls),s.DependenciesReady?"1":"0",s.ActiveDependents?"1":"0");
             // Only explicit failed starts/crashes. A deliberate stop, an unused
             // delayed service (1077) or a logon failure is never a diagnosis.
             bool failure=s.Exit==1067 || s.Exit==1053 || s.Exit==1068 || (s.Exit==1066 && s.Detail!=0);
-            if(s.Type!=OwnProcess) row.Summary="Processo condiviso o tipo non supportato.";
+            if(!Dedicated(p.Name,s.Type)) row.Summary="Processo condiviso o tipo non supportato.";
+#if KERNAID_SCM_TRIAL
+            else if(s.Start!=3 || s.Delayed) row.Summary="Avvio diverso dal servizio di collaudo.";
+#else
             else if(s.Start!=Automatic) row.Summary="Avvio non automatico. Configurazione rispettata.";
+            else if(p.Name=="Spooler" && s.Delayed) row.Summary="Avvio ritardato dello spooler non previsto.";
+#endif
             else if(!row.Running && !row.Stopped) row.Summary="Servizio in transizione o in pausa.";
             else if(row.Running) {
                 Check.Require(s.Pid!=0 && s.Birth>0,"Identità dell’istanza in esecuzione non verificabile.");
@@ -109,13 +191,17 @@ namespace KernAid.Maintenance
             }
             else if(s.Pid!=0 || s.Birth!=0 || s.Controls!=0) row.Summary="Arresto non confermato.";
             else if(!s.DependenciesReady || s.ActiveDependents) row.Summary="Dipendenze non pronte o servizi dipendenti attivi.";
-            else if(!failure) {
+            else if(!failure || p.Name=="Spooler") {
                 row.CleanStop=s.Exit==0 && s.Detail==0;
                 row.Summary="Fermo, senza errore di avvio idoneo. Codice Windows "+Number(s.Exit)+".";
             }
             else {
                 row.CanStart=true;
+#if KERNAID_SCM_TRIAL
+                row.Summary="Servizio di prova a richiesta arrestato. Errore Windows "+
+#else
                 row.Summary="Servizio automatico"+(s.Delayed?" (avvio ritardato)":"")+" arrestato. Errore Windows "+
+#endif
                     Number(s.Exit)+(s.Exit==1066?" ("+Number(s.Detail)+")":"")+". Processo dedicato "+p.Exe+
                     (p.Dll==""?"":" con "+p.Dll)+", account "+p.Account+". Dipendenze attive "+
                     String.Join(", ",p.Dependencies)+". Nessun servizio dipendente attivo.";
@@ -125,17 +211,21 @@ namespace KernAid.Maintenance
 
         internal static void Authorize(ServiceRepair expected,ServiceRepair fresh,bool restore)
         {
-            Check.Require(expected!=null && fresh!=null && expected.Name==fresh.Name &&
+            if(expected!=null && fresh!=null && expected.Name==fresh.Name &&
                 expected.ConfigId==fresh.ConfigId && expected.Fingerprint==fresh.Fingerprint &&
-                (restore ? fresh.Running && fresh.canStop : fresh.Stopped && fresh.CanStart),
-                "Stato, istanza, dipendenze o configurazione cambiati. Operazione sospesa.");
+                expected.RequestedResume==fresh.RequestedResume &&
+                (restore ? fresh.CanRestore : fresh.Stopped && fresh.CanStart))return;
+            // The rollback journal must remember an observed loss of ownership
+            // even if a later read matches the old snapshot again.
+            if(restore)throw new ServiceStateChanged();
+            throw new Refusal("Stato, istanza, dipendenze o configurazione cambiati. Operazione sospesa.");
         }
 
         internal static void ValidateStart(ServiceRepair before,ServiceRepair after,long earliest,long latest)
         {
-            Check.Require(before.CanStart && after.Running && before.Name==after.Name && before.ConfigId==after.ConfigId &&
+            Check.Require(before.CanStart && after.CanRestore && before.Name==after.Name && before.ConfigId==after.ConfigId &&
                 earliest>0 && after.created>=earliest && after.created<=latest,
-                "Il nuovo processo non è attribuibile con certezza all’avvio. Verifica richiesta.");
+                "Identità o possibilità di arresto del nuovo processo non confermata. Verifica richiesta.");
         }
 
         public static ServiceRepair Start(ServiceRepair expected)
@@ -144,13 +234,16 @@ namespace KernAid.Maintenance
             using(var scm=Connect())
             using(var service=Open(scm,p.Name,QueryRights|StartRight|StopRight)) {
                 var before=Capture(scm,service,p);
+                if(expected.RequestedSearch)before=RequestedSearchRow(before);
+                else if(expected.RequestedAudio)before=RequestedAudioRow(before);
+                else if(expected.RequestedSpooler)before=RequestedSpoolerRow(before);
                 Authorize(expected,before,false);
                 long earliest,latest;
                 GetSystemTimeAsFileTime(out earliest);
                 Native(StartServiceW(service,0,IntPtr.Zero),"Avvio rifiutato");
                 GetSystemTimePreciseAsFileTime(out latest);
-                WaitFor(service,Starting,StateRunning);
-                var after=Capture(scm,service,p);
+                uint started=WaitForRunning(service,p);
+                var after=Capture(scm,service,p,false,started);
                 ValidateStart(before,after,earliest,latest);
                 return after;
             }
@@ -159,12 +252,55 @@ namespace KernAid.Maintenance
         public static void Restore(ServiceRepair expectedRunning)
         {
             var p=Find(expectedRunning==null ? null : expectedRunning.Name);
+            bool queryOnly;
             using(var scm=Connect())
-            using(var service=Open(scm,p.Name,QueryRights|StopRight)) {
+            using(var service=Open(scm,p.Name,QueryRights|StopRight))
+            using(var process=OpenInstance(p,expectedRunning.processId,out queryOnly)) {
+                long birth,exit,kernel,user;
+                Native(!process.IsInvalid,"Processo di ripristino non accessibile");
+                Check.Require(GetProcessTimes(process,out birth,out exit,out kernel,out user),"Processo di ripristino non confermato.");
+                if(birth!=expectedRunning.created)throw new ServiceStateChanged();
                 Authorize(expectedRunning,Capture(scm,service,p),true);
-                Status ignored;
-                Native(ControlService(service,1,out ignored),"Arresto ordinario rifiutato");
-                WaitFor(service,Stopping,StateStopped);
+                RequireLiveProcess(process,queryOnly);
+                // One ordinary SCM stop, tagged as planned application
+                // maintenance. Retain the process identity in the SCM reply.
+                const uint Planned=0x40000000,Application=0x50000,Maintenance=2;
+                var reply=new StopReason {Reason=Planned|Application|Maintenance};
+                if(!ControlServiceExW(service,1,1,ref reply)) {
+                    int error=Marshal.GetLastWin32Error();
+                    string detail="";
+                    if(error==1061 || error==1062) {
+                        var observed=StatusOf(service);
+                        // Never resend STOP. A transition error says nothing
+                        // about who stopped this instance. Verify the retained
+                        // process, its exit and two subsequent SCM snapshots.
+                        if(error==1061 && (observed.Basic.State==StateStopped || observed.Basic.State==Stopping) &&
+                            ExitedCleanly(process,queryOnly)) {
+                            var first=Capture(scm,service,p);
+                            if(first.CleanStop) {
+                                Thread.Sleep(125);
+                                var second=Capture(scm,service,p);
+                                if(ObservedStop(expectedRunning,first,second))throw new ObservedServiceStop();
+                            }
+                        }
+                        detail="Stato SCM "+Number(reply.Status.Basic.State)+" → "+Number(observed.Basic.State)+
+                            ", uscita "+Number(observed.Basic.Exit)+"/"+Number(observed.Basic.Detail)+". ";
+                    }
+                    throw new Refusal("Arresto ordinario rifiutato (Windows "+Number(error)+"). "+
+                        detail+"Nessun secondo comando inviato. Verifica lo stato in Ripristino.");
+                }
+                if(reply.Status.Basic.State==StateRunning && reply.Status.Pid!=expectedRunning.processId)
+                    throw new ServiceStateChanged();
+                // STOP may be acknowledged before STOP_PENDING is reported.
+                // Poll once per interval, without repeating the control.
+                AwaitStop(delegate {
+                    var current=StatusOf(service);
+                    if(current.Basic.State==StateRunning) {
+                        if(current.Pid!=expectedRunning.processId ||
+                            ProcessBirth(p,current.Pid,false)!=expectedRunning.created)throw new ServiceStateChanged();
+                    }
+                    return current.Basic.State;
+                },()=>Thread.Sleep(125));
                 var after=Capture(scm,service,p);
                 // A normal stop replaces the historical exit code. The backup
                 // keeps that evidence. No attempt to recreate a previous fault.
@@ -172,19 +308,41 @@ namespace KernAid.Maintenance
             }
         }
 
-        private static void WaitFor(ScHandle service,uint pending,uint goal)
+        internal static bool ObservedStop(ServiceRepair expected,ServiceRepair first,ServiceRepair second)
+        {
+            return expected.Running && expected.canStop && first.CleanStop && second.CleanStop &&
+                first.Name==expected.Name && second.Name==expected.Name &&
+                first.ConfigId==expected.ConfigId && second.ConfigId==expected.ConfigId &&
+                first.Fingerprint==second.Fingerprint;
+        }
+
+        internal static void AwaitStop(Func<uint> observe,Action pause)
+        {
+            var watch=Stopwatch.StartNew();
+            bool pending=false;
+            for(int i=0;i<80 && watch.ElapsedMilliseconds<10000;i++){
+                uint state=observe();
+                if(state==StateStopped)return;
+                if(state==Stopping)pending=true;
+                else if(pending || state!=StateRunning)break;
+                pause();
+            }
+            throw new Refusal("Arresto regolare non confermato. Nessun arresto forzato.");
+        }
+
+        private static uint WaitForRunning(ScHandle service,Profile p)
         {
             var watch=Stopwatch.StartNew();
             do {
-                uint state=StatusOf(service).Basic.State;
-                if(state==goal) return;
-                if(state!=pending) break;
+                var st=StatusOf(service);
+                if(st.Basic.State==StateRunning && Dedicated(p.Name,st.Basic.Type) && st.Pid!=0)return st.Pid;
+                if(st.Basic.State!=Starting) break;
                 Thread.Sleep(125);
             } while(watch.ElapsedMilliseconds<10000);
             throw new Refusal("Stato finale del servizio non confermato. Nessun arresto forzato.");
         }
 
-        private static ServiceRepair Capture(ScHandle scm,ScHandle service,Profile p,bool inspectOnly=false)
+        private static ServiceRepair Capture(ScHandle scm,ScHandle service,Profile p,bool inspectOnly=false,uint started=0)
         {
             var s=new Snapshot {Name=p.Name};
             s.Config=Configuration(service,p,out s.Type,out s.Start,out s.Delayed);
@@ -194,10 +352,19 @@ namespace KernAid.Maintenance
                     if(StatusOf(d).Basic.State!=StateRunning) s.DependenciesReady=false;
 
             var st=StatusOf(service);
-            Check.Require(st.Basic.Type==s.Type,"Tipo del servizio incoerente.");
+            Check.Require(st.Basic.Type==s.Type || (p.Name=="Spooler" && s.Type==0x110 && st.Basic.Type==OwnProcess),
+                "Tipo del servizio incoerente.");
             s.State=st.Basic.State; s.Exit=st.Basic.Exit; s.Detail=st.Basic.Detail;
             s.Pid=st.Pid; s.Controls=st.Basic.Controls;
-            if(s.State==StateRunning && s.Type==OwnProcess) s.Birth=ProcessBirth(p,s.Pid,inspectOnly);
+            if(started!=0)
+                Check.Require(!inspectOnly && s.State==StateRunning && Dedicated(p.Name,s.Type) && s.Pid==started,
+                    "Istanza cambiata durante l’avvio del servizio.");
+            if(s.State==StateRunning && Dedicated(p.Name,s.Type)) s.Birth=ProcessBirth(p,s.Pid,inspectOnly);
+            if(p.Name=="Spooler") {
+                Check.Require(Dedicated(p.Name,s.Type) && (s.State==StateStopped || s.State==StateRunning),
+                    "Spooler in transizione o processo non dedicato.");
+                s.QueueProfile=SpoolGuard.Inspect(s.State==StateRunning);
+            }
             int needed,count;
             if(!EnumDependentServicesW(service,1,IntPtr.Zero,0,out needed,out count)) {
                 Native(Marshal.GetLastWin32Error()==234,"Lettura dei servizi dipendenti non riuscita");
@@ -207,15 +374,27 @@ namespace KernAid.Maintenance
             Check.Require(st.Equals(StatusOf(service)),"Stato del servizio cambiato durante la verifica.");
             // Unelevated inventory may see SCM status but lack access to a
             // system process. Never give that partial view a transaction token.
-            if(inspectOnly && s.State==StateRunning && s.Birth==0 && s.Type==OwnProcess)
+            if(inspectOnly && s.State==StateRunning && s.Birth==0 && Dedicated(p.Name,s.Type))
                 return new ServiceRepair {Name=p.Name, Title=p.Title, Running=true, Fingerprint="", ConfigId="",
                     Summary="In esecuzione. Identità del processo non accessibile, nessun intervento."};
             return Evaluate(s);
         }
 
+        private static SafeProcessHandle OpenInstance(Profile profile,uint pid,out bool queryOnly)
+        {
+            const uint QueryLimitedInformation=0x1000,Synchronize=0x00100000;
+            var handle=OpenProcess(QueryLimitedInformation|Synchronize,false,pid);
+            queryOnly=handle.IsInvalid && Marshal.GetLastWin32Error()==5 &&
+                (profile.Name=="WSearch" || profile.Name=="Audiosrv" || profile.Name=="Spooler");
+            if(!queryOnly)return handle;
+            handle.Dispose();
+            return OpenProcess(QueryLimitedInformation,false,pid);
+        }
+
         private static long ProcessBirth(Profile p,uint pid,bool inspectOnly)
         {
-            using(var process=OpenProcess(0x1000,false,pid)) {
+            bool queryOnly;
+            using(var process=OpenInstance(p,pid,out queryOnly)) {
                 if(inspectOnly && process.IsInvalid && Marshal.GetLastWin32Error()==5) return 0;
                 Native(!process.IsInvalid,"Processo non accessibile");
                 long birth,exit,kernel,user;
@@ -223,10 +402,56 @@ namespace KernAid.Maintenance
                 var image=new StringBuilder(size);
                 Native(QueryFullProcessImageNameW(process,0,image,ref size),"Processo non identificato");
                 Native(GetProcessTimes(process,out birth,out exit,out kernel,out user),"Ora di avvio non disponibile");
-                Check.Require(exit==0 && Same(image.ToString(),Path.Combine(Environment.SystemDirectory,p.Exe)),
+                Check.Require(birth>0,"Ora di avvio del processo non valida.");
+                RequireLiveProcess(process,queryOnly);
+                Check.Require(Same(image.ToString(),Path.Combine(Environment.SystemDirectory,p.Exe)),
                     "Processo del servizio diverso da quello previsto.");
                 return birth;
             }
+        }
+
+        // A service process may permit limited queries but deny SYNCHRONIZE.
+        // Retain the same process object throughout. 259 alone could also be
+        // an exit code. Require a live thread owner in a fresh system snapshot
+        // between two reads, in addition to the SCM, image and birth checks.
+        private static bool HasThread(uint pid)
+        {
+            const uint Threads=4;
+            using(var snapshot=CreateToolhelp32Snapshot(Threads,0)) {
+                Native(!snapshot.IsInvalid,"Stato dei thread non disponibile");
+                var entry=new ThreadEntry();
+                uint size=(uint)Marshal.SizeOf(typeof(ThreadEntry));
+                entry.Size=size;
+                Native(Thread32First(snapshot,ref entry),"Lettura dei thread non riuscita");
+                do {
+                    Check.Require(entry.Size>=16,"Voce thread incompleta.");
+                    if(entry.Owner==pid && entry.Id!=0)return true;
+                    entry.Size=size;
+                } while(Thread32Next(snapshot,ref entry));
+                Native(Marshal.GetLastWin32Error()==18,"Verifica dei thread interrotta");
+                return false;
+            }
+        }
+        internal static void RequireLiveProcess(SafeProcessHandle process,bool queryOnly=false)
+        {
+            const uint WaitTimeout=0x102,StillActive=259;
+            uint code,pid;
+            Check.Require(process!=null && !process.IsInvalid && !process.IsClosed &&
+                (queryOnly ? (pid=GetProcessId(process))!=0 && GetExitCodeProcess(process,out code) && code==StillActive &&
+                    HasThread(pid) && GetExitCodeProcess(process,out code) && code==StillActive :
+                    WaitForSingleObject(process,0)==WaitTimeout),"Processo del servizio terminato o non verificabile.");
+        }
+        private static bool ExitedCleanly(SafeProcessHandle process,bool queryOnly)
+        {
+            uint code;
+            if(!queryOnly)return WaitForSingleObject(process,5000)==0 && GetExitCodeProcess(process,out code) && code==0;
+            // A zero exit code on the retained process cannot mean STILL_ACTIVE.
+            var watch=Stopwatch.StartNew();
+            while(watch.ElapsedMilliseconds<5000 && GetExitCodeProcess(process,out code)) {
+                if(code!=259)return code==0;
+                Thread.Sleep(125);
+            }
+            return false;
         }
 
         private static string FileId(string name)
@@ -334,6 +559,16 @@ namespace KernAid.Maintenance
             public Status Basic;
             public uint Pid,Flags;
         }
+        [StructLayout(LayoutKind.Sequential)] private struct ThreadEntry
+        {
+            public uint Size,Usage,Id,Owner,BasePriority,DeltaPriority,Flags;
+        }
+        [StructLayout(LayoutKind.Sequential)] private struct StopReason
+        {
+            public uint Reason;
+            public IntPtr Comment;
+            public ProcessStatus Status;
+        }
 
         private const string Adv="advapi32.dll",Kernel="kernel32.dll";
         [DllImport(Adv,ExactSpelling=true,SetLastError=true)] private static extern ScHandle OpenSCManagerW(IntPtr machine,IntPtr database,uint rights);
@@ -344,8 +579,14 @@ namespace KernAid.Maintenance
         [DllImport(Adv,ExactSpelling=true,SetLastError=true)] private static extern bool QueryServiceConfig2W(ScHandle h,int level,out int value,int size,out int needed);
         [DllImport(Adv,ExactSpelling=true,SetLastError=true)] private static extern bool EnumDependentServicesW(ScHandle h,int state,IntPtr data,int size,out int needed,out int count);
         [DllImport(Adv,ExactSpelling=true,SetLastError=true)] private static extern bool StartServiceW(ScHandle h,int argc,IntPtr args);
-        [DllImport(Adv,ExactSpelling=true,SetLastError=true)] private static extern bool ControlService(ScHandle h,int code,out Status result);
+        [DllImport(Adv,ExactSpelling=true,SetLastError=true)] private static extern bool ControlServiceExW(ScHandle h,uint control,uint level,ref StopReason reason);
         [DllImport(Kernel,ExactSpelling=true,SetLastError=true)] private static extern SafeProcessHandle OpenProcess(uint rights,bool inherit,uint pid);
+        [DllImport(Kernel,ExactSpelling=true,SetLastError=true)] private static extern uint GetProcessId(SafeProcessHandle process);
+        [DllImport(Kernel,ExactSpelling=true,SetLastError=true)] private static extern SafeFileHandle CreateToolhelp32Snapshot(uint flags,uint pid);
+        [DllImport(Kernel,ExactSpelling=true,SetLastError=true)] private static extern bool Thread32First(SafeFileHandle snapshot,ref ThreadEntry entry);
+        [DllImport(Kernel,ExactSpelling=true,SetLastError=true)] private static extern bool Thread32Next(SafeFileHandle snapshot,ref ThreadEntry entry);
+        [DllImport(Kernel,ExactSpelling=true,SetLastError=true)] private static extern uint WaitForSingleObject(SafeProcessHandle process,uint milliseconds);
+        [DllImport(Kernel,ExactSpelling=true,SetLastError=true)] private static extern bool GetExitCodeProcess(SafeProcessHandle process,out uint result);
         [DllImport(Kernel,ExactSpelling=true,SetLastError=true)] private static extern bool GetProcessTimes(SafeProcessHandle process,out long creation,out long exit,out long kernel,out long user);
         [DllImport(Kernel,ExactSpelling=true,SetLastError=true,CharSet=CharSet.Unicode)] private static extern bool QueryFullProcessImageNameW(SafeProcessHandle process,int flags,StringBuilder name,ref int length);
         [DllImport(Kernel,ExactSpelling=true)] private static extern void GetSystemTimeAsFileTime(out long time);

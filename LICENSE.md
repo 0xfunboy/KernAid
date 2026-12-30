@@ -4,8 +4,9 @@ Version 1.1, 13 September 2026
 
 **Copyright (c) 2026 0xfunboy**
 
-This is a source-available, non-commercial license. Commercial use requires
-separate written permission from 0xfunboy.
+This is a source-available, non-commercial license.
+
+Commercial use requires separate written permission from 0xfunboy.
 
 ## 1. Scope and Existing Rights
 

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' file:">
+<title>KernAid · Guida alla chiavetta</title>
+<link rel="icon" href="Prove/KernAid.png">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101b27;color:#f4f8fc;font:16px/1.53 "Segoe UI",sans-serif}
+main{width:min(980px,94%);margin:32px auto 60px}
+header,footer,.brand{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between;border-bottom:1px solid #33495b;padding-bottom:19px}
+.brand{font-size:23px;font-weight:650;letter-spacing:-.7px}img{border-radius:11px}
+small,.meta{color:#afc3d6;font-size:14px}
+h1{font-size:clamp(29px,4vw,42px);line-height:1.13;letter-spacing:-1.3px;font-weight:650;margin:36px 0 12px}
+h2{font-size:21px;line-height:1.2;letter-spacing:-.35px;margin:6px 0 14px}
+h3{font-size:17px;margin:18px 0 6px}
+p{margin:7px 0 14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(345px,100%),1fr));gap:18px;margin:24px 0}
+article,details{border:1px solid #344d62;border-radius:15px;background:#172838;padding:23px}
+article{display:flex;flex-direction:column;align-items:flex-start}
+.kicker{color:#74e6d5;text-transform:uppercase;font-size:12px;font-weight:700;letter-spacing:1.5px}
+ol{margin:3px 0 20px;padding-left:22px}
+li{margin:6px 0}
+code{font:14px/1.5 Consolas,monospace;overflow-wrap:anywhere}
+.path{border-radius:9px;background:#0f1c29;padding:11px;margin-top:auto;width:100%;display:block}
+.warn{color:#ffd69d;margin:0 0 19px}
+a{color:#74e6d5;text-decoration-thickness:1px;text-underline-offset:4px}
+summary{cursor:pointer;font-weight:600}
+details{padding:16px 21px;margin-top:12px}
+details[open] summary{margin-bottom:13px}
+footer{margin-top:24px;gap:9px 22px;font-size:14px}
+@media print{body,article,details,.path{background:white;color:black}small,.kicker,.meta,a,.warn{color:#164c56}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="brand"><img src="Prove/KernAid.png" width="42" height="42" alt="">KernAid</div>
+<div class="meta">Laboratorio · Linux RC5 &nbsp; / &nbsp; Windows P91 · Anteprima x64</div>
+</header>
+<h1>Come vuoi avviare KernAid?</h1>
+<p>Usa l’immagine per avere entrambe le modalità sulla stessa chiavetta. Se ti serve solo l’app Windows, basta il file EXE.</p>
+<div class="grid">
+<article>
+<div class="kicker">01 &nbsp; / &nbsp; Chiavetta completa · 1 GiB</div>
+<h2>Avvio USB e Windows</h2>
+<p class="warn"><strong>La scrittura cancella la chiavetta scelta.</strong> Usa un’unità vuota da almeno 2 GB e verifica la capacità prima di avviare.</p>
+<ol>
+<li>In Rufus scegli la chiavetta e premi <b>SELEZIONA</b>. Apri il file IMG indicato sotto.</li>
+<li>Premi <b>AVVIA</b>. Se viene proposta la scelta tra ISO e DD, usa <b>DD</b>.</li>
+<li>Attendi la fine della scrittura. In Windows apri <b>KERNAID</b> e fai doppio clic su <b>KernAid</b>. Per Linux scegli la chiavetta dal menu di avvio del PC.</li>
+</ol>
+<code class="path">Laboratorio-PRIVATO/<wbr>KernAid-USB-PRIVATE-RC5-P91-x64.img</code>
+</article>
+<article>
+<div class="kicker">02 &nbsp; / &nbsp; Solo Windows · 199 MiB</div>
+<h2>Apri l’app portatile</h2>
+<p>Su Windows x64 con .NET Framework 4.8, fai doppio clic su <b>KernAid.exe</b> come utente normale. Il primo avvio prepara anche ClamAV.</p>
+<p>Per verificare la firma apri <b>Proprietà → Firme digitali</b>. L’editore deve essere <b>BISP&amp;D S.R.L.</b></p>
+<p>La chat parte in <b>Full Auto</b>. Per controllare il PC senza intervenire, seleziona <b>Diagnosi</b> prima di inviare la richiesta. Per lavorare senza invio dei dati scegli <b>Privacy</b> e la modalità locale.</p>
+<code class="path">Laboratorio-PRIVATO/<wbr>KernAid.exe</code>
+</article>
+</div>
+<p class="warn"><strong>Per uso interno.</strong> I due file privati contengono l’accesso GemRouter di test. Chi ne possiede una copia può riutilizzarlo. Non lasciarli sul PC del cliente. Per una copia priva del profilo usa solo i file in <b>Senza-chiave</b>.</p>
+<details>
+<summary>Verifica sul fisso e sul portatile</summary>
+<ol>
+<li>Avvia Linux una volta con il cavo di rete staccato. Verifica che la schermata grafica risponda alla tastiera. Con <b>F3</b> apri l’assistente, con <b>F10</b> passi alla console.</li>
+<li>In Windows apri KernAid senza elevazione. Prova <b>Diagnosi</b>, poi <b>Antivirus → Singolo file</b> su un piccolo documento di prova. Controlla l’esito e il numero delle firme.</li>
+<li>Cambia il tema, chiudi l’app e riaprila dalla stessa chiavetta. Verifica che la scelta resti memorizzata. Chiudi KernAid prima di espellere il supporto.</li>
+<li>Se qualcosa si blocca, annota modello del PC, modalità di avvio, ultima schermata e messaggio. Oscura i dati dei clienti.</li>
+</ol>
+</details>
+<details>
+<summary>Spazio disponibile e file di servizio</summary>
+<p>La partizione visibile misura 960 MiB anche su un supporto più grande. Il resto rimane non allocato. Per i salvataggi dei clienti usa un altro disco.</p>
+<p>Su USB scrivibile KernAid prepara una cartella nascosta con app, strumenti, sorgenti e licenze di ClamAV. Le preferenze si salvano solo su USB riconosciuta. Lascia intatte questa cartella e la cartella EFI. Su disco interno l’estrazione è temporanea. Se l’app viene interrotta possono restare file di servizio.</p>
+<p>La firma digitale copre gli EXE Windows. Verifica il file IMG con il relativo SHA-256 prima della scrittura. Le prove sulla macchina virtuale non coprono tutte le combinazioni di hardware.</p>
+</details>
+<footer>
+<a href="Prove/Windows/P91_Chiavetta.png">Vista in Windows</a>
+<a href="Prove/Windows/P91_Antivirus.png">Scansione in VM</a>
+<a href="Prove/VERBALE.md">Prove di avvio</a>
+<a href="Prove/Consegna.json">Firme e versioni</a>
+<a href="SHA256SUMS.txt">SHA-256 immagini</a>
+<a href="SHA256-EXE.txt">SHA-256 EXE</a>
+<a href="https://github.com/pbatard/rufus/wiki/FAQ">Guida Rufus</a>
+</footer>
+</main>
+</body>
+</html>

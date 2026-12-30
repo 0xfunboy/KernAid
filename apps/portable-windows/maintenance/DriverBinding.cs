@@ -10,7 +10,7 @@ namespace KernAid.Maintenance
 {
     // Only the local, approved transaction may call Apply. Its caller owns
     // package ACLs, the verified export, durable journal and post-boot checks.
-    internal static class DriverBinding
+    internal static partial class DriverBinding
     {
         private const int MaxPath = 260, CompatDriver = 2;
         private const int SingleInf = 0x10000, QuietInstall = 0x800000, NoBrowse = 0x200;

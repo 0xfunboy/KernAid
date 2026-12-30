@@ -81,7 +81,14 @@ class Monitor:
             if self.process.poll() is not None:
                 raise RuntimeError(f"guest exited before {marker}")
             log = serial.read_bytes()[offset:]
-            if b"KERNAID_AI_UNAVAILABLE" in log or b"KERNAID_LAB_FAILED" in log:
+            if b"KERNAID_AI_UNAVAILABLE" in log:
+                used = int(b"KERNAID_TOOL_PLAN source=gemrouter" in log)
+                done = log.count(b"KERNAID_TOOL_DONE id=")
+                plan = log.count(b"KERNAID_AI_CORRECTION stage=plan")
+                analysis = log.count(b"KERNAID_AI_CORRECTION stage=analysis")
+                raise TimeoutError(f"AI unavailable remote_plan={used} observations={done} "
+                                   f"plan_corrections={plan} analysis_corrections={analysis}")
+            if b"KERNAID_LAB_FAILED" in log:
                 raise TimeoutError("guest reported a failed check")
             if marker.startswith("KERNAID_GUI_") and b"KERNAID_CORE_READY" in log:
                 raise TimeoutError("guest dropped to the console before " + marker)
@@ -249,7 +256,48 @@ def check_gui(monitor, args, name, initial, ready, started):
     return result + (" drivers=mouse" if args.gui_mouse else " drivers=keyboard")
 
 
+def check_tools(log, source, expected):
+    plan = b"KERNAID_TOOL_PLAN source=" + source
+    done = b"KERNAID_TOOL_DONE id=" + expected
+    end = re.search(rb"KERNAID_TOOL_LOOP count=(\d+)", log)
+    remote = source == b"gemrouter"
+    before = b"KERNAID_AI_CONFIRM" if remote else b"KERNAID_AI_PREVIEW"
+    after = b"KERNAID_AI_ANSWER_OK" if remote else b"KERNAID_LOCAL_GUIDE"
+    if not end or not (0 <= log.find(before) < log.find(plan) < log.find(done)
+                       < end.start() < log.find(after)):
+        raise RuntimeError("missing ordered plan, real observation or tool completion")
+    if log.count(b"KERNAID_TOOL_PLAN source=") != 1 or log.count(b"KERNAID_TOOL_LOOP count=") != 1:
+        raise RuntimeError("expected one approved diagnostic loop")
+    readings = log[log.find(plan):end.start()]
+    count = readings.count(b"KERNAID_TOOL_DONE id=")
+    if count != int(end.group(1)) or count != log.count(b"KERNAID_TOOL_DONE id="):
+        raise RuntimeError("tool count does not match guest observations")
+    corrections = log.count(b"KERNAID_AI_CORRECTION stage=")
+    if corrections > int(remote):
+        raise RuntimeError("unexpected additional AI request")
+    return f" tools={count} corrections={corrections}"
+
+
 def check_ai(monitor, args, name, initial, ready):
+    metrics = ""
+    if args.offline_guide:
+        serial = monitor.work / "serial.log"
+        start = serial.stat().st_size
+        monitor.key("f3")
+        monitor.wait_for("KERNAID_AI_PREVIEW", start)
+        monitor.type_line("prima salva i pdf poi verifica rete e audio")
+        log = monitor.wait_for("KERNAID_LOCAL_GUIDE", start)
+        if args.require_tools:
+            metrics = check_tools(log, b"local", b"network")
+        if b"KERNAID_AI_CONFIRM" in log or b"KERNAID_AI_ANSWER_OK" in log:
+            raise RuntimeError("offline guide unexpectedly routed to remote review")
+        if args.screenshot_dir:
+            time.sleep(0.35)
+            monitor.screenshot(args.screenshot_dir, name + "-local")
+        offset = serial.stat().st_size
+        monitor.key("esc")
+        monitor.wait_for(ready, offset)
+        return " ai=local-guide" + metrics
     if args.gui or b"KERNAID_NET state=" in initial:
         monitor.wait_for("KERNAID_NET state=ready")
     else:
@@ -266,8 +314,13 @@ def check_ai(monitor, args, name, initial, ready):
             monitor.key("s")
         else:
             monitor.type_line("s")
-        monitor.wait_for("KERNAID_AI_ANSWER_OK")
-        return " llm=live-answer"
+        log = monitor.wait_for("KERNAID_AI_ANSWER_OK")
+        if args.require_tools:
+            metrics = check_tools(log, b"gemrouter", b"boot")
+        if args.gui and args.screenshot_dir:
+            time.sleep(0.35)
+            monitor.screenshot(args.screenshot_dir, name + "-answer")
+        return " llm=live-answer" + metrics
     offset = (monitor.work / "serial.log").stat().st_size
     if args.gui:
         monitor.key("esc")
@@ -319,13 +372,23 @@ def command_line(args, mode, media, work):
         if secure:
             cmd += ["-global", "driver=cfi.pflash01,property=secure,value=on"]
     image = "if=none,id=boot,format=raw,readonly=on,file=rescue.iso"
+    if args.usb_128gb:
+        # Size a disposable overlay, never the source file. The guest sees a
+        # removable drive with the remaining capacity blank after a raw write.
+        if (work / "rescue.iso").stat().st_size not in (128 << 20, 1 << 30):
+            raise ValueError("the dual USB disk image must be exactly 128 MiB or 1 GiB")
+        subprocess.run([args.qemu_img, "create", "-q", "-f", "qcow2", "-F", "raw",
+                        "-b", "rescue.iso", "removable.qcow2", "128000000000"],
+                       cwd=work, check=True, timeout=30)
+        image = "if=none,id=boot,format=qcow2,readonly=on,file=removable.qcow2"
     if media == "cd":
         cmd += ["-drive", image + ",media=cdrom", "-device", "ide-cd,drive=boot,bootindex=1"]
         if args.nic_model == "usb-net" or args.usb_keyboard or args.gui_mouse:
             cmd += ["-device", "qemu-xhci"]
     else:
         cmd += ["-drive", image, "-device", "qemu-xhci",
-                "-device", "usb-storage,drive=boot,bootindex=1"]
+                "-device", "usb-storage,drive=boot,bootindex=1" +
+                (",removable=on" if args.usb_128gb else "")]
     if args.usb_keyboard:
         cmd += ["-device", "usb-kbd"]
     if args.gui_mouse:
@@ -356,6 +419,11 @@ def run_guest(args, mode, media, work):
     with subprocess.Popen(cmd, cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as guest:
         try:
             monitor = Monitor(guest, work, deadline)
+            if args.usb_128gb:
+                drives = [d for d in monitor.command("query-block") if d["device"] == "boot"]
+                if (len(drives) != 1 or not drives[0]["removable"] or not drives[0]["inserted"]["ro"]
+                        or drives[0]["inserted"]["image"]["virtual-size"] != 128000000000):
+                    raise RuntimeError("guest removable drive geometry or read-only flag mismatch")
             if args.network == "unplugged":
                 monitor.command("set_link", name="lan", up=False)
             if args.network == "nonet":
@@ -398,7 +466,7 @@ def run_guest(args, mode, media, work):
                     if args.screenshot_dir:
                         time.sleep(0.35)
                         monitor.screenshot(args.screenshot_dir, name + "-result")
-            if args.live_ai or args.preview_ai:
+            if args.live_ai or args.preview_ai or args.offline_guide:
                 metrics += check_ai(monitor, args, name, initial, ready)
             if args.gui or args.auto_fallback:
                 metrics += check_fallback(monitor, console, args.gui)
@@ -464,11 +532,17 @@ def run_case(args, mode, media):
         result += " lab=backup+repair+rollback"
     if args.usb_keyboard:
         result += " keyboard=usb-only"
+    if args.usb_128gb:
+        result += " removable=128GB"
     print(result, flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--usb-128gb", action="store_true",
+                        help="simulate an empty 128 GB removable drive after writing the dual USB image")
+    parser.add_argument("--offline-guide", action="store_true",
+                        help="exercise the graphical offline guide with no network adapter")
     parser.add_argument("--iso", required=True, type=Path)
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf-dir", type=Path, default=Path("/usr/share/OVMF"))
@@ -482,7 +556,8 @@ def main():
     parser.add_argument("--rc2", action="store_true", help="use a legacy image whose default boot is the console")
     parser.add_argument("--usb-keyboard", action="store_true", help="disable PS/2, use only a USB keyboard")
     parser.add_argument("--preview-ai", action="store_true", help="exercise the AI preview and decline transmission")
-    parser.add_argument("--live-ai", action="store_true", help="opt into one real Gemrouter call using ONLY a synthetic VM fixture and a private test image")
+    parser.add_argument("--live-ai", action="store_true", help="opt into real Gemrouter calls using ONLY a synthetic VM fixture and a private test image")
+    parser.add_argument("--require-tools", action="store_true", help="verify actual tool completion and the planner used")
     parser.add_argument("--network", choices=SCENARIOS,
                         help="exercise the console with virtual NICs, no AI requests")
     parser.add_argument("--nic-model", choices=NIC_MODELS, default="virtio-net-pci")
@@ -494,10 +569,14 @@ def main():
     parser.add_argument("--screenshot-dir", type=Path, help="save PPM files outside the checkout")
     args = parser.parse_args()
     args.gui = args.gui or args.gui_mouse
+    if args.require_tools and not (args.offline_guide or args.live_ai):
+        parser.error("--require-tools needs --live-ai or --offline-guide")
+    if args.offline_guide and (not args.gui or args.network != "none" or args.live_ai or args.preview_ai):
+        parser.error("--offline-guide requires --gui --network none and excludes remote options")
     if args.gui and (args.rc2 or args.network == "nonet" or args.lab):
-        parser.error("--gui requires the standard RC3 boot. The emergency, lab and RC2 tests use the console")
+        parser.error("--gui requires the standard graphical boot. The emergency, lab and RC2 tests use the console")
     if args.auto_fallback and (args.gui or args.rc2 or args.network == "nonet" or args.lab):
-        parser.error("--auto-fallback requires RC3 default boot without a GUI or legacy menu override")
+        parser.error("--auto-fallback requires the default graphical boot without a GUI or legacy menu override")
     if args.network == "unplugged" and args.nic_model == "usb-net":
         parser.error("USB Ethernet does not report simulated cable loss. Use --network replug")
     if args.preview_ai and (args.live_ai or args.network not in ("dhcp", "replug", "failover")):
@@ -510,6 +589,10 @@ def main():
     if not binary or args.timeout < 1 or args.memory < 1:
         parser.error("check QEMU path, timeout and memory")
     args.qemu = str(Path(binary).absolute())
+    if args.usb_128gb:
+        args.qemu_img = str(Path(args.qemu).with_name("qemu-img" + Path(args.qemu).suffix))
+        if args.media != "usb" or not Path(args.qemu_img).is_file():
+            parser.error("--usb-128gb requires --media usb, a 128 MiB or 1 GiB image and qemu-img next to QEMU")
     if args.screenshot_dir:
         args.screenshot_dir = args.screenshot_dir.resolve()
         if args.screenshot_dir.is_relative_to(Path(__file__).resolve().parents[2]):

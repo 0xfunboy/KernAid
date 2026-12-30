@@ -3,10 +3,18 @@
 param(
     [Parameter(Mandatory)][string]$Folder,
     [ValidateSet('Diagnostics','MaintenanceCandidate','PrivateCandidate','SignedCandidate')][string]$Profile='Diagnostics',
-    [ValidatePattern('^[0-9A-Fa-f]{40}$')][string]$ExpectedSigner
+    [ValidatePattern('^[0-9A-Fa-f]{40}$')][string]$ExpectedSigner,
+    [ValidateNotNullOrEmpty()][string]$ArtifactSigningProfile
 )
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
+if ($Profile -eq 'SignedCandidate') {
+    if ([bool]$ExpectedSigner -eq [bool]$ArtifactSigningProfile) {throw 'Specify exactly one approved signing identity.'}
+    if ($ArtifactSigningProfile) {
+        . "$PSScriptRoot\artifact-signing.ps1"
+        $signingPolicy=Read-KernAidSigningProfile $ArtifactSigningProfile
+    }
+} elseif ($ExpectedSigner -or $ArtifactSigningProfile) {throw 'A signing identity requires the SignedCandidate profile.'}
 $dir=Get-Item -LiteralPath $Folder
 if (!$dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {throw 'Expected an ordinary local folder.'}
 $names=@('KernAid.exe','KernAid.exe.sha256','LEGGIMI.txt')
@@ -20,15 +28,20 @@ foreach($entry in $contents){
     }
 }
 $pin=''
+$pairSigner=''
 $maintenanceHash=''
 foreach($name in $names | Where-Object { $_.EndsWith('.exe') }){
     $path=Join-Path $dir.FullName $name
     $digest=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
     if ([IO.File]::ReadAllText("$path.sha256").Trim() -cne "$digest  $name") {throw 'Binary digest mismatch.'}
     if ($Profile -eq 'SignedCandidate') {
-        if (!$ExpectedSigner) {throw 'Specify the approved signing identity.'}
         $s=Get-AuthenticodeSignature -LiteralPath $path
-        if ($s.Status -ne 'Valid' -or !$s.TimeStamperCertificate -or $s.SignerCertificate.Thumbprint -ne $ExpectedSigner) {throw 'Missing or invalid code signature or timestamp.'}
+        if(!$s.SignerCertificate -or ($pairSigner -and $pairSigner -cne $s.SignerCertificate.Thumbprint)){
+            throw 'Full Auto requires a matching signer on both images.'
+        }
+        $pairSigner=$s.SignerCertificate.Thumbprint
+        if ($ArtifactSigningProfile) {Assert-KernAidPublisher $s $signingPolicy}
+        elseif ($s.Status -ne 'Valid' -or !$s.TimeStamperCertificate -or $s.SignerCertificate.Thumbprint -ne $ExpectedSigner) {throw 'Missing or invalid code signature or timestamp.'}
     }
     $stream=[IO.File]::OpenRead($path)
     try {
@@ -36,7 +49,7 @@ foreach($name in $names | Where-Object { $_.EndsWith('.exe') }){
         try {
             if (!$pe.HasMetadata -or $pe.PEHeaders.CoffHeader.Machine -ne 'Amd64') {throw 'Incorrect Windows architecture.'}
             $metadata=[System.Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($pe)
-            if($metadata.GetAssemblyDefinition().Version.ToString() -ne '0.2.0.0'){throw 'Unexpected application version.'}
+            if($metadata.GetAssemblyDefinition().Version.ToString() -ne '0.3.0.0'){throw 'Unexpected application version.'}
             $win32=$pe.PEHeaders.PEHeader.ResourceTableDirectory
             $section=$pe.GetSectionData($win32.RelativeVirtualAddress)
             $xml=[Text.Encoding]::UTF8.GetString([byte[]]$section.GetContent(0,$win32.Size))
@@ -57,15 +70,32 @@ foreach($name in $names | Where-Object { $_.EndsWith('.exe') }){
                     $pin=[Text.Encoding]::ASCII.GetString([byte[]]$segment.GetContent([int]$r.Offset+4,64))
                 }
             }
+            # Test entry points are built in separate assemblies that also
+            # contain application classes. Keep them out of both packages.
+            foreach ($id in $metadata.TypeDefinitions) {
+                $type=$metadata.GetTypeDefinition($id)
+                $ns=$metadata.GetString($type.Namespace)
+                if ($metadata.GetString($type.Name) -match 'Tests$|^(?:TrialBuild|TrialMedia|TrialController|TrialService|FaultService|TrialPin|TrialReport|TrialHistory|TrialChat|TrialChatPipe|ChatPin)$' -or $ns -eq 'KernAid.Lab') {
+                    throw 'Unexpected lab or test code in distribution.'
+                }
+                if (($name -eq 'KernAid.Maintenance.exe' -and $ns -eq 'KernAid.Portable') -or
+                    ($name -eq 'KernAid.exe' -and $ns -eq 'KernAid.Maintenance')) {
+                    throw 'Unexpected code across privilege boundary.'
+                }
+            }
+            # The product starts a verified existing service. Only the
+            # separate VM fixture can register, host or remove a service.
+            foreach($id in $metadata.MethodDefinitions) {
+                $method=$metadata.GetMethodDefinition($id)
+                if(!($method.Attributes -band [Reflection.MethodAttributes]::PinvokeImpl)){continue}
+                $import=$method.GetImport()
+                if($metadata.GetString($import.Name) -match '^(?:CreateService[WA]?|DeleteService|StartServiceCtrlDispatcher[WA]?)$') {
+                    throw 'Unexpected service registration or deletion in distribution.'
+                }
+            }
             if ($name -eq 'KernAid.Maintenance.exe') {
                 $maintenanceHash=$digest
                 if ($resources.Count -ne 1 -or $resources[0] -cne 'Maintenance.xaml') {throw 'Unexpected maintenance resources.'}
-                foreach ($id in $metadata.TypeDefinitions) {
-                    $type=$metadata.GetTypeDefinition($id)
-                    if ($metadata.GetString($type.Namespace) -eq 'KernAid.Portable' -or $metadata.GetString($type.Name) -match 'Tests$') {
-                        throw 'Unexpected provider, chat or test code in maintenance component.'
-                    }
-                }
             } elseif ('Window.xaml' -cnotin $resources -or $resources.Count -ne $(if ($Profile -eq 'Diagnostics'){1}else{2})){
                 throw 'Unexpected resources in the agent.'
             }

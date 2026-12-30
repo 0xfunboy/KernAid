@@ -18,6 +18,8 @@ namespace KernAid.Portable
         public string Summary { get; set; }
         public string Details { get; set; }
         public string SafeFacts { get; set; }
+        // Local comparison material. Never include it in the provider ledger.
+        public string LocalState { get; set; }
         public Evidence() { }
         public Evidence(string id, string status, string summary, string details, string safeFacts)
         {
@@ -68,27 +70,53 @@ namespace KernAid.Portable
     // command, argument vector, URL or filesystem path supplied by the model.
     internal static class Workers
     {
+        const string Probe="wu_probe";
+        const string ProbeTicket="KERNAID_WUA_SOFTWARE_SEARCH_APPROVED_V1";
         public static readonly Dictionary<string,string> Titles = new Dictionary<string,string> {
             {"system","Sistema e versione"}, {"devices","Stato dispositivi"}, {"drivers","Inventario driver"},
             {"updates","Cronologia Windows Update"}, {"network","Rete e configurazione"},
             {"events","Eventi critici"}, {"storage","Spazio su disco"}, {"performance","Carico e memoria"},
+            {"physical","Salute dei supporti"}, {"reliability","Affidabilità di Windows"},
+            {"boot_history","Avvii e arresti anomali"},
+            {"sound","Stato dei dispositivi audio"}, {"printing","Coda di stampa locale"},
             {"services","Servizi di Windows"}, {"driver_cache","Catalogo driver locale"},
+            {"index_query","Risposta dell'indice di Windows Search"},
+            {"pnp","Identità delle periferiche e driver installati"},
             {"driver_online","Ricerca driver su Windows Update"}, {"knowledge","Guide tecniche"},
+            {"software_query","Ricerca software autorizzata"}, {"clam_scan","ClamAV · ultimo file selezionato"},
+            {"antivirus","Protezione antivirus di Windows"},
+            {"connectivity","Scheda di rete e proxy WinHTTP"},
             {"web","Ricerca Microsoft Learn"}
         };
 
         public static bool HostTool(string id)
         {
-            return id != null && Titles.ContainsKey(id) && id != "web" && id != "knowledge";
+            return id != null && id!=Probe && id!="software_query" && id!="clam_scan" &&
+                Titles.ContainsKey(id) && id != "web" && id != "knowledge";
+        }
+
+        // A distinct, local-only action. The driver ticket, a tool selection
+        // and a command-line argument cannot grant this consent.
+        internal static bool VerifyProbeTicket(Stream input)
+        {
+            foreach(char expected in ProbeTicket)
+                if(input.ReadByte()!=expected)return false;
+            return input.ReadByte()==-1;
+        }
+        internal static int TimeoutFor(string id)
+        {
+            return id==Probe ? 60000 : id=="driver_online" ? 100000 :
+                (id=="driver_cache" || id=="drivers" || id=="pnp" ? 32000 : 16000);
         }
 
         public static int Child(string[] args)
         {
-            if (args.Length != 2 || args[0] != "--collect" || !HostTool(args[1])) return 2;
+            if (args.Length != 2 || args[0] != "--collect" || !(HostTool(args[1]) || args[1]==Probe)) return 2;
             string id = args[1];
             try {
                 if (id == "driver_online" && Console.ReadLine() != "WINDOWS_UPDATE_SEARCH_APPROVED") return 2;
-                Evidence e = id == "driver_cache" || id == "driver_online" ?
+                if (id==Probe && (!Console.IsInputRedirected || !VerifyProbeTicket(Console.OpenStandardInput())))return 2;
+                Evidence e = id==Probe ? DriverOffers.RunProbe() : id == "driver_cache" || id == "driver_online" ?
                     DriverOffers.Run(id == "driver_online") : Collectors.Run(id);
                 var b = Encoding.UTF8.GetBytes(Wire.Json().Serialize(e));
                 using (var output = Console.OpenStandardOutput()) output.Write(b,0,b.Length);
@@ -98,13 +126,56 @@ namespace KernAid.Portable
 
         public static Evidence Run(string id, bool approved, CancellationToken stop)
         {
-            if (!HostTool(id) || (id == "driver_online" && !approved)) throw new InvalidOperationException();
+            if (id==Probe ? !approved : !HostTool(id) || (id == "driver_online" && !approved)) throw new InvalidOperationException();
             stop.ThrowIfCancellationRequested();
             var info = new ProcessStartInfo {
                 FileName = typeof(Workers).Assembly.Location, Arguments = "--collect " + id,
                 WorkingDirectory = Environment.SystemDirectory,
                 CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardInput = true
             };
+            Restrict(info);
+            int timeout=TimeoutFor(id);
+            var timer=Stopwatch.StartNew();
+            try {
+                using (var proc = Process.Start(info))
+                {
+                    try {
+                        var read = Task.Run(() => Wire.Read(proc.StandardOutput.BaseStream, 1024 * 1024));
+                        if (id == "driver_online") proc.StandardInput.WriteLine("WINDOWS_UPDATE_SEARCH_APPROVED");
+                        if(id==Probe) {
+                            stop.ThrowIfCancellationRequested();
+                            byte[] ticket=Encoding.ASCII.GetBytes(ProbeTicket);
+                            proc.StandardInput.BaseStream.Write(ticket,0,ticket.Length);
+                        }
+                        proc.StandardInput.Close();
+                        while (true) {
+                            stop.ThrowIfCancellationRequested();
+                            int remaining=timeout-(int)timer.ElapsedMilliseconds;
+                            if(remaining<=0)
+                                return Evidence.Missing(id,id==Probe ?
+                                    "Ricerca Windows Update non confermata entro 60 secondi." : "Tempo esaurito. Controllo interrotto.");
+                            if(read.IsFaulted)throw new InvalidDataException();
+                            if(proc.WaitForExit(Math.Min(remaining,90)))break;
+                        }
+                        int left=timeout-(int)timer.ElapsedMilliseconds;
+                        if (proc.ExitCode != 0 || left<=0 || !read.Wait(Math.Min(2000,left))) throw new InvalidDataException();
+                        stop.ThrowIfCancellationRequested();
+                        var e = Wire.Json().Deserialize<Evidence>(read.Result);
+                        if (e == null || e.Id != id || !new[] {"ok","warning","info","unknown","error"}.Contains(e.Status)
+                            || String.IsNullOrWhiteSpace(e.Summary)) throw new InvalidDataException();
+                        if ((e.LocalState??"").Length>196608 || (e.SafeFacts??"").Length>2400) throw new InvalidDataException();
+                        return new Evidence(id, e.Status, Wire.Text(e.Summary, 500), Wire.Text(e.Details, 185000), Wire.Text(e.SafeFacts, 2400)) {
+                            LocalState=id=="network" || id=="pnp" || id=="driver_cache" || id=="driver_online" ? e.LocalState : null
+                        };
+                    } finally {
+                        try { if (!proc.HasExited) { proc.Kill(); proc.WaitForExit(1500); } } catch { }
+                    }
+                }
+            } catch (OperationCanceledException) { throw; }
+            catch { return Evidence.Missing(id, "Controllo non disponibile su questa installazione."); }
+        }
+        internal static void Restrict(ProcessStartInfo info)
+        {
             info.EnvironmentVariables.Clear();
             foreach (string key in new[] {"SystemRoot","WINDIR","TEMP","TMP","USERPROFILE","LOCALAPPDATA","ProgramData","ProgramFiles","ProgramFiles(x86)","CommonProgramFiles","SystemDrive"})
             {
@@ -112,31 +183,6 @@ namespace KernAid.Portable
                 if (val != null) info.EnvironmentVariables[key] = val;
             }
             info.EnvironmentVariables["PATH"] = Environment.SystemDirectory;
-            int timeout = id == "driver_online" ? 100000 : (id == "driver_cache" || id == "drivers" ? 32000 : 16000);
-            try {
-                using (var proc = Process.Start(info))
-                {
-                    try {
-                        var read = Task.Run(() => Wire.Read(proc.StandardOutput.BaseStream, 1024 * 1024));
-                        if (id == "driver_online") proc.StandardInput.WriteLine("WINDOWS_UPDATE_SEARCH_APPROVED");
-                        proc.StandardInput.Close();
-                        var timer = Stopwatch.StartNew();
-                        while (!proc.WaitForExit(90)) {
-                            stop.ThrowIfCancellationRequested();
-                            if (timer.ElapsedMilliseconds > timeout || read.IsFaulted)
-                                return Evidence.Missing(id, "Tempo esaurito. Controllo interrotto.");
-                        }
-                        if (proc.ExitCode != 0 || !read.Wait(2000)) throw new InvalidDataException();
-                        var e = Wire.Json().Deserialize<Evidence>(read.Result);
-                        if (e == null || e.Id != id || !new[] {"ok","warning","info","unknown","error"}.Contains(e.Status)
-                            || String.IsNullOrWhiteSpace(e.Summary)) throw new InvalidDataException();
-                        return new Evidence(id, e.Status, Wire.Text(e.Summary, 500), Wire.Text(e.Details, 185000), Wire.Text(e.SafeFacts, 2400));
-                    } finally {
-                        try { if (!proc.HasExited) { proc.Kill(); proc.WaitForExit(1500); } } catch { }
-                    }
-                }
-            } catch (OperationCanceledException) { throw; }
-            catch { return Evidence.Missing(id, "Controllo non disponibile su questa installazione."); }
         }
     }
 }

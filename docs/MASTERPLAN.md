@@ -1,75 +1,15 @@
-# KernAid — Product, Architecture and Repository Masterplan
+# KernAid product and architecture reference
 
-> Active production plan, updated 20 September 2026. The original architecture
-> is retained below; it describes the intended product, not a list of shipped
-> features. Section 0 and section 15 define the current execution order.
-> [Current status](CURRENT_STATUS.md) records exact artifacts and qualification.
+This document records the design and proposed capabilities. The
+[current status](CURRENT_STATUS.md) and [RC8 B3 report](RESCUE_AI_RC8.md)
+identify the tested image, supported workflows and remaining qualifications.
 
-Version 0.2 — 20 September 2026 (original architecture: 1 August 2026)
-Working brand: **KernAid**
-Physical product: **KernAid One**
-Primary tagline: **Diagnose. Repair. Verify.**
+## 0. Scope
 
-## 0. Production checkpoint and immediate priority
-
-Development has resumed at the owner's request. This is no longer a Phase 0
-scaffolding task, and the old human-team calendar is not the execution plan.
-Work in integrated vertical batches, use parallel agents only for independent
-tasks, run focused checks during development and one exact-image matrix per
-release milestone. Use Node.js **24.18.0** and pnpm **9.15.9**.
-
-| Surface               | Actual state                                                                                                                                                              | Next production gate                                                                                                                                                            |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Consumer release      | `internal.6` remains stable. Private candidate `da74410` passed the integrated BIOS/UEFI/Secure Boot/snapshot/USB two-boot matrix and is available behind authentication. | Verify visible UI, Ethernet/Wi-Fi, offline continuation, target selection and diagnosis on the owner's previously affected Intel PC.                                            |
-| Network and reasoning | Pi, local SearXNG, Ethernet/Wi-Fi setup and compatible-provider selection ship in private candidate `da74410`; default is Gemrouter / `gemini-3.8-flash`.                 | Verify a live answer, search and bounded failure handling from the physical candidate; virtual boot readiness alone is not provider-path evidence.                              |
-| Repair                | Four narrow Linux handlers exist only in off-default candidates. The last combined repair run failed.                                                                     | Resolve the recorded Vault/provider-proof gates, then qualify backup/apply/verify/rollback on the exact image. Do not enable repairs by default before promotion.               |
-| Enterprise            | Internal Fleet control plane, signed policy/license/audit and native Resident engineering packages exist.                                                                 | Close one real enrollment → permitted work order → locally approved execution → signed result → audit loop; qualify signing, secret stores, backup restore and update rollback. |
-| Commercial delivery   | Separate retail and Enterprise public pages plus authenticated downloads exist. Neither offer is on sale.                                                                 | Exact compatibility claims, signed artifacts, support/recovery procedures, license/third-party review, privacy and a functioning entitlement/payment lifecycle.                 |
-
-**Current vertical batch:** network-first Consumer Rescue. Start with a useful
-screen and connection/assistant or explicit offline mode; only then enumerate
-and select target disks. Fix the reported first-use stall before widening the
-repair catalog. Cloud availability is not assumed and cannot block offline
-diagnosis. The downloadable private image is complete; physical validation is
-the remaining gate. A conversational assistant is not yet an autonomous repair
-engine.
-
-**19 September continuation:** the `53afa5a` ISO passed its complete base build,
-BIOS/UEFI Secure Boot and USB-style two-boot matrix, including assistant
-readiness. Its separate Vault BIOS/UEFI lifecycle jobs timed out at
-`firstboot-confirmation`; the native Vault prompt job timed out at
-`firstboot-result`. It was not promoted. The source batch through `ec86f5f`
-adds the consented inspection summary and verified Gemini-backed Pi transport;
-it is not part of that earlier image. The current-schema Enterprise
-offline backup/restore gate is now verified against a real signed v13 bundle
-without changing the live database. Readiness failures now have closed static
-diagnostic codes for the next image; the old Vault root cause remains unknown
-because its detailed artifact expired. These changes do not promote a release.
-
-**Release truth:** `6e9742e` passed its integrated image/boot/USB tests but the
-separate UEFI Vault lifecycle failed readiness; `internal.7` was not promoted.
-The repair candidate `01cf8fe` failed UEFI crypttab provider proof. These gates
-stay open until a new exact artifact passes; they cannot be inferred from a
-green build or from unrelated older evidence.
-
-**Gemrouter follow-up:** after the owner's upstream gateway fix, direct HTTP
-and the actual Pi daemon are verified from this VPS with `/v1`, explicit
-Gemini backend, non-streaming requests and 120 s deadlines. Startup model
-discovery is cached; no retries or backend/model fallback are enabled. The
-live Pi → SearXNG → answer chain also passed. This source update is included in
-the exact private image cohort completed by run `35489376408`; stable downloads
-are not modified. See [verification details](RESCUE_NETWORK_FIRST.md).
-
-**Workspace:** `/home/funboy/kernaid` is the only active source checkout.
-Integrated scratch worktrees have been removed; live artifacts remain in
-`/home/funboy/KernAid-dist`, unique historical evidence in
-`/home/funboy/.local/share/kernaid-archive/2026-09-19`.
-See [workspace inventory and recovery](WORKSPACE_LAYOUT.md).
-
-The near-term target is a coherent RC within the owner's accelerated execution
-window, not a promise that external signing, physical tests or damaged hardware
-can be resolved by elapsed AI time. Report finished capabilities and named
-gates, not unverifiable completion percentages.
+The design covers Desk, Rescue and Fleet. The [project map](PROJECT_MAP.md)
+separates the USB and portable Windows workflows from the other engineering
+profiles. Use the [bench checklist](windows-usb-qualification-it.md) to
+record physical evidence.
 
 ## 1. Executive decision
 
@@ -1066,79 +1006,11 @@ The first commit should contain these non-negotiable instructions:
 
 ## 15. Active production backlog
 
-Ship narrow, complete journeys instead of opening more scaffolding branches.
-The order below replaces the original calendar-based phase estimates.
-
-### P0 — Network-first Consumer candidate (physical check pending)
-
-- Built the integrated Pi/SearXNG/wizard batch into private candidate
-  `da74410`; its exact integrated image matrix passed in run `35489376408`.
-- Show adapters, connect Ethernet/Wi-Fi and recover from wrong password, no
-  network, unavailable model or search timeout without trapping the user.
-- Preserve the explicit offline path; never infer target selection or consent.
-- Prove the new services start in the shipped image. Keep public artifacts
-  free of provider keys; private test credentials remain outside Git.
-- Standing owner decision: private testing ISOs include the configured
-  Gemrouter test credential. The dedicated private-testing build packages it
-  without exposing plaintext images through public CI artifacts. Publish the
-  reviewed result only in the authenticated site; public releases stay keyless.
-- Publish only reviewed artifact bytes/hash/provenance, clearly distinguishing
-  a physical-test download from a promoted stable release.
-- Obtain one owner physical check: boot on the previously affected Intel PC,
-  visible first screen, network/offline choice, target selection, diagnosis.
-
-Exit: a downloadable candidate that completes the first-use journey, with
-remaining gates stated accurately. Not an authorization to sell repairs.
-
-### P1 — Recoverable Consumer RC
-
-- Resolve the reproduced firstboot input/provisioning timeouts before promising
-  reboot persistence: run `35412459885` stopped at `firstboot-confirmation`
-  in both lifecycle jobs and `firstboot-result` in the native prompt job.
-  The latter never reached its second-boot native dialog. These markers locate
-  the failed waits; they do not establish a specific runtime root cause.
-- Close diagnosis → readable explanation → report export, including offline
-  operation and cancellation. Keep provider credentials out of reports.
-- Connect diagnostic evidence to the bounded assistant with explicit context
-  selection/redaction: the reviewed, closed-summary path is now implemented
-  and locally checked, pending exact-image qualification. Chat never receives
-  raw disk contents automatically and cannot execute a repair.
-- Qualify the existing narrow repair candidates together, including target
-  binding, separate backup, interrupted execution, verification and rollback.
-- Promote only actions supported by exact-image and physical evidence; keep
-  unsupported OS/actions explicit and diagnostic-only.
-- Make Media Creator/download/version recovery one coherent Windows journey.
-
-### P2 — Enterprise design-partner RC
-
-- Use existing Fleet and native Resident code, not a second control plane.
-- Demonstrate enrollment, trust anchors, restrictive policy and entitlement,
-  one closed work order, signed result and audit on actual native endpoints.
-- Current schema-v13 signed backup verification and disposable restore passed
-  on 19 September ([evidence](../deploy/fleet/restore-drill-2026-09-19.md)). Next
-  qualify clean-host application/secret recovery and signed update rollback,
-  then document installation/revocation/offline behavior.
-- Sign/notarize installers using the owner's approved publisher identities;
-  engineering packages remain visibly unsigned until this is done.
-- Keep local repair approval mandatory; Fleet cannot grant arbitrary shell or
-  turn a diagnosis-only endpoint into a repair-capable one.
-
-### P3 — Commercial release
-
-- Exact supported-hardware/OS/action matrix, known limitations and escalation
-  path; diagnose hardware faults, do not claim to physically repair components.
-- Finalize Consumer credit/refund and Enterprise seat/device/support terms;
-  wire payment events idempotently to entitlement issuance/revocation.
-- Versioned terms, privacy/data-retention controls, provider/subprocessor and
-  third-party distribution review, SBOM/notices, recovery/support procedures.
-- Signed release/update artifacts with stable rollback and one trusted catalog
-  feeding the site, Media Creator and installed clients.
-- Change public calls to action from preview to purchase only when the offer
-  really works end to end and the owner approves its commercial terms.
-
-Windows-native mutation, WinPE distribution, broader macOS repairs, remote
-support and additional hardware families are subsequent supported packs, not
-reasons to delay a truthful narrower first launch or claim universal coverage.
+Use [current qualification](CURRENT_STATUS.md) to track the tested scope.
+Open work includes physical USB behavior, installed Windows 10 startup,
+coverage across firmware and operating-system builds, interruption and
+independent recovery, and qualification of native maintenance operations.
+Track [Enterprise](ENTERPRISE.md) delivery separately.
 
 ## 16. Acceptance criteria
 
@@ -1180,63 +1052,10 @@ Target beta metrics:
 - logout removes the selected provider profile;
 - local diagnostics remain available when every provider is offline.
 
-## 17. Delivery capacity and external dependencies
+## 17. Delivery dependencies
 
-The historical human-team estimates below are reference context, not the
-active AI execution schedule, a quote or a forecast of remaining work. Use
-section 15 and the [RC execution plan](RC_EXECUTION_PLAN.md) for delivery.
-The owner's seven-active-day target is an internal RC objective; physical
-access, publisher certificates, commercial decisions and provider availability
-must be tracked separately from implementation work. Do not report a launch
-date or completion percentage without naming those dependencies.
-
-### Historical planning assumptions (1 August 2026)
-
-### 17.1 Lean prototype
-
-Team:
-
-- one senior Rust/Linux systems engineer;
-- one senior TypeScript/Tauri engineer;
-- PM/product owner;
-- part-time security/QA.
-
-Time: 10–14 weeks.
-Indicative external-development budget: **€45,000–€90,000**, excluding hardware, legal and provider usage.
-
-This can prove boot, UI, evidence, one provider and a handful of read-only diagnostics. It is not a commercially safe cross-platform release.
-
-### 17.2 Commercial MVP
-
-Team:
-
-- systems/rescue lead;
-- Rust security/broker engineer;
-- frontend/Tauri engineer;
-- Windows engineer;
-- QA/release engineer;
-- product/design and part-time security.
-
-Time: 5–7 months.
-Indicative budget: **€180,000–€350,000**.
-
-### 17.3 Full cross-platform product
-
-Windows/WinPE, macOS helper, secure update, fleet, hardware qualification, penetration testing and support push the credible program to **9–14 months** and approximately **€450,000–€900,000**, depending on internal team, geographic rates and scope.
-
-AI-assisted implementation reduces boilerplate and documentation time, but does not remove physical compatibility, destructive-path testing, code signing, provider terms and recovery engineering.
-
-### 17.4 Early hardware/test budget
-
-- 20 prototype high-speed USB devices: €600–€1,400;
-- 5 rugged SSDs: €450–€900;
-- adapters/enclosures/network: €500–€1,500;
-- hardware write blocker: €250–€800 each;
-- representative used PCs/Macs: €2,000–€6,000;
-- Apple Developer membership and signing costs;
-- code-signing certificates, legal review and pentest separate.
-
-All figures are planning ranges, not supplier quotations.
+Physical access, publisher certificates, distribution rights, commercial
+decisions and provider availability are separate from implementation work.
 
 ## 18. Commercial model hypothesis
 
@@ -1291,43 +1110,7 @@ The supplied kit includes SVG logo masters, tokens, app concept, social cover, p
 | Cheap flash failure                   | Medium/high | SSD-class qualified media and boot integrity verification            |
 | Scope explodes across OSes            | High        | Linux-first core, Windows next, macOS resident later                 |
 
-## 21. Original implementation sequence (historical)
-
-This is the original implementation sequence, retained as historical product
-context. See [current status](CURRENT_STATUS.md) for completed and open gates;
-the four current repair candidates remain off-default and unpromoted. Do not
-restart this sequence: section 15 is the active backlog.
-
-1. Create the kernaid monorepo and commit this document plus AGENTS.md.
-2. Scaffold Tauri/React UI and Rust workspace.
-3. Define evidence, diagnosis and repair-plan schemas before provider code.
-4. Implement a fake provider and a fake broker against disk-image fixtures.
-5. Prove Observe mode writes zero bytes.
-6. Add Linux inventory collectors.
-7. Add one API provider behind SessionDriver.
-8. Build and boot the first Debian/SystemRescue prototype in QEMU.
-9. Add encrypted persistence and device identity.
-10. Ship the bounded Codex official-CLI authentication bridge in Rescue, then
-    record a successful device-auth login with a real eligible account. The
-    bridge, encrypted home, supply-chain pin, offline status path, and negative
-    tests are implemented; the real-account evidence remains open.
-11. Implement the first reversible action: backup and repair one controlled Linux configuration fixture.
-12. Only then add broader provider and OS packs.
-
-## 22. Continuation instructions
-
-Use [AI product-completion directive](AI_PRODUCT_COMPLETION_DIRECTIVE.md) and
-section 15. Read `AGENTS.md`, `CURRENT_STATUS.md` and the affected implementation
-before changing code. Continue from the canonical checkout; do not scaffold
-another repository or revive an obsolete worktree.
-
-For each vertical batch: implement, run the smallest relevant checks, commit
-and push, build one candidate when it changes the image, and update exact
-status/provenance. Close integrated scratch worktrees. Never promote a failed
-candidate, put credentials in Git/public images, broaden mutation privileges
-to make a test pass or label engineering artifacts commercially supported.
-
-## 23. Research sources and verification notes
+## 21. Research sources and verification notes
 
 Repositories inspected through GitHub on 1 August 2026:
 
@@ -1365,17 +1148,3 @@ Hardware examples:
 - [Samsung T7 Shield specifications](https://news.samsung.com/global/samsungs-rugged-t7-shield-portable-ssd-offers-durability-and-fast-sustained-performance-for-creative-professionals-and-consumers-on-the-go)
 - [iStorage diskAshur M2](https://istorage-uk.com/product/diskashur-m2/)
 - [Kanguru physical write-protect explanation](https://www.kanguru.com/pages/what-is-a-physical-write-protect-switch-on-a-kanguru-drive)
-
-## 24. Final go/no-go
-
-**Go**, with a Linux-first, safety-brokered MVP.
-
-The differentiator is real: current rescue media provides tools, and current coding agents provide reasoning and shell access, but KernAid combines bootability, provider choice, evidence, approvals, rollback and one cross-platform diagnostic workspace.
-
-Do not begin by integrating every model or every OS. Begin by proving three things:
-
-1. it boots broadly;
-2. Observe mode cannot write;
-3. one common failure can be diagnosed, repaired and verified through a fully auditable transaction.
-
-If those three work, the product has a defensible technical core.

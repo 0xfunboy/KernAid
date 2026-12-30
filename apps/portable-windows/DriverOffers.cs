@@ -12,6 +12,7 @@ namespace KernAid.Portable
     internal static class DriverOffers
     {
         private const string Criteria = "Type='Driver' AND IsInstalled=0 AND IsHidden=0";
+        const string ProbeCriteria = "Type='Software' AND IsInstalled=0 AND IsHidden=0";
         private const int InspectLimit = 256;
         private const int DisplayLimit = 20;
         private const BindingFlags Instance = BindingFlags.Public | BindingFlags.Instance;
@@ -19,18 +20,71 @@ namespace KernAid.Portable
 
         public static Evidence Run(bool online)
         {
+            return WithSearcher(searcher=>Scan(searcher,online,DriverMatch.Read),
+                ex=>Unavailable(online,ErrorCode(ex)));
+        }
+
+        internal static Evidence RunProbe()
+        {
+            return WithSearcher(Probe,ex=>ProbeFailure(ErrorCode(ex)));
+        }
+
+        static Evidence WithSearcher(Func<object,Evidence> run,Func<Exception,Evidence> failure)
+        {
             object session = null, searcher = null;
             try
             {
                 session = Activator.CreateInstance(Type.GetTypeFromProgID("Microsoft.Update.Session", true));
                 searcher = Invoke(session, "CreateUpdateSearcher");
-                return Scan(searcher, online, DriverMatch.Read);
+                return run(searcher);
             }
-            catch (Exception ex) { return Unavailable(online, ErrorCode(ex)); }
+            catch (Exception ex) { return failure(ex); }
             finally
             {
                 Release(searcher);
                 Release(session);
+            }
+        }
+
+        static Evidence ProbeFailure(string reason)
+        {
+            return new Evidence("wu_probe","unknown",reason,
+                "Ricerca online non confermata. Controlla rete, criteri aziendali e cronologia di Windows Update.",
+                "source=online result=unavailable");
+        }
+
+        // Separate local functional check. Use the update source selected by
+        // Windows policy. Do not fetch any offer metadata or install packages.
+        internal static Evidence Probe(object searcher)
+        {
+            object result=null,updates=null,warnings=null;
+            try {
+                Set(searcher,"CanAutomaticallyUpgradeService",false);
+                Set(searcher,"Online",true);
+                if ((bool)Get(searcher,"CanAutomaticallyUpgradeService") || !(bool)Get(searcher,"Online"))
+                    return ProbeFailure("Windows Update non conferma le impostazioni per la prova online.");
+                result=Invoke(searcher,"Search",ProbeCriteria);
+                int code=(int)Get(result,"ResultCode");
+                if (code!=2)
+                    return ProbeFailure("Ricerca online incompleta. Codice risultato WUA "+code.ToString(Invariant)+".");
+                warnings=Get(result,"Warnings");
+                int warningCount=(int)Get(warnings,"Count");
+                if (warningCount!=0)
+                    return ProbeFailure("Ricerca online non confermata. Avvisi WUA "+warningCount.ToString(Invariant)+".");
+                updates=Get(result,"Updates");
+                int total=(int)Get(updates,"Count");
+                if (total<0)return ProbeFailure("Windows Update ha restituito un conteggio non valido.");
+                string count=total.ToString(Invariant);
+                return new Evidence("wu_probe","ok",
+                    "Windows Update ha completato la ricerca online. Aggiornamenti software disponibili "+count+".",
+                    "Catalogo configurato in Windows. Ricerca senza avvisi. Nessun pacchetto scaricato o installato da KernAid.",
+                    "source=online result=complete offers="+count);
+            }
+            catch (Exception ex) { return ProbeFailure(ErrorCode(ex)); }
+            finally {
+                Release(updates);
+                Release(warnings);
+                Release(result);
             }
         }
 
@@ -68,7 +122,9 @@ namespace KernAid.Portable
                     catch (Exception) { partial = true; }
                     finally { Release(update); }
                 }
-                var index = offers.Count > 0 && buildIndex != null ? buildIndex() : new DriverMatch();
+                // A zero-offer search still needs a fresh PnP inventory. A device
+                // disappearing from the catalog is not proof of recovery.
+                var index = buildIndex != null ? buildIndex() : new DriverMatch();
                 return Describe(online, offers.Values, partial, index);
             }
             catch (Exception ex) { return Unavailable(online, ErrorCode(ex)); }
@@ -141,15 +197,18 @@ namespace KernAid.Portable
             details.AppendLine("La presenza di un’offerta non indica un guasto. Prima di scegliere un driver verifica la compatibilità con il modello esatto del PC, anche se la data è più recente.");
             details.AppendLine("Questa ricerca non scarica né installa pacchetti e non accetta licenze.");
             if (partial) details.AppendLine("Risultati parziali. Alcune voci potrebbero mancare.");
+            index.BeginCatalog();
+            var list = new StringBuilder();
             foreach (Offer offer in offers)
             {
                 if (offer.Optional) optional++;
                 string match = index.Describe(offer.Hardware);
                 if (shown >= DisplayLimit) continue;
                 shown++;
-                details.AppendLine().Append(shown.ToString(Invariant)).Append(". ").AppendLine(offer.Text);
-                details.Append("   ").AppendLine(match);
+                list.AppendLine().Append(shown.ToString(Invariant)).Append(". ").AppendLine(offer.Text);
+                list.Append("   ").AppendLine(match);
             }
+            details.Append(index.Findings(partial)).Append(list);
             if (shown < offers.Count)
                 details.AppendLine().Append("Sono visualizzate le prime ").Append(shown.ToString(Invariant)).AppendLine(" offerte.");
 
@@ -159,10 +218,10 @@ namespace KernAid.Portable
                 : offers.Count == 0 ? (online ? "Nessun driver offerto dal catalogo consultato." : "Nessuna offerta driver nella cache locale.")
                 : (online ? "Windows Update propone " : "La cache locale segnala ") + packages + ".";
             string status = partial ? "warning" : online && offers.Count == 0 ? "ok" : "info";
-            return new Evidence(Id(online), status, summary, details.ToString().TrimEnd(),
+            return new Evidence(Id(online), status, summary + index.Summary(), details.ToString().TrimEnd(),
                 Source(online) + " result=" + (partial ? "partial" : "complete") +
                 " offers=" + count + " marked_optional=" + optional.ToString(Invariant) +
-                index.Facts() + byClass.Facts("class"));
+                index.Facts() + byClass.Facts("class")) { LocalState = partial ? "" : index.Snapshot() };
         }
 
         private static string Id(bool online) { return online ? "driver_online" : "driver_cache"; }

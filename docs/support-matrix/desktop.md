@@ -1,46 +1,21 @@
 # KernAid Desk support matrix
 
-Last reviewed: 31 August 2026
+These observations concern the diagnosis-only Desk preview. The
+[portable Windows agent](../KERNAID_USB_P91.md) and [Rescue RC8](../RESCUE_AI_RC8.md)
+use separate distributions. None of the Desk targets has a completed
+physical installation and runtime qualification.
 
-This page records what the current Desk evidence proves. It is intentionally
-narrower than the product vision in the masterplan. KernAid Desk remains an
-unsigned, diagnosis-only engineering preview; none of the rows below is a
-production support claim.
+## Packaging and runtime scope
 
-## Evidence levels
+| Platform | Packages | Checks performed on hosted runners |
+| --- | --- | --- |
+| Linux x86-64 | AppImage, DEB, RPM | Native bootstrap and normalized snapshot through Tauri IPC |
+| Windows x86-64 | MSI, NSIS | Native bootstrap, bundled offline WebView2 runtime and credential boundary |
+| macOS Apple silicon | APP, DMG | Native bootstrap and macOS P0 source probe |
+| macOS Intel x86-64 | APP, DMG | Cross-build and package exclusions only |
 
-- **Build-only**: the application and installer were produced by the named
-  GitHub-hosted runner. This does not prove that the installed application
-  starts or that native collectors work.
-- **Runtime-probed**: a bounded production native command or collector path ran
-  on the named GitHub-hosted runner. This does not qualify the complete
-  installer, representative customer hardware or every OS version.
-- **Physical**: the packaged application was installed and its documented flow
-  was recorded on representative non-CI hardware. No Desk target currently has
-  this evidence level.
-
-## Current matrix
-
-The latest successful Desk packaging evidence reviewed here is
-[workflow run 33330140025, attempt 1](https://github.com/0xfunboy/KernAid/actions/runs/33330140025)
-from commit
-[`5db47001fad2a3814d90837bcdcea545b2da0fa9`](https://github.com/0xfunboy/KernAid/commit/5db47001fad2a3814d90837bcdcea545b2da0fa9).
-Those exact diagnosis-only packages are published in immutable internal release
-[`0.1.0-internal.6`](https://github.com/0xfunboy/KernAid/releases/tag/kernaid-internal-v0.1.0-internal.6).
-That run used Node.js 24.18.0, contains the matching exact local pin and
-successfully produced both Windows installers with Tauri's embedded offline
-WebView2 installer mode. Every platform job also passed the packaged-output
-gate proving that the diagnosis-only Desk bundles exclude the repair UI and
-the separately distributed credential companion. Where the table says
-runtime-probed, the packaged native first-launch bootstrap also passed in an
-isolated temporary profile; this is not a complete installed-GUI test.
-
-| Platform target     | Produced packages  | Strongest current evidence                       | Exact evidence                                                                                                                                                                                                                                                                                                                                                                                                   | Physical status |
-| ------------------- | ------------------ | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
-| Linux x86-64        | AppImage, DEB, RPM | Runtime-probed, partial                          | [Linux job 99307145731](https://github.com/0xfunboy/KernAid/actions/runs/33330140025/job/99307145731) built all packages, exercised the production normalized-snapshot command through Tauri IPC on Ubuntu 24.04, passed the packaged native bootstrap and verified that packages exclude repair UI and the credential companion. It did not install and launch every package format on representative hardware. | Not qualified   |
-| Windows x86-64      | MSI, NSIS          | Runtime-probed, partial; offline runtime bundled | [Windows job 99307145747](https://github.com/0xfunboy/KernAid/actions/runs/33330140025/job/99307145747) built both installers with Tauri `offlineInstaller` WebView2 mode, passed the packaged native bootstrap and credential-boundary tests, and verified package exclusions. It did not run the complete native Windows P0 collector set or install and exercise the GUI on representative hardware.          | Not qualified   |
-| macOS Apple silicon | APP, DMG           | Runtime-probed, partial                          | [Apple-silicon job 99307145722](https://github.com/0xfunboy/KernAid/actions/runs/33330140025/job/99307145722) built both packages, ran the native macOS P0 source probe, passed the packaged native bootstrap and verified package exclusions on the hosted runner. It did not install the DMG on representative hardware.                                                                                       | Not qualified   |
-| macOS Intel x86-64  | APP, DMG           | Build-only                                       | [Intel job 99307145724](https://github.com/0xfunboy/KernAid/actions/runs/33330140025/job/99307145724) cross-built both packages and verified package exclusions. The native first-launch and collector probes were skipped for this cross-built target.                                                                                                                                                          | Not qualified   |
+All four package checks excluded the separate repair UI and credential
+companion. Recheck each packaged build before relying on these results.
 
 No Windows ARM, Linux ARM or 32-bit Desk artifact is currently produced. The
 rolling `windows-latest` and `macos-latest` runner labels are build environments,

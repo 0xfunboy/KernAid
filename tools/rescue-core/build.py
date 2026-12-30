@@ -22,7 +22,7 @@ REPO = HERE.parents[1]
 LOCK = json.loads((HERE / "debian.lock.json").read_text())
 TARGET = "x86_64-unknown-linux-musl"
 APP = "kernaid-rescue-core"
-RELEASE = "0.1.0-rc.3"
+RELEASE = "0.1.0-rc.6"
 BASE = "https://deb.debian.org/debian/"
 PROGRAMS = {
     "usr/bin/busybox", "usr/bin/lsblk", "usr/sbin/smartctl", "usr/sbin/nvme",
@@ -250,7 +250,9 @@ def main():
     files = collect(inputs)
     from transport import add_transport
     add_transport(files, inputs)
-    files["usr/bin/" + APP] = (REPO / "target" / TARGET / "release" / APP).read_bytes()
+    # Cargo runs from REPO and interprets relative target directories there.
+    cargo_target = REPO / (os.environ.get("CARGO_TARGET_DIR") or "target")
+    files["usr/bin/" + APP] = (cargo_target / TARGET / "release" / APP).read_bytes()
     if (b"KERNAID_LAB_PREVIEW" in files["usr/bin/" + APP]) != args.lab:
         raise ValueError("unexpected repair lab surface")
     for script in ("init", "dhcp", "net-up"):

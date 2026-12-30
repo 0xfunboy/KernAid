@@ -38,12 +38,15 @@ namespace KernAid.Portable
             new Dictionary<string, Guide>(StringComparer.OrdinalIgnoreCase)
         {
             { "drivers", new Guide("Windows · Periferiche e driver",
-                "Un codice di Gestione dispositivi identifica il tipo di problema. Per individuare la causa servono anche lo stato e la versione del driver.",
+                "Il codice 28 indica driver non installati. Il codice 12 riguarda le risorse. Un'offerta per un dispositivo del PC non individua quello guasto.",
                 "1. Apri Gestione dispositivi e individua la periferica interessata. Nelle proprietà leggi lo stato e annota il codice completo." + NL +
                 "2. Nella scheda Driver confronta fornitore, versione e data con l'ultimo periodo in cui funzionava." + NL +
-                "3. Se la periferica è assente, controlla prima il collegamento. Se è presente con un errore, consulta la voce relativa al codice prima di cambiare il driver.",
+                "3. Se la periferica è assente, controlla prima il collegamento. Se è presente con un errore, consulta la voce relativa al codice prima di cambiare il driver." + NL +
+                "4. Il codice 28 indica che manca il driver. Confronta gli ID hardware in Dettagli con quelli previsti dal produttore per la versione di Windows. Il codice 12 riguarda la disponibilità di risorse. Non dedurre un conflitto da un driver mancante.",
                 "Microsoft Learn · Informazioni disponibili in Gestione dispositivi" + NL +
-                Learn + "windows-hardware/drivers/install/using-device-manager",
+                Learn + "windows-hardware/drivers/install/using-device-manager" + NL +
+                Learn + "windows-hardware/drivers/install/cm-prob-failed-install" + NL +
+                Learn + "windows-hardware/drivers/install/cm-prob-normal-conflict",
                 "\"Gestione dispositivi\" CM_PROB", @"^windows-hardware/drivers/(install/cm-prob-|debugger/device-manager-problem-codes)") },
             { "network", new Guide("Windows · Rete e accesso a Internet",
                 "Il collegamento fisico, l'assegnazione DHCP e la risoluzione dei nomi sono verifiche distinte. Un indirizzo automatico 169.254.x.x suggerisce un problema DHCP.",
@@ -135,11 +138,29 @@ namespace KernAid.Portable
                 "https://support.apple.com/it-it/102550") }
         };
 
+        static Knowledge()
+        {
+            foreach (var pair in BenchGuides.Labels) {
+                string body=BenchGuides.Body(pair.Key);
+                Guides.Add(pair.Key,new Guide("Windows · "+pair.Value,body,body,BenchGuides.Link(pair.Key)));
+            }
+        }
+
         public static Evidence Local(string topic)
         {
             Guide guide;
             if (topic == null || !Guides.TryGetValue(topic, out guide)) guide = Guides["generic"];
-            return new Evidence("knowledge", "info", guide.Title, guide.Body, guide.Facts);
+            string workflow="";
+            switch(topic) {
+                case "performance": workflow="Prova da banco · PC lento"+NL+
+                    "Se il supporto segnala errori di lettura, interrompi le prove intensive e verifica il backup. Altrimenti cronometra la stessa attività prima e dopo. Cerca almeno quattro intervalli su cinque al 90% di CPU o RAM. Controlla in Gestione attività il PID rilevato, che può cambiare. Se chiudi un’applicazione, salva prima il lavoro. Per confermare il rientro servono campioni comparabili, picchi sotto l’85% e almeno 10 punti di calo medio per le risorse coinvolte. Ripeti la prova funzionale.";break;
+                case "network": workflow="Prova da banco · Rete"+NL+
+                    "Distingui un solo servizio irraggiungibile da un guasto generale. Controlla cavo o Wi-Fi e verifica IP, gateway e DNS sulla stessa scheda. Con più interfacce il confronto automatico resta incerto. Con Ricerca web attiva ripeti la misura dopo il ripristino. Una risposta recente da Microsoft Learn dimostra solo quel collegamento. Verifica anche il servizio segnalato.";break;
+                case "drivers": workflow="Prova da banco · Driver"+NL+
+                    "Confronta l’istanza in errore con quella a cui si riferisce ogni offerta. Un pacchetto per una periferica funzionante non risolve il guasto di un’altra. Distingui la cache dalla ricerca aggiornata. Per ogni modifica servono compatibilità, firma, backup verificato e consenso. Al termine ritrova la stessa istanza con versione leggibile, verifica che non siano comparsi nuovi errori e prova la periferica.";break;
+            }
+            string lead=workflow.Length>0 ? workflow+NL+NL : "";
+            return new Evidence("knowledge", "info", guide.Title, lead+guide.Body, lead+guide.Facts);
         }
 
         internal sealed class Snapshot
@@ -154,7 +175,7 @@ namespace KernAid.Portable
 
         public static Evidence Search(string topic) { return Search(topic, null); }
 
-        public static Evidence Search(string topic, string code)
+        public static Evidence Search(string topic, string code, bool requireFresh=false)
         {
             Guide guide;
             if (topic == null || !Guides.TryGetValue(topic, out guide))
@@ -170,7 +191,7 @@ namespace KernAid.Portable
             string query = String.IsNullOrEmpty(code) ? guide.Query : "\"" + code + "\"";
             Snapshot cached;
             lock (Cache) Cache.TryGetValue(query, out cached);
-            if (cached != null && DateTime.UtcNow - cached.Retrieved < TimeSpan.FromMinutes(15))
+            if (!requireFresh && cached != null && DateTime.UtcNow - cached.Retrieved < TimeSpan.FromMinutes(15))
                 return Online(guide, cached, "Microsoft Learn · risultati in memoria", "info");
             try
             {

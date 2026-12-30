@@ -13,6 +13,7 @@ $dir=Join-Path $work ("package-test-"+[guid]::NewGuid().ToString("N"))
 $files=@('KernAid.exe','KernAid.exe.sha256','LEGGIMI.txt','KernAid.Maintenance.exe','KernAid.Maintenance.exe.sha256','PROVA.txt')
 $gate=$dir+'.exe'
 $pin=$dir+'.sha256'
+$stub=$dir+'.cs'
 $broker=Join-Path $dir 'KernAid.Maintenance.exe'
 function Confirm-KernAidLinkCheck([string]$Expected) {
     & $gate $broker $Expected
@@ -31,6 +32,23 @@ try {
     & "$fw\csc.exe" /nologo /target:exe /platform:x64 /langversion:5 /codepage:65001 /warnaserror+ /r:System.Xaml.dll "/out:$gate" "/resource:$pin,Broker.sha256" "/r:$fw\WPF\PresentationFramework.dll" "/r:$fw\WPF\WindowsBase.dll" "/r:$fw\WPF\PresentationCore.dll" "$app\MaintenanceLink.cs" "$PSScriptRoot\MaintenanceLinkTests.cs"
     if($LASTEXITCODE -ne 0){throw 'Link test compilation failed.'}
     Confirm-KernAidLinkCheck accept
+    $diagnostic=Join-Path $dir 'KernAid.exe'
+    foreach($case in @(
+        @{Type='namespace KernAid.Portable { class GuestAgentTests {} }';Expected='Unexpected lab or test code*'},
+        @{Type='namespace KernAid.Maintenance { class TrialController {} }';Expected='Unexpected lab or test code*'},
+        @{Type='class UnrelatedName { [System.Runtime.InteropServices.DllImport("advapi32.dll",EntryPoint="CreateServiceW")] static extern void Register(); }';Expected='Unexpected service registration*'},
+        @{Type='namespace KernAid.Maintenance { class DriverOperation {} }';Expected='Unexpected code across privilege*'}
+    )){
+        $type='[assembly:System.Reflection.AssemblyVersion("0.3.0.0")] class Entry { public static void Main(){} } '+$case.Type
+        [IO.File]::WriteAllText($stub,$type,[Text.Encoding]::ASCII)
+        & "$fw\csc.exe" /nologo /target:winexe /platform:x64 /langversion:5 "/out:$diagnostic" "/resource:$pin,Broker.sha256" "/resource:$app\Window.xaml,Window.xaml" "/win32manifest:$app\KernAid.manifest" $stub
+        if($LASTEXITCODE){throw 'Isolation fixture compilation failed.'}
+        $hash=(Get-FileHash -LiteralPath $diagnostic).Hash.ToLowerInvariant()
+        [IO.File]::WriteAllText("$diagnostic.sha256","$hash  KernAid.exe",[Text.Encoding]::ASCII)
+        Confirm-KernAidPackageRejection $case.Expected
+    }
+    foreach($name in 'KernAid.exe','KernAid.exe.sha256'){Copy-Item -LiteralPath (Join-Path $source $name) -Destination $dir -Force}
+    Write-Output 'PASS rejected test and administrative code in the agent even with correct manifest, checksums and broker pin.'
     [IO.File]::WriteAllText("$broker.config",'<configuration/>')
     Confirm-KernAidLinkCheck reject
     Confirm-KernAidPackageRejection 'Unexpected file count*'
@@ -50,6 +68,6 @@ try {
         $path=Join-Path $dir $name
         if(Test-Path -LiteralPath $path -PathType Leaf){Remove-Item -LiteralPath $path}
     }
-    foreach($path in @($gate,$pin)){if(Test-Path -LiteralPath $path -PathType Leaf){Remove-Item -LiteralPath $path}}
+    foreach($path in @($gate,$pin,$stub)){if(Test-Path -LiteralPath $path -PathType Leaf){Remove-Item -LiteralPath $path}}
     [IO.Directory]::Delete($dir,$false)
 }

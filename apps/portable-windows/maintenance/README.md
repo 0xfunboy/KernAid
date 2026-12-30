@@ -1,9 +1,11 @@
-# Windows maintenance candidate 0.2.0
+# Windows maintenance for KernAid P91
 
-**Disposable Windows x64 only.** The current binaries are unsigned. The
-[operator guide](PROVA.txt) describes local preparation, recovery and limits.
-The [qualification record](../../../docs/CURRENT_STATUS.md) identifies the
-binaries exercised. No real repair has been qualified.
+**Use disposable Windows x64 systems.** The signed maintenance executable
+ships inside the [P91 launcher](../../../docs/KERNAID_USB_P91.md).
+See the [operator guide](PROVA.txt) for preparation and recovery, the
+[lab protocol](../../../tools/windows-lab/README.md#interruzione-e-ripristino)
+for interruption tests and the [qualification record](../../../docs/CURRENT_STATUS.md)
+for release limits. The service tests do not qualify physical OEM driver updates.
 
 ## Approval and execution
 
@@ -13,16 +15,74 @@ embedded SHA-256 reference against the sibling executable before requesting
 UAC. The reference links two build artifacts. Authenticating the publisher
 of both executables still requires a trusted distribution and code signing.
 
-KernAid.Maintenance.exe has its own entry point, accepts no arguments and
-contains no chat, provider or shell adapter. It opens local history. The
-operator chooses a target and authorizes preparation. A separate confirmation
-is bound to the exact plan, journal head and direction. It expires in two
-minutes and is consumed once. Plans expire for application after 15 minutes.
-History and rollback remain available. No model response is an approval.
+KernAid.Maintenance.exe has its own entry point with no chat, provider or
+shell adapter. With no arguments it opens local history. A pending
+transaction or interrupted journal blocks new work. No model response is
+an approval.
+
+The Full Auto entry accepts a local rendezvous identifier and a process ID.
+No plan, operation, command, credential or arbitrary target can be passed
+on the command line. The GUI checks the embedded broker hash and the PID
+of its own elevated child. The broker checks the local pipe server PID,
+process lifetime, session, sibling paths and the two locked executables.
+It calls WinVerifyTrust with cache-only URL retrieval and compares the
+verified leaf certificates. Authorization fails closed on a mismatch.
+UAC remains under Windows control. The broker never reads USB preferences.
+
+One scope byte selects one of six service checks or two connectivity
+checks. The broker validates fresh evidence and creates the exact plan.
+The GUI can return one matching scope and plan digest during the active
+request. Full Auto uses that binding instead of a separate confirmation
+window. The same lock, journal, recheck, verified backup and transaction
+engine handle the write. Before applying, an authorization failure returns
+79005 for an untrusted connection or the operation base plus 5 for a
+failed exchange. Drivers, system images, undo, deletion, history and
+arbitrary commands cannot be selected through this channel.
+
+Manual launches can also use one fixed view selector.
+
+* `--review-resume-search` inspects only a cleanly stopped WSearch. The
+  automatic path requires an explicit restart request and fresh service and
+  storage observations. The signed administrative program does its own SCM
+  checks, including the dedicated process profile, dependency state, exit
+  code 0 and absence of an active dependent. A separate local confirmation
+  and sealed plan are required. The receipt range is 84000 plus the result
+  code. A stop restores service availability state only. It cannot rewind
+  indexing work. The chat tests the local index with a read-only query
+  after starting Search. A known file still needs a functional check.
+* `--review-resume-audio` and `--review-resume-spooler` handle an explicit
+  request to resume a cleanly stopped automatic Audiosrv or Spooler.
+  Their receipts use bases 85000 and 86000. Each review binds its own
+  target, clean prior state and origin. They share the plan and journal
+  checks described above. An interrupted start without an attributable
+  process remains unverified even if a technician archives it.
+* `--review-audio`, `--review-scanner` and `--review-search` inspect
+  Audiosrv, StiSvc and WSearch respectively. Only the matching service is
+  available in that window. Eligible services display the full plan in
+  memory. Cancellation leaves no ready plan. After one local approval the
+  component rechecks the service and history, seals the reviewed plan
+  and verifies the backup before applying through the transaction engine.
+  The consent deadline includes the time spent sealing the plan.
+* `--review-driver-cache` opens cached offers. `--review-driver-online`
+  requires local permission to search Windows Update. In both cases the
+  operator selects the device and authorizes preparation, then reviews
+  and approves the exact installation plan.
+
+Local approval binds the plan digest, journal head and direction. It
+expires in two minutes and is consumed once. Plans expire for application
+after 15 minutes. History and rollback remain available from the general
+console.
+
+Guided service receipts use a dedicated exit-code range per view
+(81000 through 86000 in steps of 1000, plus the action status). The component rereads
+the signed-off plan and journal before reporting an action. The parent
+rejects unrelated ranges and generic codes as proof of the requested
+service operation. An exit code carries no permission. A verified start
+still requires a functional check of the original symptom.
 
 ### windows.service.start.v1
 
-Service Control Manager must report a known failure on an automatic service
+For general repair, Service Control Manager must report a known failure on an automatic service
 in its own process. Profiles cover Audiosrv, StiSvc and WSearch. The service
 configuration, expected binaries, account, dependencies and current status
 must match. Shared hosts, manual or disabled services, deliberate stops and
@@ -35,6 +95,29 @@ identity including creation time. Recovery requests an ordinary stop only
 for that same instance if still eligible. It cannot undo work already done
 by the service or recreate a historical failure code. No startup setting is
 changed. The external service manager can change state between observations.
+
+The explicit print review covers one local Microsoft Print to PDF queue
+with PORTPROMPT, winprint and the expected Windows x64 providers, monitors
+and print processor. It requires the standard spoolsv.exe service under
+LocalSystem with RPCSS and HTTP running. The spooler must have its own
+process. Only this profile accepts the optional interactive-service bit.
+The [default spool folder](https://learn.microsoft.com/en-us/troubleshoot/windows-server/printing/troubleshoot-printing-scenarios)
+must be empty without redirections or a custom printer path. The probe
+never calls print APIs while the service is stopped. While running it
+requires one local [PRINTER_INFO_2](https://learn.microsoft.com/en-us/windows/win32/printdocs/printer-info-2)
+with zero jobs from [EnumPrintersW](https://learn.microsoft.com/en-us/windows/win32/printdocs/enumprinters)
+within four seconds, including immediately before an ordinary rollback.
+The backup binds the prior state to a fingerprint of that profile. No
+jobs or files are read, cleared or restored. Windows can still accept
+new jobs between observations, so close submitting apps before the test.
+This operation verifies the service and queue state. Test printing
+separately after the trial. Other queues require manual investigation.
+
+An unacknowledged stop with SCM error 1061 has a separate receipt, 76.
+It requires the original process handle to signal with exit code zero,
+stable clean-stop observations with unchanged configuration, a fresh
+backup check and a final observation. The journal stores `StopObserved1061`.
+The interface reports the unconfirmed command. No second stop is sent.
 
 ### windows.driver.update.v1
 
@@ -87,6 +170,14 @@ to a device. Preserve conflicted records for manual inspection. Checkpoints
 on the same volume cannot recover a lost volume or a system that fails to
 boot. Prepare an independent image before a real lab trial.
 
+An observed outside replacement revokes the ownership token on the journal
+head. The history retains the earlier token. A later installation of the
+same package cannot revive authority to roll back that replacement. A
+candidate that still belongs to this transaction can remain eligible for
+approved rollback after a health failure. This distinction depends on the
+states actually observed. Changes between two readings or absent from an
+old journal cannot be reconstructed.
+
 ## Reproducible isolated tests
 
 Run in PowerShell 7.2 or newer from the repository root on x64 Windows
@@ -101,12 +192,20 @@ is needed.
 .\apps\portable-windows\tests\DistributionTests.ps1
 ```
 
-The tests use real temporary files, DPAPI, actual CAB extraction, a child
+The isolated tests use real temporary files, DPAPI, actual CAB extraction, a child
 process terminated after recording intent, and offscreen WPF rendering.
 The target, service operations, update session, reboot and driver binding
 are simulated. The package check inspects PE headers, requested privileges,
 assembly version, resources and digests. The launch guard runs in a test
 executable against disposable copies without starting the maintenance app.
+
+The [lab controller](../../../tools/windows-lab/README.md)
+also runs a read-only native test on the dedicated Hyper-V guest. It
+checks the supported service profiles, corroborates an observed state through
+WMI, reads present devices, and checks one signed device through SetupAPI.
+It rejects incorrect class and hardware identifiers and rechecks the
+original identity. No administrator approval or device change occurs in
+that test. The durable transaction tests use disposable fixtures.
 
 ## Remaining release qualification
 
@@ -117,10 +216,12 @@ executable against disposable copies without starting the maintenance app.
 | Fault injection on disposable systems | Network loss, storage exhaustion, outside device change, interruption before and after each durable write, required reboots, recovery from independent image |
 | Distribution | Trusted signing, timestamp verification, clean packaging, private profile exclusion, independent diagnostic accuracy and support review |
 
-For an approved signing identity the build exposes `-SigningThumbprint`
-for credential-free builds. It signs the maintenance binary before pinning
+For credential-free candidates, configure [Azure Artifact Signing](../../../docs/windows-oem-signing-it.md)
+or use `-SigningThumbprint` with a local certificate.
+The build signs the maintenance binary before pinning
 its digest and signing the agent using the Windows SDK
 [SignTool](https://learn.microsoft.com/en-us/windows/desktop/seccrypto/signtool).
 Verify with `verify-package.ps1 -Profile SignedCandidate`, the folder and
-`-ExpectedSigner`. This signing route is untested. The example builds above
+`-ArtifactSigningProfile` for the tested Azure path or `-ExpectedSigner`
+for a locally provisioned certificate. The example builds above
 are unsigned and do not qualify for release.

@@ -76,6 +76,23 @@ pub(super) fn run(group: &str) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+pub(super) fn driver_status(group: &str) -> String {
+    let name = |suffix| {
+        fs::read_to_string(format!("/run/{group}.{suffix}"))
+            .ok()
+            .filter(|s| s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+    };
+    if let Some(s) = name("stalled") {
+        return format!("Oltre 4 s  ·  {s}");
+    }
+    if std::path::Path::new(&format!("/run/{group}.done")).exists() {
+        return "Scansione terminata".into();
+    }
+    name("current")
+        .map(|s| format!("In corso  ·  {s}"))
+        .unwrap_or_else(|| "Stato sconosciuto".into())
+}
+
 pub(super) fn display() {
     println!("\x1b[2J\x1b[H  KernAid   /   Driver di avvio\n");
     for (group, title) in [

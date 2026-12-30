@@ -30,7 +30,7 @@ namespace KernAid.Maintenance
             public Observation Live;
             public bool BackupGood = true, Reboot, RestoreReboot, Unreadable;
             public int Writes, Restores;
-            public Action<Fake> BeforeBind, AfterApply, AfterRestore;
+            public Action<Fake> BeforeBind, AfterApply, BeforeRestore, AfterRestore;
             public string Captured;
             public string Boot = "boot-1";
             public string BootIdentity() { return Boot; }
@@ -72,6 +72,7 @@ namespace KernAid.Maintenance
                 var disk = Journal.Load(Log.Folder);
                 Assert(disk.Last == Stage.Restoring && disk.Token == expectedCurrentToken,
                     "durable intent before restore");
+                if (BeforeRestore != null) BeforeRestore(this);
                 Assert(BackupGood && Live.Position == Position.Candidate && expectedCurrentToken == Live.Token
                     && expectedCurrentToken == Captured, "restore over third state or with unverified backup");
                 Restores++;
@@ -152,6 +153,8 @@ namespace KernAid.Maintenance
             Approvals();
             Failures();
             Recovery();
+            UnattributedDriver();
+            LostBinding();
             Reboots();
             Integrity();
             Console.WriteLine("PASS {0} disposable transaction journals exercised",completed);
@@ -350,6 +353,135 @@ namespace KernAid.Maintenance
                 f.Undo();
                 f.Expect(Stage.Conflict, 1, 1);
             });
+        }
+
+        private static void UnattributedDriver()
+        {
+            foreach (bool interrupted in new[] { false, true })
+            {
+                Scenario(f => {
+                    if (interrupted)
+                    {
+                        f.Log.Append(Stage.Pending, "", f.Boot);
+                        f.Third();
+                        f.Boot = "boot-2";
+                        f.Reopen();
+                    }
+                    else
+                    {
+                        f.AfterApply = x => { x.Third(); throw new Injected(); };
+                        Throws<Injected>(f.Commit);
+                    }
+                    int writes = interrupted ? 0 : 1;
+                    f.Expect(Stage.Conflict, writes, 0);
+                    Assert(f.Log.Token == "", "a third state cannot establish ownership");
+
+                    // Someone else later installs the exact package in the plan.
+                    // Neither a fresh review nor approval can attribute that change to us.
+                    f.Candidate();
+                    f.Reopen();
+                    string hash = f.Log.LastHash;
+                    Throws<Refusal>(f.Undo);
+                    f.Expect(Stage.Conflict, writes, 0);
+                    Assert(f.Log.LastHash == hash && f.Live.Token == f.Captured, "external binding changed");
+
+                    f.Original();
+                    f.Reopen();
+                    f.Expect(Stage.Unchanged, writes, 0);
+                });
+            }
+        }
+
+        private static void LostBinding()
+        {
+            foreach (bool manual in new[] { false, true })
+            foreach (bool unhealthy in new[] { false, true })
+            {
+                Scenario(f => {
+                    f.Commit();
+                    if (unhealthy)
+                    {
+                        f.Live.Healthy = false;
+                        f.Reopen();
+                        f.Expect(Stage.Conflict, 1, 0);
+                        Assert(f.Log.Token == f.Captured, "health failure lost attributable binding");
+                    }
+                    f.Third();
+                    if (manual) Throws<Refusal>(f.Undo);
+                    else f.Reopen();
+                    AssertLost(f, 0);
+                });
+            }
+            Scenario(f => {
+                f.AfterApply = x => x.Third();
+                f.Commit();
+                AssertLost(f, 0);
+            });
+            Scenario(f => {
+                f.Commit();
+                f.BeforeRestore = x => {
+                    x.Third();
+                    Engine.RequireRestoreOwner(x.Log, x.Observe());
+                };
+                Throws<Refusal>(f.Undo);
+                f.BeforeRestore = null;
+                AssertLost(f, 0);
+            });
+            foreach (bool restore in new[] { false, true })
+            {
+                Scenario(f => {
+                    // The observer encountered a foreign package but by the time
+                    // the caller handles the error the approved bytes are back.
+                    Action<Fake> changed = x => { x.Candidate(); throw new BindingChanged(); };
+                    if (restore)
+                    {
+                        f.Commit();
+                        f.AfterRestore = changed;
+                        Throws<Refusal>(f.Undo);
+                    }
+                    else
+                    {
+                        f.AfterApply = changed;
+                        Throws<Refusal>(f.Commit);
+                    }
+                    AssertLost(f, restore ? 1 : 0);
+                });
+            }
+            Scenario(f => {
+                f.Commit();
+                f.AfterRestore = x => x.Third();
+                f.Undo();
+                AssertLost(f, 1);
+            });
+            Scenario(f => {
+                f.Commit();
+                f.AfterRestore = x => { x.Candidate(); x.Live.Healthy = false; };
+                f.Undo();
+                f.Expect(Stage.Conflict, 1, 1);
+                f.Reopen();
+                f.AfterRestore = null;
+                f.Undo();
+                f.Expect(Stage.Restored, 1, 2);
+            });
+        }
+
+        private static void AssertLost(Fake f, int restores)
+        {
+            // A second installer now binds the identical package. Persisting
+            // the first observation must prevent approval after process loss.
+            f.Candidate();
+            f.Log = Journal.Load(f.Log.Folder);
+            string hash = f.Log.LastHash;
+            f.Reopen();
+            Throws<Refusal>(f.Undo);
+            f.Expect(Stage.Conflict, 1, restores);
+            Assert(f.Log.Token == "" && f.Log.LastHash == hash && f.Live.Token == f.Captured,
+                "re-attributed an external binding");
+            Throws<Refusal>(() => f.Log.Append(Stage.Conflict, f.Captured));
+            Throws<Refusal>(() => f.Log.Append(Stage.Conflict, ""));
+            f.Original();
+            f.Reopen();
+            f.Expect(Stage.Unchanged, 1, restores);
         }
 
         private static void Reboots()

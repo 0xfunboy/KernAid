@@ -53,10 +53,10 @@ unchanged and does not read the test credential.
 6. Verify public requests cannot download it; after login, verify the candidate
    card and a bounded Range download from the pinned file descriptor.
 
-The customer-facing testing entry is
-`https://kaid.funboy.eu.cc/private/downloads/diagnostic-candidate-iso`;
-its checksum is at the same route with `-checksum` appended. Authentication
-is required. A private download is not a stable release or repair qualification.
+On the configured private site, verify the authenticated routes
+`/private/downloads/diagnostic-candidate-iso` and
+`/private/downloads/diagnostic-candidate-iso-checksum`. This legacy ISO
+channel is separate from the [RC8 USB lab image](../RESCUE_AI_RC8.md).
 
 ## Physical check
 
