@@ -255,7 +255,7 @@ namespace KernAid.Maintenance
             catch(AggregateException){log.AppendLine("Esito del controllo non leggibile.");}
             return null;
         }
-        string Run(string readable,StringBuilder log)
+        string Run(string readable,StringBuilder log,Action checkLive)
         {
             var steps=Steps(scope);
             foreach(var target in steps) {
@@ -281,6 +281,7 @@ namespace KernAid.Maintenance
                     log.AppendLine("Prima · "+before);
                     if(!NeedsWrite(damaged.Contains(target),finding))continue;
                     image.RecheckForRepair();
+                    if(checkLive!=null)checkLive();
                     if(journal==null)journal=IntegrityRecords.Start(id,host,boot,scope,image.BackupId,
                         Hash(readable),readable.Split('\n')[2],Review);
                     journal.Append(target==Probe.ComponentStore?"dism":"sfc","Pending",log.ToString());
@@ -323,7 +324,7 @@ namespace KernAid.Maintenance
                 default:throw new Refusal(Drift);
             }
         }
-        internal Result Apply(string digest)
+        internal Result Apply(string digest,Action checkLive=null)
         {
             long age=DateTime.UtcNow.Ticks-prepared;
             Check.Require(Interlocked.Exchange(ref consumed,1)==0 && Ready && digest==Digest && Hash(Review)==Digest &&
@@ -338,9 +339,10 @@ namespace KernAid.Maintenance
                 Check.Require(wim==null || (wim.Hash==mediaHash && wim.Index==index),Drift);
                 retained=wim;
                 try {
+                    if(checkLive!=null)checkLive();
                     description=image.CreateForRepair(readable=>{
                         try {
-                            state=Run(readable,log);
+                            state=Run(readable,log,checkLive);
                             Activity="Controllo finale dell’immagine di backup";
                             image.RecheckForRepair();
                         } catch(Exception e){

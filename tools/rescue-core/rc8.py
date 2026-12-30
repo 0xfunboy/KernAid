@@ -9,15 +9,18 @@ from usb_single import LAYOUT,signed_launcher
 from rc7 import library
 
 
-RELEASES = {f"0.1.0-rc.{version}": version for version in range(8, 16)}
+RELEASES = {f"0.1.0-rc.{version}": version for version in range(8, 17)}
 
 
 def verify_release(app, private, release):
     require(release in RELEASES, "unknown image version")
     rc = RELEASES[release]
-    for version in range(10, 16):
+    for version in range(10, 17):
         badge = f"RESCUE   /   RC{version}".encode("ascii")
         require((badge in app) == (rc == version), "wrong UI release")
+    if rc == 16:
+        require(all(marker in app for marker in (b"KernAid P97", b"0.1.0-rc.16",
+                b"KERNAID_GUI_HARDWARE_READY", b"KERNAID_GUI_SSD_RESULT")), "hardware console not found")
     if rc == 15:
         require(b"KernAid P96" in app and b"0.1.0-rc.15" in app, "wrong Windows handoff or console")
     if rc >= 13:
@@ -56,8 +59,11 @@ def main(release="0.1.0-rc.8"):
     if rc >= 10:
         import rc10_wof
         rc10_wof.add(files, args.cache)
+    if rc >= 16:
+        import rc16_wifi
+        rc16_wifi.add(files, args.cache)
     windows = signed_launcher(usb.ordinary(args.launcher), private,
-                              p93=rc == 12, p94=rc == 13, p95=rc == 14, p96=rc == 15)
+                              p93=rc == 12, p94=rc == 13, p95=rc == 14, p96=rc == 15, p97=rc == 16)
     pack, pins = rc6.payload(args.cache, args.definitions, len(windows["KernAid.exe"]), library(args) if private else None)
     windows[usb.RESCUE_TOOLS] = pack
     files["etc/kernaid-rescue6.json"] = pins

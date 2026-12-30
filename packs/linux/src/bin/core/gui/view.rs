@@ -8,6 +8,8 @@ use super::{
     desk::{Intent, Task},
     fs_name,
 };
+#[path = "hardware.rs"]
+mod bench;
 #[path = "windows.rs"]
 mod windows;
 
@@ -225,7 +227,7 @@ fn sidebar(c: &mut Canvas, app: &mut App, w: i32) {
         WHITE,
         "KernAid",
     );
-    c.text(left + 45, 51, 11, true, 0x93afc3, "RESCUE   /   RC15");
+    c.text(left + 45, 51, 11, true, 0x93afc3, "RESCUE   /   RC16");
     let muted = 0xabc0d0;
     c.rect(Rect(left, 84, w - 2 * left, 1), 0, 0x293f52);
     let page = match app.page {
@@ -253,18 +255,25 @@ fn sidebar(c: &mut Canvas, app: &mut App, w: i32) {
             "F5",
             Action::Offline(Intent::General),
         ),
+        (Icon::Cpu, "Hardware", "F6", Action::TestHardware),
         (Icon::Terminal, "Console", "F10", Action::Console),
         (Icon::Power, "Sistema", "F9", Action::Open(Page::Power)),
     ];
     for (i, (ic, name, key, a)) in actions.into_iter().enumerate() {
-        let y = if i < 5 {
-            96 + if c.h < 580 { 47 } else { 52 } * i as i32
+        let step = ((c.h - 292) / 6).clamp(40, 52);
+        let y = if i < 6 {
+            96 + step * i as i32
         } else {
-            c.h - 121 + 49 * (i - 5) as i32
+            c.h - 121 + 49 * (i - 6) as i32
         };
-        let r = Rect(10, y, w - 20, 44);
+        let r = Rect(10, y, w - 20, step.min(44));
         let hot = target(c, app, r, a);
         let selected = a == Action::Open(page)
+            || (a == Action::TestHardware
+                && matches!(
+                    page,
+                    Page::Hardware | Page::Screen(_) | Page::SsdChoice | Page::SsdResult
+                ))
             || (matches!(a, Action::Offline(_))
                 && matches!(
                     page,
@@ -326,6 +335,9 @@ fn header(c: &mut Canvas, app: &mut App, x: i32, w: i32) {
         Page::Handoff => "Rapporto",
         Page::Confirm => "Conferma locale",
         Page::Drivers => "Rete e driver",
+        Page::Hardware => "Diagnostica hardware",
+        Page::Screen(_) => "Prova schermo",
+        Page::SsdChoice | Page::SsdResult => "Lettura SSD",
         Page::Assistant => "Assistente AI",
         Page::Review => "Conferma invio",
         Page::Credential => "Accesso AI",
@@ -1144,6 +1156,11 @@ fn document(c: &mut Canvas, app: &mut App, r: Rect) {
 
 pub(super) fn draw(c: &mut Canvas, app: &mut App) {
     app.targets.clear();
+    if let Page::Screen(index @ 1..) = app.page {
+        let area = Rect(0, 0, c.w, c.h);
+        bench::pattern(c, area, index);
+        return;
+    }
     let small = c.h < 660;
     let side = if c.w < 960 { 176 } else { 212 };
     let pad = if c.w < 960 { 18 } else { 28 };
@@ -1171,6 +1188,9 @@ pub(super) fn draw(c: &mut Canvas, app: &mut App) {
         Page::Handoff => windows::handoff(c, app, rect),
         Page::Confirm => windows::confirmation(c, app, rect),
         Page::Drivers => drivers(c, app, rect),
+        Page::Hardware | Page::SsdResult => bench::report(c, app, rect),
+        Page::Screen(_) => bench::screen(c, app, rect),
+        Page::SsdChoice => bench::choices(c, app, rect),
         Page::Assistant | Page::Credential => compose(c, app, rect),
         Page::Review | Page::Reply => document(c, app, rect),
         Page::Power => {
@@ -1258,6 +1278,16 @@ pub(super) fn draw(c: &mut Canvas, app: &mut App) {
                     "Invio   Assistente AI      ·      Tab   Seleziona      ·      F10   Console testuale"
                 }
                 Page::Storage => "Verifica NTFS limitata. In caso di guasto, lavora su una copia.",
+                Page::Hardware => {
+                    "Frecce   Scorri   ·   V   Schermo   ·   S   Prova SSD   ·   Esc   Panoramica"
+                }
+                Page::Screen(_) => {
+                    "1–7   Scegli   ·   Invio   Avanti   ·   0   Istruzioni   ·   Esc   Hardware"
+                }
+                Page::SsdChoice => {
+                    "Numero o clic sul disco   ·   Tab e Invio per selezionare   ·   Esc   Indietro"
+                }
+                Page::SsdResult => "Esc   Cambia disco   ·   F2 e R   Aggiorna inventario e SMART",
                 Page::Volumes => {
                     "Scegli con il numero o con le frecce e Invio. R aggiorna l’elenco."
                 }

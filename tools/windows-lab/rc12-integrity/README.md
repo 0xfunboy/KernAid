@@ -1,5 +1,148 @@
 # Verifica dei file protetti su KernAid-LAB
 
+## Prova grafica P97 in Full Auto
+
+Questa procedura riguarda il singolo eseguibile Windows P97 su **KernAid-LAB**.
+Verifica la richiesta in chat, il consulto GemRouter, il passaggio a
+Manutenzione, il controllo dell'immagine e la verifica al riavvio. Il
+ripristino integrale in WinRE richiede una prova separata. Il protocollo
+descrive i risultati attesi. Per dichiarare un esito servono le prove della
+specifica build.
+
+Il [verbale RC16](../../../docs/RESCUE_AI_RC16.md) distingue la prova
+Windows K1 dalla versione finale K2 del supporto. Per ricontrollare le
+osservazioni esportate dopo la prova di WinRE esegui il comando seguente
+dalla radice del repository con Python 3.11 o successivo.
+
+```powershell
+python -B tools/windows-lab/rc12-integrity/validate_recovery.py D:\ailab\KernAid-RC16\Prove --run K1 --launcher-sha256 685e705c978092bc1347a77edce202805e859411c89d78d3a41ddb81c97b4357
+```
+
+Il controllo confronta le osservazioni, la sequenza temporale, i file di
+riferimento e le impronte delle tre immagini. Non autentica da solo le
+ricevute. Verifica prima firme e impronte delle app e confronta le schermate
+di WinRE con il computer, l'ora e i volumi previsti.
+
+### Preparazione del banco RC16
+
+* Acquisire il blocco esclusivo della VM. Verificare identità, catena dei
+  dischi, checkpoint a macchina spenta, possibilità di ritorno e spazio.
+  Usare un ramo sacrificabile e conservare il disco di partenza. Il nome
+  Windows atteso è `KERNAID-RC10`. Il banco richiede la console locale del
+  guest con AiAgent. Evitare RDP e il desktop dell'host.
+* Preparare Windows 11 Enterprise Evaluation x64 italiano 26300.9457 su
+  `C` da 100 GiB, senza riavvio pendente. Registrare le impronte delle
+  risorse sane e verificare sul ramo guasto le due assenze previste,
+  `System32\it-IT\charmap.exe.mui` e la risorsa italiana
+  `cleanmgr.exe.mui` in WinSxS. Verificare il DVD Microsoft UDF in `D`,
+  compreso `sources\install.wim` all'indice 1.
+* Verificare `G` su LUN 4, disco dedicato GPT con volume NTFS
+  `KERNAIDIMAGE` vuoto, cifrato completamente con BitLocker, protetto e
+  sbloccato. Tenere separata la chiave di recupero. Applicare i
+  [requisiti di spazio e recupero](../../../apps/portable-windows/README.md).
+  In `H` su LUN 5 usare la copia virtuale da 1 GiB della partizione
+  FAT `KERNAID` con il launcher privato. Le lettere e i LUN sono vincoli
+  del banco. Su un altro PC il prodotto richiede le lettere effettive.
+* In PowerShell 7.2 o successivo x64, [Build-P97.ps1](Build-P97.ps1)
+  con `-Mode Check` controlla la base P96, i componenti ClamAV e la
+  compilazione in `D:\ailab\KernAid-RC16-Lab\tmp`. La modalità `-Mode Sign`
+  prepara le due edizioni firmate in `D:\ailab\KernAid-Windows-P97`.
+  Verificare editore, versione `0.3.0.97`, marca temporale e SHA-256
+  di launcher, chat e Manutenzione. Ricavare i due identificativi disco
+  dal guest prima del lancio, indipendentemente dalle ricevute.
+* Compilare insieme [P96UiTrial.cs](P96UiTrial.cs),
+  [PortableChatTrial.cs](PortableChatTrial.cs) e
+  [PortableRepairTrial.cs](PortableRepairTrial.cs) con il compilatore
+  x64 di .NET Framework 4.8 e i riferimenti UI Automation indicati
+  nell'intestazione. Usare `/target:winexe /platform:x64 /langversion:5`,
+  `/codepage:65001 /define:PORTABLE_REPAIR_TRIAL` e
+  `/main:KernAid.Lab.P96UiTrial`. Collocare `PortableRepairTrial.exe`
+  in una nuova cartella protetta del guest
+  `C:\ProgramData\KernAid-P97-Repair-NONCE`. Solo Administrators e SYSTEM
+  possono scriverci. Il nonce è un GUID nel formato `N`, 32 cifre
+  esadecimali minuscole. Tenere osservatore e chiavi fuori dalla chiavetta.
+
+### Prima sessione
+
+Collegare l'unica interfaccia del guest per il consulto. Garantire la
+disconnessione anche in caso di errore o scadenza. Avviare
+`H:\KernAid.exe` come AiAgent senza elevazione. Avviare separatamente
+l'osservatore con privilegi elevati nella stessa sessione interattiva.
+La sintassi seguente si applica al solo osservatore nel guest. Passare
+tre SHA-256 e i due ID di 32 cifre esadecimali nell'ordine indicato.
+
+```text
+PortableRepairTrial.exe NONCE LAUNCHER_SHA APP_SHA BROKER_SHA H_ID G_ID portable auto
+```
+
+1. L'osservatore verifica
+   **Full Auto** e GemRouter, poi invia dalla chat «Ripara Windows con DISM
+   e SFC, con backup e rollback.» e registra `Request` e `Consulted` con
+   nonce e PID coerenti, risposta convalidata `IntegrityAdviceVerified`
+   e campo di scrittura bloccato. Senza risposta convalidata la prova con
+   GemRouter resta incompleta.
+2. Appena compare `Consulted.json`, scollegare la scheda da Hyper-V.
+   Ricontrollare l'isolamento sia sull'host sia nel guest. Solo allora,
+   entro 90 secondi da `Consulted`, creare `Offline.ok` nella cartella
+   protetta con il solo nonce in ASCII, senza BOM o fine riga. Confermare
+   l'elevazione Windows del componente firmato solo nel guest scollegato.
+   Il segnale registra la disconnessione. **Mai creare `Approve.ok` in
+   Full Auto.** La chat avvia il passaggio al componente firmato. Non
+   eseguire Manutenzione direttamente.
+3. Verificare il processo figlio della chat e `Broker.automatic_handoff`.
+   L'osservatore inserisce `G` e `D` come dati mancanti e usa **Avvia con
+   backup**. Controlla il piano combinato, i due danni, il WIM, la
+   destinazione e l'assenza del pulsante di approvazione manuale.
+   `Plan.automatic` e `Submitted.plan_observed` documentano la modalità
+   e il piano osservato. L'autorizzazione monouso passa solo fra i due
+   componenti firmati. Per l'esito attendere la fine dell'intervento.
+4. Richiedere `Receipt` e `Done` con 89505, DISM prima di SFC e i due
+   controlli immediati favorevoli. Verificare separatamente le impronte
+   dei file rispetto alle risorse sane. Attendere `PortableClosed` e la
+   rimozione della sessione temporanea. In caso di errore conservare
+   `Failure.json`, se presente, il giornale e l'immagine. Verificare
+   l'attività di Windows prima di spegnere o ripetere la prova.
+
+### Verifica dopo un nuovo avvio
+
+Arrestare ordinatamente Windows e riaccenderlo senza rete. Controllare
+l'ora di avvio e le impronte delle risorse. Sbloccare il medesimo disco,
+rilanciare l'app senza elevazione e avviare l'osservatore come sopra.
+Conservare nonce, cartella e cinque riferimenti della prima sessione.
+
+```text
+PortableRepairTrial.exe NONCE LAUNCHER_SHA APP_SHA BROKER_SHA H_ID G_ID portable auto verify
+```
+
+L'osservatore mantiene **Full Auto** e invia `Controlla SFC e DISM.`
+Il pulsante ordinario di Manutenzione apre la verifica locale. La ripresa
+rilegge l'immagine e controlla Windows senza rieseguire la riparazione.
+Richiedere `VerifyReceipt` con 89506, `VerifyDone` nella chat e
+`VerifyPortableClosed` con rimozione della seconda sessione. In caso
+di esito incerto esaminare `VerifyFailure.json` e lo stato del guest.
+
+Esportare le ricevute in `D:\ailab\KernAid-RC16-Lab\Prove\UI-NONCE`.
+Dalla radice del progetto sull'host verificare i riferimenti indipendenti.
+
+```powershell
+& .\tools\windows-lab\rc12-integrity\Test-P96Receipts.ps1 -Trial $nonce -Portable -FullAuto `
+    -LauncherSha256 $launcher -AppSha256 $app -BrokerSha256 $broker -HId $hId -GId $gId
+```
+
+In alternativa ai cinque parametri usare `-ExpectedBundleSha256` con
+lo SHA-256 della stringa UTF-8 dei cinque valori in minuscolo, nello
+stesso ordine, separati da `|`. Il controllo Full Auto richiede una delle
+due fonti. Le ricevute sono registrazioni locali prive di firma. I codici
+89505 e 89506 provengono da Manutenzione. `GemRouterMs` include anche
+il lavoro locale fra `Request` e `Consulted`.
+
+Verificare il sintomo a parte. Per il ripristino seguire la
+[guida WinRE](../../../docs/windows-integrity-images.md) sul ramo isolato.
+Proteggere il backup originale, confrontare le impronte dei VHDX prima
+e dopo e confermare con un avvio reale il ritorno alle due assenze
+precedenti. Il solo ritorno al checkpoint Hyper-V lascia aperta la
+verifica di WinRE.
+
 ## Prova grafica P96
 
 `Build-P96.ps1 -Mode Check` compila e controlla la coppia locale. La modalità

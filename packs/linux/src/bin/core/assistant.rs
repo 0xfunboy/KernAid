@@ -16,7 +16,7 @@ pub(super) const OFFLINE: &str = "Risultato locale di Windows offline · ";
 // Display only. Keep the handoff out of the evidence, provider request,
 // suggested draft and local action routing.
 pub(super) const WINDOWS_INTEGRITY_GUIDE: &str = concat!(
-    "Passa a Windows · KernAid P96\n",
+    "Passa a Windows · KernAid P97\n",
     "Se Windows non parte, proteggi prima i dati e controlla l’avvio con F5.\n",
     "Con Windows avviato dal disco interno, apri KernAid.exe dalla stessa chiavetta. ",
     "Per il solo controllo scrivi «Controlla SFC e DISM».\n",
@@ -1124,7 +1124,7 @@ mod tests {
             let reply = assemble(&summary, "", "SFC e DISM", &[], "RAM", remote);
             assert_eq!(reply.remote, remote.is_some());
             assert_eq!(reply.body.matches("KernAid.exe").count(), 1);
-            for expected in ["Windows avviato", "KernAid P96", "BitLocker", "WinRE"] {
+            for expected in ["Windows avviato", "KernAid P97", "BitLocker", "WinRE"] {
                 assert!(reply.body.contains(expected));
             }
             let danger = format!("{summary}\n{}", triage::STOP);

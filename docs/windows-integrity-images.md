@@ -6,7 +6,7 @@ Se Windows non parte, passa alla [procedura di recupero](#ripristino-in-winre)
 solo se hai già un’immagine di quel PC. La sessione Linux della chiavetta
 e il ripristino di un Windows offline seguono percorsi separati.
 
-> **P96 · versione candidata.** Prima di usarla sui dati di un cliente, collauda
+> **P97 · versione candidata.** Prima di usarla sui dati di un cliente, collauda
 > creazione, ripristino e avvio su un disco di prova separato. La verifica
 > del catalogo e dei file dimostra che la copia è leggibile. Per sapere
 > se Windows riparte serve la prova di ripristino.
@@ -29,7 +29,7 @@ o [DISM `/ScanHealth`](https://learn.microsoft.com/it-it/windows-hardware/manufa
 Windows può aggiornare i registri diagnostici.
 
 **GemRouter ha solo funzione consultiva.** Se la richiesta è idonea e
-le impostazioni di privacy lo consentono, P96 invia la domanda, il tipo
+le impostazioni di privacy lo consentono, P97 invia la domanda, il tipo
 di intervento e l’esito sintetico dei controlli sul disco. GemRouter può
 indicare fino a due precauzioni predefinite. La scelta dei dischi e
 l’approvazione restano locali. Se il consulto manca o non è valido,
@@ -72,14 +72,14 @@ puoi proseguire con i controlli locali.
 
 ## Esecuzione e controllo
 
-1. Nella schermata di riparazione indica la sola lettera del backup, per
-   esempio `G`. Premi **Controlla e prepara il piano**. Se Windows è sano
-   o la diagnosi è incerta, KernAid si ferma prima della copia.
-2. Confronta PC, numero e capacità dei dischi, identificativo del volume,
-   eventuale origine DISM e operazioni previste. Se coincidono, scegli
-   **Approvo il backup e la riparazione** entro 10 minuti. Il piano vale
-   una sola volta. Tieni collegati supporti e alimentazione per tutta la
-   procedura, che può durare ore.
+1. Verifica PC, numero e capacità dei dischi e sorgente DISM. Indica la
+   lettera del disco di backup. Con una richiesta esplicita in **Full Auto**
+   e gli eseguibili firmati, premi **Avvia con backup**. Se Windows è sano,
+   il danno è incerto o il supporto è inadatto, la riparazione si ferma.
+2. In **Assistita**, con **Chiedi conferma** o dalla manutenzione manuale,
+   scegli **Controlla e prepara il piano**. Verifica i dati e scegli
+   **Approvo il backup e la riparazione** entro 10 minuti. Ogni piano vale
+   una sola volta. Lascia alimentazione e dischi collegati fino alla fine.
 3. KernAid crea una [copia VSS di Windows e dei volumi critici](https://learn.microsoft.com/it-it/windows-server/administration/windows-commands/wbadmin-start-backup).
    Verifica che ci sia [una sola versione](https://learn.microsoft.com/it-it/windows-server/administration/windows-commands/wbadmin-get-versions),
    verifica le voci EFI e Windows nel [catalogo](https://learn.microsoft.com/it-it/windows-server/administration/windows-commands/wbadmin-get-items),
@@ -170,6 +170,15 @@ Vedi [gestione dell’immagine](../apps/portable-windows/maintenance/IntegrityBa
 e [selezione dell’origine DISM](../apps/portable-windows/maintenance/IntegrityMedia.cs).
 
 ## Laboratorio Hyper-V
+
+**Collaudo P97 in Full Auto.** In Windows 11 Enterprise Evaluation x64
+it-IT 26300.9457, il piano con DISM e SFC ha creato l'immagine su un
+disco virtuale cifrato prima di riparare due risorse. I controlli
+dopo il riavvio sono tornati in chat. WinRE ha poi recuperato EFI e
+Windows su un ramo di prova, con lo stato guasto precedente e tutte
+e tre le impronte VHDX invariate. La sorgente era un DVD Microsoft
+virtuale con install.wim corrispondente. Il disco di backup fisico USB
+rimane da collaudare.
 
 **Collaudo P95 e P96.** Sulla VM Windows 11 italiana, build 26300.9457,
 la chat P96 in modalità Assistita ha completato la riparazione combinata

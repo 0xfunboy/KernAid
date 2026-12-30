@@ -49,6 +49,20 @@ namespace KernAid.Lab
         static string folder,nonce,backup,stage="Start";
         static int session,appPid,brokerPid;
         static bool receipts;
+        // Only PortableRepairTrial sets this flag. The standalone P96 runner
+        // must never silently change its assisted trial or approval protocol.
+        static bool automatic=false;
+        static string ModeTag {get{return automatic?",\"automatic\":true":"";}}
+        static string RequestFields {get{return ",\"request_sha256\":\""+Hash(Request)+"\""+
+            (automatic?ModeTag:",\"assisted\":true");}}
+        static string ConsultFields {get{return ",\"gemrouter_validated\":true,\"combined\":true"+ModeTag;}}
+        static string BrokerFields {get{return ",\"offline\":true,\"destination\":\"G\",\"source\":\"D\""+
+            (automatic?",\"automatic_handoff\":true":"");}}
+        static string SubmissionTag {get{return automatic?",\"plan_observed\":true":"";}}
+        static void CheckNoApproval()
+        {
+            if(automatic)Require(!File.Exists(Local("Approve.ok")) && !Directory.Exists(Local("Approve.ok")));
+        }
         [DllImport("kernel32.dll")]static extern uint WTSGetActiveConsoleSessionId();
         [DllImport("user32.dll")]static extern int GetSystemMetrics(int index);
         static void Require(bool ok){if(!ok)throw new InvalidDataException();}
@@ -183,7 +197,8 @@ namespace KernAid.Lab
         {
             var adapters=NetworkInterface.GetAllNetworkInterfaces().Where(n=>n.NetworkInterfaceType!=NetworkInterfaceType.Loopback).ToArray();
             var nic=adapters.Single(n=>n.GetPhysicalAddress().ToString()=="00155DB27703");
-            if(online)Require(nic.OperationalStatus==OperationalStatus.Up);
+            if(online)Require(nic.OperationalStatus==OperationalStatus.Up &&
+                adapters.Count(n=>n.OperationalStatus==OperationalStatus.Up)==1);
             else Require(nic.OperationalStatus==OperationalStatus.Down && adapters.All(n=>n.OperationalStatus!=OperationalStatus.Up));
         }
         static void WaitFor(int seconds,Func<bool> ready,int delay=500)
@@ -260,6 +275,28 @@ namespace KernAid.Lab
         {
             Require(Process.GetProcessesByName("KernAid.Maintenance").Length==0);
         }
+        static SelectionItemPattern SelectMode(Process app)
+        {
+            var choice=Need(app,automatic?"Auto":"Assist");
+            Require(choice.Current.ControlType==ControlType.RadioButton &&
+                choice.Current.Name==(automatic?"Full Auto":"Assistita"));
+            var selected=(SelectionItemPattern)choice.GetCurrentPattern(SelectionItemPattern.Pattern);
+            if(!selected.Current.IsSelected)selected.Select();
+            WaitFor(10,()=>selected.Current.IsSelected);
+            if(automatic)Require(!((SelectionItemPattern)Need(app,"Assist")
+                .GetCurrentPattern(SelectionItemPattern.Pattern)).Current.IsSelected);
+            return selected;
+        }
+        static bool AutoSelected(Process app)
+        {
+            return ((SelectionItemPattern)Need(app,"Auto").GetCurrentPattern(SelectionItemPattern.Pattern)).Current.IsSelected;
+        }
+        static bool AdviceVisible(Process app)
+        {
+            var advice=Find(app,"IntegrityAdviceVerified");
+            return advice!=null && advice.Current.Name.StartsWith("GemRouter · ",StringComparison.Ordinal) &&
+                advice.Current.Name.Length>"GemRouter · ".Length;
+        }
         static void Chat(Process app)
         {
             appPid=app.Id;
@@ -267,28 +304,35 @@ namespace KernAid.Lab
             WaitFor(45,()=>Find(app,"Prompt")!=null && Find(app,"Assist")!=null);
             NoBroker();
             Require(Find(app,"IntegrityAdviceVerified")==null && Review(app)==null);
-            var assist=(SelectionItemPattern)Need(app,"Assist").GetCurrentPattern(SelectionItemPattern.Pattern);
-            assist.Select();
-            WaitFor(10,()=>assist.Current.IsSelected);
+            var mode=SelectMode(app);
             Require(((TogglePattern)Need(app,"AI").GetCurrentPattern(TogglePattern.Pattern)).Current.ToggleState==ToggleState.On);
             Enter(app,"Prompt",Request);
-            Require(assist.Current.IsSelected);
+            Require(mode.Current.IsSelected);
             Network(true);
             stage="Consult";
-            Record("Request",",\"request_sha256\":\""+Hash(Request)+"\",\"assisted\":true");
+            Record("Request",RequestFields);
             Click(Need(app,"Send"));
             WaitFor(280,()=>{
                 NoBroker();
-                return Find(app,"IntegrityAdviceVerified")!=null && Review(app)!=null && Need(app,"Prompt").Current.IsEnabled;
+                // In Full Auto the request itself starts the signed handoff.
+                // Do not invoke the manual review button or try to clear UAC.
+                return AdviceVisible(app) && Review(app)!=null &&
+                    Need(app,"Prompt").Current.IsEnabled!=automatic;
             });
-            Require(assist.Current.IsSelected && !File.Exists(Local("Offline.ok")) && !File.Exists(Local("Approve.ok")));
-            Record("Consulted",",\"gemrouter_validated\":true,\"combined\":true");
+            Network(true);
+            Require(mode.Current.IsSelected && !File.Exists(Local("Offline.ok")) && !File.Exists(Local("Approve.ok")));
+            Record("Consulted",ConsultFields);
             stage="AwaitDisconnect";
-            Signal("Offline",nonce,600);
+            Signal("Offline",nonce,automatic?90:600);
             Layout();
             Network(false);
+            if(automatic){
+                CheckNoApproval();
+                stage="AutomaticHandoff";
+                return;
+            }
             NoBroker();
-            Require(assist.Current.IsSelected && Find(app,"IntegrityAdviceVerified")!=null &&
+            Require(mode.Current.IsSelected && AdviceVisible(app) &&
                     !File.Exists(Local("Approve.ok")));
             stage="OpenBroker";
             Click(Review(app));
@@ -299,8 +343,14 @@ namespace KernAid.Lab
             Query(Wmi,"SELECT CommandLine,ParentProcessId FROM Win32_Process WHERE ProcessId="+broker.Id,1,row=>{
                 var line=((string)row["CommandLine"]).Trim();
                 var path=Binary("KernAid.Maintenance.exe");
-                Require(Convert.ToInt32(row["ParentProcessId"])==appPid &&
-                    (Same(line,"\""+path+"\" --review-integrity-both") || Same(line,path+" --review-integrity-both")));
+                Require(Convert.ToInt32(row["ParentProcessId"])==appPid);
+                if(automatic){
+                    Require(AutoSelected(app) && AdviceVisible(app));
+                    string image=line.StartsWith("\"",StringComparison.Ordinal)?"\""+path+"\"":path;
+                    Require(line.StartsWith(image+" ",StringComparison.OrdinalIgnoreCase) &&
+                        Regex.IsMatch(line.Substring(image.Length),@"\A --auto [a-f0-9]{32} "+
+                            appPid.ToString(CultureInfo.InvariantCulture)+@"\z",RegexOptions.CultureInvariant));
+                }else Require(Same(line,"\""+path+"\" --review-integrity-both") || Same(line,path+" --review-integrity-both"));
             });
         }
         static string ReadPlan(Process broker)
@@ -329,37 +379,59 @@ namespace KernAid.Lab
             // Keep a handle while the process is alive. The UI can exit
             // between invoking the close action and reading the exit code.
             Require(broker.Handle!=IntPtr.Zero);
-            WaitFor(60,()=>Find(broker,null,"Controlla e prepara il piano")!=null);
+            string start=automatic?"Avvia con backup":"Controlla e prepara il piano";
+            WaitFor(60,()=>Find(broker,null,start)!=null);
             Bound(app,broker);
             Network(false);
+            CheckNoApproval();
+            if(automatic)Require(Find(broker,null,"Controlla e prepara il piano")==null &&
+                Find(broker,null,PlanButton)==null);
             Require(Need(broker,"Heading").Current.Name=="DISM e poi SFC · prima il controllo");
             Enter(broker,"Inf","G");
             Enter(broker,"Source","D");
             Require(Value(broker,"Inf").Current.Value=="G" && Value(broker,"Source").Current.Value=="D");
             stage="Prepare";
-            Record("Broker",",\"offline\":true,\"destination\":\"G\",\"source\":\"D\"");
-            Click(Find(broker,null,"Controlla e prepara il piano"));
+            Record("Broker",BrokerFields);
+            Network(false);
+            CheckNoApproval();
+            Click(Find(broker,null,start));
             WaitFor(3600,()=>{
                 Network(false);
+                CheckNoApproval();
                 Require(Find(broker,null,"Torna all’assistente")==null);
+                if(automatic){
+                    Require(Find(broker,null,PlanButton)==null);
+                    return Need(broker,"Heading").Current.Name=="DISM e poi SFC · esamina il piano";
+                }
                 return Find(broker,null,PlanButton)!=null;
-            },3000);
+            },automatic?900:3000);
             stage="ValidatePlan";
             var hash=ReadPlan(broker);
             Require(!File.Exists(Local("Approve.ok")));
-            Record("Plan",",\"plan_sha256\":\""+hash+"\",\"faults\":2,\"source_match\":true,\"backup_first\":true");
-            stage="AwaitApproval";
-            Signal("Approve",nonce+"|"+hash,300);
-            Layout();
-            Bound(app,broker);
-            Network(false);
-            Require(ReadPlan(broker)==hash);
-            stage="Submit";
-            Click(Find(broker,null,PlanButton));
-            Record("Submitted",",\"plan_sha256\":\""+hash+"\"");
+            Record("Plan",",\"plan_sha256\":\""+hash+"\",\"faults\":2,\"source_match\":true,\"backup_first\":true"+ModeTag);
+            if(automatic){
+                // The observer never grants authority for this path. The
+                // original request and validated, single-use app pair own
+                // execution. No Approve signal or confirm button is allowed.
+                CheckNoApproval();
+                Network(false);
+                Require(Find(broker,null,PlanButton)==null && AutoSelected(app));
+            }else{
+                stage="AwaitApproval";
+                Signal("Approve",nonce+"|"+hash,300);
+                Layout();
+                Bound(app,broker);
+                Network(false);
+                Require(ReadPlan(broker)==hash);
+                stage="Submit";
+                Click(Find(broker,null,PlanButton));
+            }
+            Record("Submitted",",\"plan_sha256\":\""+hash+"\""+SubmissionTag);
             stage="VerifyResult";
             WaitFor(14400,()=>{
                 Network(false);
+                CheckNoApproval();
+                if(automatic)Require(Find(broker,null,PlanButton)==null);
                 return Find(broker,null,"Torna all’assistente")!=null;
             },5000);
             string title=Need(broker,"Heading").Current.Name;
@@ -382,6 +454,7 @@ namespace KernAid.Lab
             WaitFor(30,()=>Window(app).Current.IsEnabled && Need(app,"Prompt").Current.IsEnabled &&
                 Window(app).FindFirst(TreeScope.Descendants,
                     new PropertyCondition(AutomationElement.NameProperty,"Riavvio e verifica richiesti"))!=null);
+            if(automatic)Require(AutoSelected(app));
             Network(false);
             Record("Done",",\"exit_code\":89505,\"awaiting_boot\":true,\"verified_after_boot\":false"+evidence);
         }
@@ -427,13 +500,14 @@ namespace KernAid.Lab
         {
             Require(!File.Exists(Local("Failure.json")));
             var previous=DateTime.MinValue;
-            var first=Previous("Request",Regex.Escape(",\"request_sha256\":\""+Hash(Request)+"\",\"assisted\":true"),ref previous,boot);
-            var consult=Previous("Consulted",@",""gemrouter_validated"":true,""combined"":true",ref previous,boot);
-            var opened=Previous("Broker",@",""offline"":true,""destination"":""G"",""source"":""D""",ref previous,boot);
-            var plan=Previous("Plan",@",""plan_sha256"":""(?<plan>[a-f0-9]{64})"",""faults"":2,""source_match"":true,""backup_first"":true",ref previous,boot);
+            CheckNoApproval();
+            var first=Previous("Request",Regex.Escape(RequestFields),ref previous,boot);
+            var consult=Previous("Consulted",Regex.Escape(ConsultFields),ref previous,boot);
+            var opened=Previous("Broker",Regex.Escape(BrokerFields),ref previous,boot);
+            var plan=Previous("Plan",@",""plan_sha256"":""(?<plan>[a-f0-9]{64})"",""faults"":2,""source_match"":true,""backup_first"":true"+ModeTag,ref previous,boot);
             string hash=plan.Groups["plan"].Value;
             string binding=Regex.Escape(",\"plan_sha256\":\""+hash+"\"");
-            var submitted=Previous("Submitted",binding,ref previous,boot);
+            var submitted=Previous("Submitted",binding+SubmissionTag,ref previous,boot);
             const string evidence=@",(""dism_attempted""):(?:true|false),""sfc_attempted"":(?:true|false),""both_in_order"":(?:true|false),""immediate_dism_healthy"":(?:true|false),""immediate_sfc_healthy"":(?:true|false)";
             var receipt=Previous("Receipt",@",""exit_code"":89505"+binding+"(?<results>"+evidence+")",ref previous,boot);
             var done=Previous("Done",@",""exit_code"":89505,""awaiting_boot"":true,""verified_after_boot"":false"+
@@ -468,15 +542,13 @@ namespace KernAid.Lab
             NoBroker();
             Require(Value(app,"Prompt").Current.Value=="" && Find(app,"IntegrityAdviceVerified")==null &&
                 Review(app)==null && Find(app,null,OfflineButton)==null && !VisibleText(app,VerifyHeading));
-            var assist=(SelectionItemPattern)Need(app,"Assist").GetCurrentPattern(SelectionItemPattern.Pattern);
-            assist.Select();
-            WaitFor(10,()=>assist.Current.IsSelected);
+            var mode=SelectMode(app);
             // This local-only preflight never qualifies for IntegrityConsult.
             // The general sidebar does not associate an exit code with a chat
             // turn. Use the inspection response's dedicated image review.
             Enter(app,"Prompt",VerifyQuestion);
             Network(false);
-            Require(assist.Current.IsSelected);
+            Require(mode.Current.IsSelected);
             stage="VerifyLocal";
             Click(Need(app,"Send"));
             WaitFor(90,()=>{
@@ -484,9 +556,9 @@ namespace KernAid.Lab
                 Network(false);
                 return Find(app,null,OfflineButton)!=null && Need(app,"Prompt").Current.IsEnabled;
             });
-            Require(assist.Current.IsSelected && Find(app,"IntegrityAdviceVerified")==null && Review(app)==null);
+            Require(mode.Current.IsSelected && Find(app,"IntegrityAdviceVerified")==null && Review(app)==null);
             stage="VerifyElevation";
-            Record("VerifyRequest",",\"request_sha256\":\""+Hash(VerifyQuestion)+"\",\"offline\":true");
+            Record("VerifyRequest",",\"request_sha256\":\""+Hash(VerifyQuestion)+"\",\"offline\":true"+ModeTag);
             Click(Find(app,null,OfflineButton));
         }
         static string BeforePlan(string details,string hash)
@@ -512,13 +584,28 @@ namespace KernAid.Lab
                     (Same(line,"\""+path+"\" --review-integrity-backup") || Same(line,path+" --review-integrity-backup")));
             });
             Require(Need(broker,"Heading").Current.Name=="Riprendi o ripristina" &&
-                Find(broker,null,PlanButton)==null && Find(broker,null,"Controlla e prepara il piano")==null);
+                Find(broker,null,PlanButton)==null && Find(broker,null,"Controlla e prepara il piano")==null &&
+                Find(broker,null,"Avvia con backup")==null);
             var details=Value(broker,"Details");
             Require(details.Current.IsReadOnly);
             var pending=BeforePlan(details.Current.Value,hash);
-            Require(pending.StartsWith("Immagine del ",StringComparison.Ordinal) &&
-                pending.Contains(" · Both\nPer la verifica finale serve un riavvio di Windows.") &&
-                pending.Contains("Non ripeto comandi di riparazione."));
+            // Validate the pending state separately from the immutable plan hash.
+            // P97 localizes the scope and identifies the image in UTC.
+            stage="VerifyPendingScope";
+            if(automatic){
+                var heading=Regex.Match(pending,@"\AImmagine · ID Windows (?<utc>\d{2}/\d{2}/\d{4}-\d{2}:\d{2}) \(UTC\) · DISM e SFC\n");
+                DateTime stamp;
+                Require(heading.Success && DateTime.TryParseExact(heading.Groups["utc"].Value,
+                    "MM/dd/yyyy-HH:mm",CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal|DateTimeStyles.AdjustToUniversal,out stamp) &&
+                    stamp<boot && pending.Substring(heading.Length).StartsWith(
+                        "Se hai già riavviato Windows, verifica ora il risultato. Altrimenti riavvia prima di verificare.\n",
+                        StringComparison.Ordinal));
+            }else{
+                Require(pending.StartsWith("Immagine del ",StringComparison.Ordinal) &&
+                    pending.Contains(" · Both\nPer la verifica finale serve un riavvio di Windows."));
+            }
+            Require(pending.Contains("Non ripeto comandi di riparazione."));
             Enter(broker,"Inf","G");
             Layout();
             Network(false);
@@ -555,6 +642,7 @@ namespace KernAid.Lab
             stage="VerifyChatReceipt";
             WaitFor(35,()=>Window(app).Current.IsEnabled && Need(app,"Prompt").Current.IsEnabled &&
                 VisibleText(app,VerifyHeading) && VisibleText(app,VerifyNote));
+            if(automatic)Require(AutoSelected(app));
             Network(false);
             Record("VerifyDone",",\"exit_code\":89506,\"plan_sha256\":\""+hash+
                 "\",\"verified_after_boot\":true,\"chat_receipt\":true,\"functional_test\":false");

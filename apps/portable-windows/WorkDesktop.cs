@@ -326,29 +326,40 @@ namespace KernAid.Portable
                 !backupPending && !supportWarning && !MediaSelected && restoreRequired==null && scanHold==null &&
                 !cases.Any(x=>x.MediaWarning);
         }
-        // The image destination and approval stay in the pinned elevated
-        // console. Full Auto may open a review, never grant it permission.
+        // Only a new, explicit request can open a signed one-shot session.
+        // The operator identifies the backup disk inside the elevated app.
         async Task ReviewIntegrity(CaseFile c,WorkOrder order,bool direct)
         {
             if(!CanReviewIntegrity(c) || order.Question!=c.Question)return;
             if(direct) {
                 if(active==null || active.IsCancellationRequested || askChecks || Mode!=WorkMode.Automatic ||
                     currentWork.Count!=1 || c!=Last || !BenchPolicy.MayOpenIntegrity(order,c,DateTime.UtcNow))return;
-                Text("State").Text="Apro il piano locale. Scegli il disco in Manutenzione…";
+                orderNotice="Full Auto · Indica il disco di backup in Manutenzione. Riparo solo i danni confermati dopo aver verificato l’immagine.";
+                Text("State").Text="Full Auto · Attendo i dati per il backup…";
+                RefreshSummary();
+                if(summary!=null)ShowReply(summary);
             } else if(active!=null)return;
-            var answer=await MaintenanceLink.OpenReview(MainWindow,BenchPolicy.IntegrityView(order),direct,askChecks);
+            var view=BenchPolicy.IntegrityView(order);
+            MaintenanceLink.Handoff answer;
+            if(direct) {
+                var session=active;
+                Func<bool> current=()=>session==active && !session.IsCancellationRequested && CanReviewIntegrity(c) &&
+                    !askChecks && Mode==WorkMode.Automatic && currentWork.Count==1 && c==Last &&
+                    BenchPolicy.MayOpenIntegrity(order,c,DateTime.UtcNow) && BenchPolicy.IntegrityView(order)==view;
+                answer=await MaintenanceLink.ApplyAutomatic(view,current,session.Token);
+            } else answer=await MaintenanceLink.OpenReview(MainWindow,view,false,askChecks);
             if(closing || !currentWork.Contains(c))return;
-            RecordIntegrity(c,answer);
+            RecordIntegrity(c,answer,direct);
             RefreshReplies();
             if(!direct && summary!=null)ShowReply(summary);
         }
-        void RecordIntegrity(CaseFile c,MaintenanceLink.Handoff answer)
+        void RecordIntegrity(CaseFile c,MaintenanceLink.Handoff answer,bool automatic=false)
         {
             if(answer.Invalidate)InvalidateReadings();
             c.IntegrityHeadline=answer.IntegrityHeadline!="" ? answer.IntegrityHeadline :
                 answer.Uncertain ? "Esito non verificabile" : "Nessun intervento confermato";
             c.BenchNote=c.Outcome=answer.Note!="" ? answer.Note : "Controlla il registro locale di Manutenzione.";
-            c.ExecutionLog="Manutenzione manuale · "+c.IntegrityHeadline+" · "+c.BenchNote;
+            c.ExecutionLog=(automatic?"Full Auto":"Manutenzione manuale")+" · "+c.IntegrityHeadline+" · "+c.BenchNote;
             c.Activity.Add(c.ExecutionLog);
             if(currentWork.Count==1)orderNotice="";
         }

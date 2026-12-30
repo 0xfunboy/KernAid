@@ -476,7 +476,7 @@ pub(super) fn workbench(c: &mut Canvas, app: &mut App, r: Rect) {
                     "Apri KernAid.exe dalla stessa chiavetta in Windows.",
                 ),
                 (
-                    "P96 · Controllo e riparazione",
+                    "P97 · Controllo e riparazione",
                     "Scrivi «Controlla SFC e DISM». Per riparare serve un disco separato.",
                 ),
             ]

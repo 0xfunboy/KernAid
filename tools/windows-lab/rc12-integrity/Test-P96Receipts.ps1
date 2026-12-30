@@ -6,7 +6,8 @@ param(
     [string]$AppSha256,
     [string]$BrokerSha256,
     [string]$HId,
-    [string]$GId
+    [string]$GId,
+    [switch]$FullAuto
 )
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
@@ -20,7 +21,8 @@ function Get-ReceiptDigest([string]$Value) {
     } finally { $sha.Dispose() }
 }
 if ($Trial -cnotmatch '\A[a-f0-9]{32}\z') {throw 'Expected trial nonce.'}
-$lab='D:\ailab\KernAid-RC15-Lab'
+if ($FullAuto -and !$Portable){throw 'Full Auto requires -Portable.'}
+$lab=if ($FullAuto) {'D:\ailab\KernAid-RC16-Lab'} else {'D:\ailab\KernAid-RC15-Lab'}
 $proof="$lab\Prove"
 $folder="$proof\UI-$Trial"
 foreach ($path in @('D:\ailab',$lab,$proof,$folder)) {
@@ -51,6 +53,7 @@ if ($provided.Count -or $bundleGiven) {
         $binding='MatchedExpectedBundle'
     }
 }
+if ($FullAuto -and !$ExpectedBundleSha256) {throw 'Full Auto requires an independent bundle digest or all five pins.'}
 
 # Match the exact single-line ASCII protocol emitted by Record. Reject
 # duplicate or missing fields, loose Boolean or integer conversions, arrays,
@@ -78,6 +81,16 @@ $tails=@{
 }
 $tails.VerifyPortablePins=$tails.PortablePins
 $tails.VerifyPortableClosed=$tails.PortableClosed
+if ($FullAuto) {
+    $tails.Request=',"request_sha256":"'+$requestHash+'"'
+    foreach ($phase in 'Start','Request','Consulted','Plan','VerifyStart','VerifyRequest') {
+        $tails[$phase]+= ',"automatic":true'
+    }
+    $tails.Broker+= ',"automatic_handoff":true'
+    # This is an observation by the UI runner. Approval is exclusively
+    # bound to the signed application pair, never to a lab receipt.
+    $tails.Submitted+= ',"plan_observed":true'
+}
 $stages=@('Start','Request','Consulted','Broker','Plan','Submitted','Receipt','Done',
           'VerifyStart','VerifyRequest','VerifyBroker','VerifyReceipt','VerifyDone')
 if ($Portable) {
@@ -86,6 +99,7 @@ if ($Portable) {
 }
 $expected=@($stages | ForEach-Object {"$_.json"})
 foreach ($item in Get-ChildItem -LiteralPath $folder -Force) {
+    if ($FullAuto -and $item.Name -ieq 'Approve.ok') {throw 'Unexpected assisted approval.'}
     if ($item.Name -match '\.json(?:\.tmp)?\z' -and $item.Name -cnotin $expected) {
         throw 'Unexpected, failed or unfinished receipt. Check the trial and -Portable selection.'
     }
@@ -147,6 +161,9 @@ foreach ($stage in 'Submitted','Receipt','VerifyBroker','VerifyReceipt','VerifyD
 }
 [pscustomobject]@{
     Trial=$Trial; Portable=$Portable.IsPresent; Plan=$plan
+    Mode=if ($FullAuto) {'Full Auto'} else {'Assistita'}
+    ManualPlanApproval=!$FullAuto
+    MissingInputs=if ($FullAuto) {@('Backup disk G','DISM source D')}
     GemRouterMs=[math]::Round(($records.Consulted.utc-$records.Request.utc).TotalMilliseconds)
     TimingScope='Request to Consulted including local checks'
     Started=$records.Request.utc; AwaitingBoot=$records.Done.utc; Verified=$records.VerifyDone.utc

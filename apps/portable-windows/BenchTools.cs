@@ -108,8 +108,7 @@ namespace KernAid.Portable
                 Regex.IsMatch(text,begin+@"(?:usa|utilizza) "+tool+" per "+infinitive+subject+end) ||
                 Regex.IsMatch(text,begin+"con "+tool+@",? "+imperative+subject+end);
         }
-        // A review can present a combined plan. It never uses the private
-        // single-operation controller's authority or the automatic write pipe.
+        // Only a new request can open a signed one-shot session.
         internal static string IntegrityView(WorkOrder order)
         {
             if(order==null || order.Mode==WorkMode.Diagnosis || !NeedsImage(order.Question))return "";

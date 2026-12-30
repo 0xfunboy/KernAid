@@ -1,10 +1,18 @@
 # Stato di KernAid
 
-**30 dicembre 2026 · Rescue RC15 J2 e Windows P96 · x64 · collaudo privato**
+**30 dicembre 2026 · Rescue RC16 K2 e Windows P97 · x64 · collaudo privato**
 
-Il [verbale RC15](RESCUE_AI_RC15.md) riporta i risultati, i limiti e le impronte. L’applicazione Windows è alla versione `0.3.0.96`. La firma BISP&D S.R.L. riguarda gli eseguibili Windows. L’immagine USB ha un’impronta indipendente per ogni edizione.
+Il [verbale RC16](RESCUE_AI_RC16.md) indica le impronte delle due immagini, il perimetro del collaudo, i risultati e i limiti. L’app Windows è alla versione `0.3.0.97`. Le firme e le marche temporali BISP&D S.R.L. riguardano gli eseguibili Windows.
 
-## RC15 J2 e P96
+## RC16 K2 e P97
+
+Da Linux, **F6** avvia la [diagnostica hardware](DIAGNOSTICA_HARDWARE_RC16.md). **V** apre la prova visiva e **S** consente di scegliere il disco. In QEMU sono stati verificati i 64 intervalli di lettura su SATA, il rifiuto di due NVMe con SMART incerto o critico e l’assenza di scritture sulle unità di prova. Restano da verificare su hardware fisico sensori, NVMe sano, segnale Wi-Fi e compatibilità di avvio. Il firmware è in sola lettura.
+
+Nella VM Windows 11 la richiesta esplicita di riparazione in **Full Auto** ha aperto la manutenzione firmata. Il consulto GemRouter ha preceduto l’isolamento della rete. Dopo le lettere del backup e della sorgente, il piano è partito senza una seconda approvazione. Le due risorse sono state recuperate in ordine e sono rimaste integre al riavvio. Il verificatore di laboratorio è stato riallineato al nuovo testo della finestra di ripresa e rieseguito sulla stessa riparazione. L’esito è tornato in chat. L’avvio di Mappa caratteri in italiano è stato controllato separatamente.
+
+WinRE ha ripristinato EFI e Windows dal backup cifrato senza ripartizionamento. Il secondo avvio di controllo ha ritrovato i due guasti, le copie sane e nessun registro della riparazione. Le impronte dei tre VHDX coincidono. Il checkpoint 10 conserva lo stato riparato. La 1.0 richiede ancora qualifica fisica e di distribuzione.
+
+## Prove precedenti su RC15 J2 e P96
 
 Il [verbale di collaudo](RESCUE_AI_RC15.md) separa l’avvio Rescue in QEMU, il consulto GemRouter in Windows, la manutenzione locale e il ripristino completo in WinRE. La chat Windows mostra le priorità del consulto solo se la risposta è valida. Il piano locale verifica sorgente, danno, identità del disco e immagine di backup. Il tecnico vede la fase e il tempo trascorso. La lettura sequenziale continua a verificare tutti i byte.
 

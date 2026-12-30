@@ -33,6 +33,10 @@ enum Page {
     Credential,
     Reply,
     Drivers,
+    Hardware,
+    Screen(u8), // 0 is the guide. 1..=7 fill the entire firmware framebuffer.
+    SsdChoice,
+    SsdResult,
     Power,
 }
 
@@ -50,6 +54,8 @@ enum Action {
     ShowHandoff(bool),
     Refresh,
     Renew,
+    TestHardware,
+    TestSsd(usize),
     Check(usize),
     Scroll(i32),
     Preview,
@@ -97,6 +103,8 @@ impl Question {
 
 enum Update {
     Scan(Option<Snapshot>),
+    Hardware(Vec<String>),
+    Ssd(usize, Vec<String>),
     Offline(desk::Task, crate::offline::Report),
     Check(usize, &'static str, &'static str),
     Changed,
@@ -112,6 +120,8 @@ struct Work {
 
 struct App {
     machine: Machine,
+    hardware: Vec<String>,
+    ssd: Option<(usize, Vec<String>)>,
     snapshot: Option<Snapshot>,
     results: Results,
     page: Page,
@@ -142,6 +152,8 @@ impl App {
     fn new() -> Self {
         Self {
             machine: machine(),
+            hardware: Vec::new(),
+            ssd: None,
             snapshot: None,
             results: Results::new(),
             page: Page::Home,
@@ -227,6 +239,8 @@ impl App {
     }
 
     fn clear_scan(&mut self) {
+        self.hardware.clear();
+        self.ssd = None;
         self.handoff = handoff::Session::default();
         self.open(Page::Home);
         self.snapshot = None;
@@ -251,6 +265,49 @@ impl App {
         self.start("Rilevamento dischi e lettura SMART…", SCAN_LIMIT, || {
             Update::Scan(Snapshot::collect())
         });
+    }
+
+    fn test_hardware(&mut self) {
+        self.open(Page::Hardware);
+        self.hardware.clear();
+        self.ssd = None;
+        self.start(
+            "Diagnostica hardware locale",
+            Duration::from_secs(15),
+            || Update::Hardware(crate::bench_hw::probe_on_request()),
+        );
+    }
+
+    fn test_ssd(&mut self, index: usize) {
+        let Some(s) = &self.snapshot else {
+            self.warn("Inventario mancante. Ripeti la scansione con F2 e R.");
+            return;
+        };
+        if index >= s.disks.len() {
+            self.warn("Disco non disponibile. Ripeti la scansione con F2 e R.");
+            return;
+        }
+        let target = &s.disks[index];
+        if s.choices.iter().enumerate().any(|(i, volume)| {
+            std::iter::once(target)
+                .chain(&target.children)
+                .any(|p| p.identity == volume.identity)
+                && self
+                    .results
+                    .get(&(i + 1).to_string())
+                    .is_some_and(|r| r.ends_with(": repair-required") || r.ends_with(": degraded"))
+        }) {
+            self.warn("Verifica del volume incompleta o con errori. Proteggi prima i dati.");
+            return;
+        }
+        let disks = s.disks.clone();
+        let health = s.health.clone();
+        self.ssd = None;
+        self.start(
+            "Verifica disco e lettura SSD a campione",
+            Duration::from_secs(20),
+            move || Update::Ssd(index, crate::disk_probe::probe(&disks, &health, index)),
+        );
     }
 
     fn check(&mut self, n: usize) {
@@ -387,12 +444,22 @@ impl App {
             return false;
         };
         if !work.thread.is_finished() {
+            if self.page == Page::Hardware {
+                // The independent probe slots also enforce their own deadlines.
+                self.warn("Prova hardware scaduta. R ripete i controlli disponibili.");
+                return true;
+            }
             self.stuck = Some(work.thread);
             self.clear_scan();
             self.warn("Tempo scaduto. Controlli sospesi. Riprova la scansione con R.");
             return true;
         }
         match work.thread.join() {
+            Ok(Update::Hardware(lines)) => self.hardware = lines,
+            Ok(Update::Ssd(index, lines)) => {
+                self.ssd = Some((index, lines));
+                self.open(Page::SsdResult);
+            }
             Ok(Update::Scan(Some(s))) => {
                 self.snapshot = Some(s);
                 if self.page == Page::Volumes {
@@ -405,6 +472,9 @@ impl App {
                 self.warn(
                     "Operazione interrotta. Verifica lo stato del volume e del backup con F5.",
                 );
+            }
+            Err(_) if self.page == Page::Hardware => {
+                self.warn("Prova hardware interrotta. Esito incerto.");
             }
             Ok(Update::Scan(None)) | Err(_) => {
                 self.clear_scan();
@@ -483,6 +553,8 @@ impl App {
             Action::ConfirmOffline if self.page == Page::Confirm => self.confirm_offline(),
             Action::CancelOffline if self.page == Page::Confirm => self.cancel_offline(),
             Action::Refresh => self.refresh(),
+            Action::TestHardware => self.test_hardware(),
+            Action::TestSsd(i) if self.page == Page::SsdChoice => self.test_ssd(i),
             Action::Renew => {
                 self.notice = network::refresh().into();
                 self.error = false;
@@ -536,6 +608,20 @@ impl App {
         if self.work.is_some() {
             return None;
         }
+        if let Screen(n) = self.page {
+            // These keys produce one event per press. Arrow keys repeat on
+            // evdev, so they must never cycle a full-screen colour test.
+            match event {
+                Event::Escape => return Some(Open(Hardware)),
+                Event::Key(k @ '0'..='7') => return Some(Open(Screen(k as u8 - b'0'))),
+                Event::Key(' ') | Event::Enter if self.focus.is_none() => {
+                    return Some(Open(Screen(if n < 7 { n + 1 } else { 0 })));
+                }
+                Event::Click(_, _) if n != 0 => return Some(Open(Screen(0))),
+                _ if n != 0 => return None,
+                _ => {}
+            }
+        }
         let typing = matches!(self.page, Assistant | Credential);
         match event {
             Event::Click(x, y) => self.hit((x, y)).map(|i| self.targets[i].1).filter(|a| {
@@ -563,6 +649,8 @@ impl App {
                 Power
             })),
             Event::Escape if self.page == Confirm => Some(CancelOffline),
+            Event::Escape if self.page == SsdResult => Some(Open(SsdChoice)),
+            Event::Escape if self.page == SsdChoice => Some(Open(Hardware)),
             Event::Escape if self.page == Windows => Some(Offline(self.desk.intent)),
             Event::Escape if self.page == Volumes && self.desk.intent != desk::Intent::General => {
                 Some(Open(Assistant))
@@ -572,6 +660,7 @@ impl App {
             Event::F(3) => Some(Open(Assistant)),
             Event::F(4) => Some(Open(Drivers)),
             Event::F(5) => Some(Offline(desk::Intent::General)),
+            Event::F(6) => Some(TestHardware),
             Event::F(9) => Some(Open(Power)),
             Event::Key(c) if typing => {
                 self.focus = None;
@@ -618,6 +707,18 @@ impl App {
                     .then_some(SelectVolume(i))
             }
             Event::Key('r' | 'R') if self.page == Volumes => Some(Refresh),
+            Event::Key('r' | 'R') if self.page == Hardware => Some(TestHardware),
+            Event::Key('v' | 'V') if self.page == Hardware => Some(Open(Screen(0))),
+            Event::Key('s' | 'S') if matches!(self.page, Hardware | SsdResult) => {
+                Some(Open(SsdChoice))
+            }
+            Event::Key(c @ '1'..='9') if self.page == SsdChoice => {
+                let i = (c as u8 - b'1') as usize;
+                self.targets
+                    .iter()
+                    .any(|t| t.1 == TestSsd(i))
+                    .then_some(TestSsd(i))
+            }
             Event::Key('s' | 'S') if self.page == Confirm => Some(ConfirmOffline),
             Event::Key('g' | 'G') if self.page == Windows && self.desk.summary.is_some() => {
                 Some(ConsultOffline)
@@ -681,6 +782,16 @@ impl App {
                 }
             }
             Page::Drivers => mark("KERNAID_GUI_DRIVERS"),
+            Page::Hardware if !self.hardware.is_empty() => mark(&format!(
+                "KERNAID_GUI_HARDWARE_READY rows={}",
+                self.hardware.len()
+            )),
+            Page::Screen(index) => mark(&format!("KERNAID_GUI_SCREEN pattern={index}")),
+            Page::SsdChoice => mark(&format!(
+                "KERNAID_GUI_SSD_CHOICES count={}",
+                self.snapshot.as_ref().map_or(0, |s| s.disks.len())
+            )),
+            Page::SsdResult => mark("KERNAID_GUI_SSD_RESULT"),
             Page::Assistant => mark("KERNAID_AI_PREVIEW"),
             Page::Review => mark("KERNAID_AI_CONFIRM"),
             Page::Storage => mark("KERNAID_GUI_STORAGE"),
@@ -762,7 +873,13 @@ pub(super) fn run() -> io::Result<ExitCode> {
             if redraw {
                 view::draw(&mut canvas, &mut app);
             }
-            canvas.present(redraw, app.mouse)?;
+            // A cursor could obscure a stuck pixel even after mouse movement.
+            let pointer = if matches!(app.page, Page::Screen(1..)) {
+                None
+            } else {
+                app.mouse
+            };
+            canvas.present(redraw, pointer)?;
             if first {
                 fs::write("/run/gui.ready", b"")?;
                 first = false;
@@ -867,5 +984,72 @@ mod tests {
         assert!(a.prior.is_empty() && a.results.is_empty() && a.question.is_none());
         a.check(1);
         assert!(a.work.is_none());
+    }
+
+    #[test]
+    fn screen_patterns_are_manual_local_and_return_to_the_same_report() {
+        let mut a = pending();
+        assert!(a.event(Event::Key('v')).is_none());
+        a.open(Page::Hardware);
+        a.hardware.push("RAM · prova".into());
+        let step = |a: &mut App, key, page| {
+            let next = a.event(key).expect("manual navigation");
+            assert!(next == Action::Open(page));
+            assert!(a.act(next).is_none());
+            assert!(a.page == page && a.work.is_none() && a.ssd.is_none());
+        };
+        step(&mut a, Event::Key('V'), Page::Screen(0));
+        for n in 1..=7 {
+            step(&mut a, Event::Enter, Page::Screen(n));
+            for key in [Event::Left, Event::Right, Event::Scroll(1), Event::Key('s')] {
+                assert!(a.event(key).is_none());
+            }
+        }
+        step(&mut a, Event::Key(' '), Page::Screen(0));
+        step(&mut a, Event::Key('3'), Page::Screen(3));
+        step(&mut a, Event::Click(400, 200), Page::Screen(0));
+        step(&mut a, Event::Key('7'), Page::Screen(7));
+        step(&mut a, Event::Key('0'), Page::Screen(0));
+        step(&mut a, Event::Key(' '), Page::Screen(1));
+        step(&mut a, Event::Escape, Page::Hardware);
+        assert!(a.hardware == ["RAM · prova"] && a.question.is_none());
+    }
+
+    #[test]
+    fn hardware_report_is_local_and_navigable_without_launching_disk_reads() {
+        let mut a = pending();
+        assert!(a.event(Event::F(6)) == Some(Action::TestHardware));
+        a.open(Page::Hardware);
+        assert!(a.question.is_none());
+        a.start("fixture", SCAN_LIMIT, || {
+            Update::Hardware(vec!["RAM · test".into()])
+        });
+        assert!(a.event(Event::Key('s')).is_none());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !a.complete() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(a.work.is_none() && a.hardware == ["RAM · test"] && a.reply.is_none());
+        assert!(a.event(Event::Key('r')) == Some(Action::TestHardware));
+        let next = a.event(Event::Key('s')).expect("ssd list");
+        a.act(next);
+        assert!(a.page == Page::SsdChoice && a.work.is_none());
+        assert!(a.event(Event::Enter).is_none());
+        assert!(a.event(Event::Key('1')).is_none());
+        a.targets.push((Rect(10, 10, 40, 40), Action::TestSsd(1)));
+        assert!(a.event(Event::Key('1')).is_none());
+        assert!(a.event(Event::Key('2')) == Some(Action::TestSsd(1)));
+        assert!(a.event(Event::Click(20, 20)) == Some(Action::TestSsd(1)));
+        a.event(Event::Tab);
+        assert!(a.event(Event::Enter) == Some(Action::TestSsd(1)));
+        a.act(Action::TestSsd(1));
+        assert!(a.work.is_none() && a.error);
+        a.open(Page::SsdResult);
+        assert!(a.event(Event::Escape) == Some(Action::Open(Page::SsdChoice)));
+        a.open(Page::SsdChoice);
+        assert!(a.event(Event::Escape) == Some(Action::Open(Page::Hardware)));
+        a.ssd = Some((1, vec!["Risultato precedente".into()]));
+        a.clear_scan();
+        assert!(a.hardware.is_empty() && a.ssd.is_none());
     }
 }

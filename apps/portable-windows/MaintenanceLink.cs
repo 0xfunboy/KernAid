@@ -207,6 +207,9 @@ namespace KernAid.Portable
                 case "resume_spooler": return 86;
                 case "enable_link": return 87;
                 case "update_proxy": return 88;
+                case "integrity_sfc": return 91;
+                case "integrity_dism": return 92;
+                case "integrity_both": return 93;
                 default: return 0;
             }
         }
@@ -229,7 +232,8 @@ namespace KernAid.Portable
         }
         internal static bool AcceptFrame(byte expected,byte[] frame)
         {
-            if(expected<81 || expected>88 || frame==null || frame.Length!=33 || frame[0]!=expected)return false;
+            if(!(expected>=81 && expected<=88 || expected>=91 && expected<=93) ||
+                frame==null || frame.Length!=33 || frame[0]!=expected)return false;
             for(int i=1;i<frame.Length;i++)if(frame[i]!=0)return true;
             return false;
         }
@@ -256,6 +260,12 @@ namespace KernAid.Portable
             if(code==0)return Unconfirmed();
             if(!authorized && (status==79005 || status==code*1000+5))
                 return new Handoff(note:"Collegamento automatico non convalidato. Controlla la firma della coppia di eseguibili. Nessuna modifica.");
+            if(code>=91) {
+                int step=status-(89300+(code-91)*100);
+                if(!authorized && (status==0 || status==89003 || step==1 || step==2))
+                    return IntegrityNotice(status);
+                return authorized && step>=1 && step<=5 ? IntegrityNotice(status) : Unconfirmed();
+            }
             var result=Decode(view,status);
             if(!authorized && result.Result!="")return Unconfirmed();
             return result;
@@ -275,13 +285,14 @@ namespace KernAid.Portable
                 using(var self=Process.GetCurrentProcess()) {
                     Verify(path,file);
                     if(cancel.IsCancellationRequested || !current())return stopped;
-                    using(var child=Process.Start(new ProcessStartInfo {FileName=path,UseShellExecute=true,Verb="runas",
-                        WorkingDirectory=Environment.SystemDirectory,Arguments="--auto "+nonce+" "+self.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)})) {
+                    var info=new ProcessStartInfo {FileName=path,UseShellExecute=true,Verb="runas",
+                        WorkingDirectory=Environment.SystemDirectory,Arguments="--auto "+nonce+" "+self.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)};
+                    using(var child=await Task.Run(()=>Process.Start(info))) {
                         if(child==null)return stopped;
                         var exited=Task.Run(()=>child.WaitForExit());
                         var frame=new byte[33];
                         var request=ReadPlan(channel,frame,code,child);
-                        var expiry=Task.Delay(TimeSpan.FromSeconds(150),cancel);
+                        var expiry=Task.Delay(TimeSpan.FromSeconds(code>=91?600:150),cancel);
                         var ready=await Task.WhenAny(request,exited,expiry);
                         bool valid=false;
                         if(ready==request) {
@@ -296,6 +307,11 @@ namespace KernAid.Portable
                         } else {
                             channel.Dispose();
                             if(ready!=request)ObserveClosed(request);
+                        }
+                        // Keep the images and session pinned through native servicing.
+                        if(sent && code>=91) {
+                            await exited;
+                            return AutomaticResult(view,child.ExitCode,true);
                         }
                         var bound=Task.Delay(TimeSpan.FromSeconds(sent?240:12));
                         if(await Task.WhenAny(exited,bound)!=exited)return sent?Unconfirmed():stopped;

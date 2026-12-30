@@ -42,7 +42,7 @@ namespace KernAid.Maintenance
 
         internal static byte[] Frame(byte scope,string digest)
         {
-            Require(scope>=81 && scope<=88 && digest!=null && digest.Length==64 &&
+            Require(Supported(scope) && digest!=null && digest.Length==64 &&
                 digest.All(c=>(c>='0' && c<='9') || (c>='a' && c<='f')));
             var data=new byte[33];
             data[0]=scope;
@@ -123,16 +123,24 @@ namespace KernAid.Maintenance
                 Require(VerifiedSigner(own).SequenceEqual(VerifiedSigner(caller)));
             }
             operation=Read(1,Math.Min(150000,elapsed.ElapsedMilliseconds+10000))[0];
-            Require(operation>=81 && operation<=88);
+            Require(Supported(operation));
             return operation;
         }
 
+        internal static bool Integrity(byte scope) {return scope>=91 && scope<=93;}
+        static bool Supported(byte scope) {return (scope>=81 && scope<=88) || Integrity(scope);}
+        internal void CheckLive()
+        {
+            Require(used==1 && Integrity(operation));
+            Live();
+        }
         internal long Authorize(byte scope,string digest)
         {
-            Require(Interlocked.Exchange(ref used,1)==0 && scope==operation && elapsed.ElapsedMilliseconds<150000);
+            long limit=Integrity(scope)?600000:150000;
+            Require(Interlocked.Exchange(ref used,1)==0 && scope==operation && elapsed.ElapsedMilliseconds<limit);
             Live();
             var frame=Frame(scope,digest);
-            long deadline=Math.Min(150000,elapsed.ElapsedMilliseconds+10000);
+            long deadline=Math.Min(limit,elapsed.ElapsedMilliseconds+10000);
             Wait(pipe.WriteAsync(frame,0,frame.Length),deadline);
             VerifyReply(scope,digest,Read(frame.Length,deadline));
             return DateTime.UtcNow.Ticks;

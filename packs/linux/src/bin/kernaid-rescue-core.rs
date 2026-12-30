@@ -18,6 +18,10 @@ use std::{
 
 #[path = "core/assistant.rs"]
 mod assistant;
+#[path = "core/hardware.rs"]
+mod bench_hw;
+#[path = "core/disk_probe.rs"]
+mod disk_probe;
 #[path = "core/drivers.rs"]
 mod drivers;
 #[path = "core/gui/mod.rs"]
@@ -473,6 +477,7 @@ fn main() -> ExitCode {
         ram,
     } = machine();
     let mut probes = probes::Probes::default();
+    let mut hardware_job = probes::Probes::default();
     loop {
         println!("\nInventario e verifica SMART in corso (attesa massima 8 s)...");
         let (stable, lines, choices) = match probes.run(SCAN_LIMIT, scan) {
@@ -502,7 +507,7 @@ fn main() -> ExitCode {
             "Nessun volume montato. Per i dati importanti lavora su una copia.".to_owned();
         loop {
             print!(
-                "\x1b[2J\x1b[H\x1b[1;36m  KernAid   /   Rescue AI   0.1.0-rc.15\x1b[0m      SOLA LETTURA\n\n"
+                "\x1b[2J\x1b[H\x1b[1;36m  KernAid   /   Rescue AI   0.1.0-rc.16\x1b[0m      SOLA LETTURA\n\n"
             );
             let net = network::current();
             network::show(net);
@@ -518,7 +523,7 @@ fn main() -> ExitCode {
                 page + 1,
                 pages
             );
-            println!("  C  Rinnova rete    D  Driver     S  Spegni    B  Riavvia    + Invio");
+            println!("  H Hardware   C Rinnova rete   D Driver   S Spegni   B Riavvia   + Invio");
             #[cfg(feature = "fixture-repair-lab")]
             println!("  L  Laboratorio fstab in RAM (solo dati di esempio)");
             if stable.is_some() {
@@ -560,6 +565,21 @@ fn main() -> ExitCode {
                 "b" => return ExitCode::from(21),
                 "r" => break,
                 "c" => message = network::refresh().into(),
+                "h" | "hardware" => {
+                    println!("  Diagnostica hardware locale in corso…");
+                    if let Some(lines) = hardware_job.run(Duration::from_secs(8), bench_hw::probe) {
+                        print!("\x1b[2J\x1b[H");
+                        println!("  Hardware   /   Prove rapide locali   /   Nessun invio\n");
+                        for line in &lines {
+                            println!("  {line}");
+                        }
+                        mark("KERNAID_CORE_HARDWARE_READY");
+                    } else {
+                        println!("  Prova occupata o scaduta. Esito incerto.");
+                    }
+                    println!("\n  Invio   Torna alla diagnosi");
+                    read_choice();
+                }
                 "d" => {
                     drivers::display();
                     read_choice();

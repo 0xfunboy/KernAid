@@ -406,6 +406,9 @@ mod tests {
                 (1, 29, 1),
                 (1, 31, 1),
                 (1, 29, 0),
+                (1, 64, 1),
+                (1, 64, 2),
+                (1, 64, 0),
                 (1, 88, 1),
                 (1, 28, 1),
                 (1, 28, 2),
@@ -420,6 +423,7 @@ mod tests {
                 Event::Key('a'),
                 Event::Key('@'),
                 Event::Key('ò'),
+                Event::F(6),
                 Event::F(12),
                 Event::Enter,
                 Event::Backspace

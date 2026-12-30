@@ -1,4 +1,4 @@
-KernAid Agent per Windows x64    |    Anteprima tecnica 0.3.0 · P96
+KernAid Agent per Windows x64    |    Anteprima tecnica 0.3.0 · P97
 
 AVVIO
 Se hai il singolo KernAid.exe, aprilo direttamente dalla chiavetta.
@@ -109,7 +109,8 @@ sono file di testo in chiaro. Controllali prima di consegnarli.
 SFC E DISM DALLA CHIAVETTA · SOLO LABORATORIO
 Avvia Windows normalmente e apri KernAid dalla chiavetta. Qui lavori sul
 Windows in esecuzione. Per una macchina che non parte serve un ambiente
-di recupero separato. Le richieste di integrità restano locali.
+di recupero separato. Se Privacy lo consente, il consulto GemRouter
+include la domanda e misure sintetiche. Il piano e i dischi restano locali.
 
 Per un controllo senza riparazione scrivi «Controlla SFC e DISM».
 Scegli «Controlli SFC e DISM · immagine di sistema (admin)» e poi
@@ -124,8 +125,8 @@ Per preparare una riparazione scrivi una delle seguenti richieste.
 Diagnosi raccoglie soltanto i dati del PC. In Assistita o con «Chiedi
 conferma» apri il piano dal pulsante nella risposta. In Full Auto, se
 i requisiti sono soddisfatti, il piano può aprirsi direttamente. Windows
-può richiedere i privilegi. Il tecnico sceglie il disco e approva il
-piano esatto. Nel piano combinato KernAid verifica prima DISM e poi SFC.
+può richiedere i privilegi. Il tecnico sceglie il disco. Nel piano
+combinato KernAid verifica prima DISM e poi SFC.
 
 1. Collega l'alimentazione. Completa eventuali riavvii in sospeso. Servono
    Backup di Windows, avvio e sistema sullo stesso disco interno GPT e
@@ -140,10 +141,11 @@ piano esatto. Nel piano combinato KernAid verifica prima DISM e poi SFC.
 3. Indica solo la lettera del disco di backup. DISM può usare i file
    locali oppure un DVD originale di Windows con sources\install.wim
    della stessa edizione, lingua, build e revisione. Windows Update resta
-   escluso. Premi «Controlla e prepara il piano».
-4. Se c'è un danno riparabile, controlla il piano e i dischi. Con
-   «Approvo il backup e la riparazione» avvii la creazione e la rilettura
-   dell'immagine. KernAid ricontrolla il danno prima di correggerlo.
+   escluso. Verifica dischi e sorgente prima di proseguire.
+4. In Full Auto premi «Avvia con backup». Con la revisione manuale premi
+   «Controlla e prepara il piano», verifica le operazioni e scegli
+   «Approvo il backup e la riparazione». KernAid crea e rilegge l’immagine,
+   poi ricontrolla il danno prima di correggerlo.
    Lascia i dischi collegati. L'operazione può richiedere ore.
 5. Se richiesto, riavvia Windows. Usa lo stesso PC e account. Ricollega e
    sblocca il disco originale, riapri Manutenzione e scegli «Riprendi o

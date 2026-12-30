@@ -1,9 +1,14 @@
 // Build P96UiTrial.cs + PortableChatTrial.cs + this source with the standard
 // UIA references, /define:PORTABLE_REPAIR_TRIAL /main:KernAid.Lab.P96UiTrial
-// PortableRepairTrial.exe NONCE LAUNCHER_SHA APP_SHA BROKER_SHA H_ID G_ID portable [verify]
-// Stage under C:\ProgramData\KernAid-P96-Repair-NONCE, same ACL as P96UiTrial.
+// PortableRepairTrial.exe NONCE LAUNCHER_SHA APP_SHA BROKER_SHA H_ID G_ID portable [auto] [verify]
+// Stage under C:\ProgramData\KernAid-P96-Repair-NONCE for Assistita and
+// C:\ProgramData\KernAid-P97-Repair-NONCE for Full Auto, same ACL as P96UiTrial.
 // Both times launch H:\KernAid.exe separately as interactive AiAgent Limited.
-// Use the original signals and receipt protocol. Also wait for PortableClosed
+// For auto, disconnect at Consulted, write Offline.ok after checking both
+// network views and confirm the signed Windows elevation locally. Never
+// send Approve.ok. The observer enters only the missing G and D inputs.
+// Plan and Submitted report observation, never approval or write success.
+// For Assistita keep the original two signals. Always wait for PortableClosed
 // before reboot and VerifyPortableClosed after the second run. Host verifies
 // publisher, image and pins and owns the exclusive lock and network window.
 #if PORTABLE_REPAIR_TRIAL
@@ -66,19 +71,20 @@ namespace KernAid.Lab
                 GC.KeepAlive(file);
             }
         }
-        internal static void PinnedSession(string[] args,Action<string> progress,Action<Process,Process> trial)
+        internal static void PinnedSession(string[] args,bool fullAuto,Action<string> progress,Action<Process,Process> trial)
         {
             try{
                 progress("Launcher");
-                using(var source=Pin(Origin,args[1])){
+                using(var source=Pin(Origin,args[1],fullAuto)){
                     Signed(source);
                     progress("Processes");Processes();
                     progress("Cache");
-                    using(var app=Pin(LiveBinary("KernAid.exe"),args[2]))
-                    using(var broker=Pin(LiveBinary("KernAid.Maintenance.exe"),args[3])){
+                    using(var app=Pin(LiveBinary("KernAid.exe"),args[2],fullAuto))
+                    using(var broker=Pin(LiveBinary("KernAid.Maintenance.exe"),args[3],fullAuto)){
                         Signed(app);Signed(broker);
                         WaitFor(45,()=>Find("BuildLabel")!=null);
-                        Require(Find("BuildLabel").Current.Name=="Windows  x64    /    P96 preview");
+                        Require(Find("BuildLabel").Current.Name==(fullAuto?
+                            "Windows  x64    /    P97 preview":"Windows  x64    /    P96 preview"));
                         trial(launcher,chat);
                     }
                     // Release both cache handles before the app exits. Only
@@ -103,18 +109,20 @@ namespace KernAid.Lab
         static string[] portable;
         static int Portable(string[] args)
         {
-            bool verify=args.Length==8 && args[7]=="verify";
+            automatic=args.Length>=8 && args[7]=="auto";
+            int count=automatic?8:7;
+            bool verify=args.Length==count+1 && args[count]=="verify";
             string prefix=verify?"Verify":"";
             try{
                 session=Process.GetCurrentProcess().SessionId;
                 Guest();
-                Require((args.Length==7 || verify) && args[6]=="portable" &&
+                Require((args.Length==count || verify) && args[6]=="portable" &&
                     Regex.IsMatch(args[0],@"\A[a-f0-9]{32}\z") &&
                     args.Skip(1).Take(3).All(s=>Regex.IsMatch(s,@"\A[a-fA-F0-9]{64}\z")) &&
                     args.Skip(4).Take(2).All(s=>Regex.IsMatch(s,@"\A[a-fA-F0-9]{32}\z") && !Same(s,Os)) &&
                     !Same(args[4],args[5]));
                 nonce=args[0];backup=args[5];portable=args;
-                folder=@"C:\ProgramData\KernAid-P96-Repair-"+nonce;
+                folder=(automatic?@"C:\ProgramData\KernAid-P97-Repair-":@"C:\ProgramData\KernAid-P96-Repair-")+nonce;
                 Require(Same(Process.GetCurrentProcess().MainModule.FileName,Local("PortableRepairTrial.exe")));
                 Plain(folder);
                 var acl=Directory.GetAccessControl(folder);
@@ -123,7 +131,8 @@ namespace KernAid.Lab
                 if(verify)Require(!File.Exists(Local("VerifyDone.json")));
                 else Require(!Directory.EnumerateFiles(folder,"*.json").Any() &&
                     !File.Exists(Local("Offline.ok")) && !File.Exists(Local("Approve.ok")));
-                Record(prefix+"Start");receipts=true;
+                CheckNoApproval();
+                Record(prefix+"Start",ModeTag);receipts=true;
                 stage=prefix+"Layout";Layout();Network(!verify);NoBroker();
                 string bundle=Hash(String.Join("|",args.Skip(1).Take(5)).ToLowerInvariant());
                 string plan=null,previousCache=null;
@@ -135,13 +144,13 @@ namespace KernAid.Lab
                     var pins=Previous("PortablePins",@",""bundle_sha256"":"""+bundle+
                         @""",""cache_sha256"":""(?<cache>[a-f0-9]{64})"",""launcher"":[1-9][0-9]{0,9},""signed"":true",ref previous,boot);
                     previousCache=pins.Groups["cache"].Value;
-                    var request=Previous("Request",Regex.Escape(",\"request_sha256\":\""+Hash(Request)+"\",\"assisted\":true"),ref previous,boot);
+                    var request=Previous("Request",Regex.Escape(RequestFields),ref previous,boot);
                     var closed=Previous("PortableClosed",@",""cache_reclaimed"":true",ref previous,boot);
                     Require(pins.Groups["broker"].Value=="0" && closed.Groups["broker"].Value!="0" &&
                         pins.Groups["chat"].Value==request.Groups["chat"].Value &&
                         closed.Groups["chat"].Value==request.Groups["chat"].Value);
                 }
-                PortableChatTrial.PinnedSession(args,s=>stage=prefix+s,(launcher,app)=>{
+                PortableChatTrial.PinnedSession(args,automatic,s=>stage=prefix+s,(launcher,app)=>{
                     appPid=app.Id;
                     string cache=Hash(Path.GetDirectoryName(app.MainModule.FileName).ToUpperInvariant());
                     Require(cache!=previousCache && BootUtc()==boot && launcher.StartTime.ToUniversalTime()>=boot);
@@ -155,6 +164,7 @@ namespace KernAid.Lab
                     }
                 });
                 Network(false);
+                CheckNoApproval();
                 Record(prefix+"PortableClosed",",\"cache_reclaimed\":true");
                 return 0;
             }catch(Exception e){

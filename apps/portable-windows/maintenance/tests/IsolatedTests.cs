@@ -223,12 +223,15 @@ namespace KernAid.Maintenance
             for(int i=0;i<256;i++) {
                 byte scope=(byte)i;
                 var view=ConsoleWindow.AutoView(scope);
-                if(i<81 || i>88) {
+                if(i>=91 && i<=93) {
+                    Assert(view==new[]{View.IntegritySfc,View.IntegrityDism,View.IntegrityBoth}[i-91] &&
+                        AutomaticPipe.Integrity(scope),"wrong integrity endpoint");
+                } else if(i<81 || i>88) {
                     Assert(view==View.Invalid,"non-automatic scope");
                     Reject(()=>AutomaticPipe.Frame(scope,digest));
                     continue;
                 }
-                Assert(view==views[i-81] && ConsoleWindow.Basis(view)==1000*i,"wrong Full Auto endpoint");
+                if(i<=88)Assert(view==views[i-81] && ConsoleWindow.Basis(view)==1000*i,"wrong Full Auto endpoint");
                 Reject(()=>ConsoleWindow.VerifyScope(view,driver));
                 foreach(string pending in new[]{Stage.Ready,Stage.Pending,Stage.Conflict})
                     Assert(ConsoleWindow.FirstView(view,0,new[]{pending})==View.History,"outstanding automatic plan");

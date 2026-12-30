@@ -208,6 +208,11 @@ pub fn collect_current_machine() -> StorageHealthSnapshot {
     collect_with_runner(&SystemRunner)
 }
 
+/// Refresh one identified inventory entry before a bounded, read-only test.
+pub fn read_selected(name: &str) -> Option<StorageDiskHealth> {
+    valid_device_name(name).then(|| collect_disk(&SystemRunner, name.to_owned(), "disk-1".into()))
+}
+
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Invocation {
     ListDisks,

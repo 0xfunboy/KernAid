@@ -13,7 +13,7 @@ using System.Windows.Media;
 [assembly:System.Reflection.AssemblyProduct("KernAid")]
 [assembly:System.Reflection.AssemblyCompany("0xfunboy")]
 [assembly:System.Reflection.AssemblyVersion("0.3.0.0")]
-[assembly:System.Reflection.AssemblyFileVersion("0.3.0.96")]
+[assembly:System.Reflection.AssemblyFileVersion("0.3.0.97")]
 
 namespace KernAid.Maintenance
 {
@@ -31,6 +31,8 @@ namespace KernAid.Maintenance
         // A guided service launch is limited to one plan and uses a separate
         // result range. The general console reports its last attempted action.
         readonly View entry;
+        AutomaticPipe integrityChannel;
+        byte integrityCode;
         int receipt;
         T Control<T>(string id) where T:class {return Window.FindName(id) as T;}
         // The elevated window only reads the Windows appearance preference.
@@ -140,6 +142,9 @@ namespace KernAid.Maintenance
                 case 86: return View.ResumeSpooler;
                 case 87: return View.Ethernet;
                 case 88: return View.UpdateProxy;
+                case 91: return View.IntegritySfc;
+                case 92: return View.IntegrityDism;
+                case 93: return View.IntegrityBoth;
                 default: return View.Invalid;
             }
         }
@@ -180,6 +185,19 @@ namespace KernAid.Maintenance
                         List<Journal> items;
                         var interrupted=Journal.Interrupted(out items);
                         if(FirstView(view,interrupted.Count,items.Select(j=>j.Last))!=view)return failure;
+                        if(AutomaticPipe.Integrity(scope)) {
+                            if(IntegrityRecords.Open()!=null)return 89003;
+                            var app=new Application();
+                            var form=new ConsoleWindow(view){integrityChannel=channel,integrityCode=scope};
+                            EventHandler start=null;
+                            start=delegate {
+                                form.Window.ContentRendered-=start;
+                                form.ReviewRepair(scope==91?IntegrityRepair.Scope.Sfc:
+                                    scope==92?IntegrityRepair.Scope.Dism:IntegrityRepair.Scope.Both);
+                            };
+                            form.Window.ContentRendered+=start;
+                            return app.Run(form.Window)==0 ? form.receipt : failure;
+                        }
                         failure=basis+4;
                         if(ServiceView(view)) {
                             var row=InspectServices(view).Single();
@@ -607,20 +625,23 @@ namespace KernAid.Maintenance
         }
         internal void ReviewRepair(IntegrityRepair.Scope scope)
         {
+            bool automatic=integrityChannel!=null;
             string name=scope==IntegrityRepair.Scope.Sfc?"SFC":scope==IntegrityRepair.Scope.Dism?"DISM":"DISM e poi SFC";
             bool dism=scope!=IntegrityRepair.Scope.Sfc;
             Reset("Riparazione con backup");
             Row("1 · Controlla Windows",name,null);
-            Row("2 · Esamina il piano","Conferma i dischi e le operazioni",null);
+            Row(automatic?"2 · Piano automatico":"2 · Esamina il piano",automatic?"Controllo danni, origine e dischi":"Conferma i dischi e le operazioni",null);
             Row("3 · Ripara e verifica","Conserva l’immagine fino al collaudo",null);
-            Show(name+" · prima il controllo","Controllo il Windows in esecuzione. Se rilevo un danno riparabile ti mostro il piano esatto. "+
-                "Solo dopo l’approvazione creo e verifico un’immagine completa dei volumi critici sul disco indicato. Se la copia non è verificabile mi fermo.\r\n\r\n"+
+            Show(name+" · prima il controllo",(automatic?
+                "Full Auto · Indica il disco di backup e l’eventuale sorgente. Con «Avvia con backup» controllerò il Windows in esecuzione. Se rilevo danni, creerò e verificherò l’immagine prima di riparare i componenti richiesti. Windows può sostituire file protetti. Nessun riavvio automatico.\r\n\r\n":
+                "Controllo il Windows in esecuzione. Se rilevo un danno riparabile ti mostro il piano esatto. "+
+                "Solo dopo l’approvazione creo e verifico un’immagine completa dei volumi critici sul disco indicato. Se la copia non è verificabile mi fermo.\r\n\r\n")+
                 "Usa un disco USB fisso dedicato e vuoto, GPT e NTFS, con BitLocker attivo e sbloccato. Tieni la chiave di ripristino a parte. La chiavetta KernAid va lasciata libera.\r\n\r\n"+
                 (dism?"Per DISM puoi indicare un DVD Windows originale con install.wim della stessa edizione, lingua e revisione. Lascia vuoto per usare i soli componenti locali. Windows Update è escluso.\r\n\r\n":"")+
                 "Controlla che il ripristino da immagine sia disponibile in WinRE. Collega l’alimentazione. La copia e i controlli possono durare ore.");
             BackupLetter("Disco di backup · solo la lettera",dism);
             status.Text="La prima fase controlla Windows. Nessuna riparazione avviata.";
-            Button("Controlla e prepara il piano",()=>{
+            Button(automatic?"Avvia con backup":"Controlla e prepara il piano",()=>{
                 if(!ImageLetter())return;
                 string text=Control<TextBox>("Source").Text;
                 if(text.Length>1 || text=="-" || (!dism && text.Length!=0)){
@@ -639,6 +660,15 @@ namespace KernAid.Maintenance
                         receipt=0;
                         string reviewed=plan.Digest;
                         Show(name+" · esamina il piano",plan.Review);
+                        if(automatic) {
+                            receipt=IntegrityRepair.Code(scope,"Refused");
+                            Work("Full Auto · verifica della richiesta e del piano…",()=>{
+                                integrityChannel.Authorize(integrityCode,reviewed);
+                                receipt=IntegrityRepair.Code(scope,"Interrupted");
+                                return plan.Apply(reviewed,integrityChannel.CheckLive);
+                            },RepairResult);
+                            return;
+                        }
                         status.Text="Verifica dischi, rischi e ripristino. Il piano scade fra 10 minuti.";
                         Button("Approvo il backup e la riparazione",()=>{
                             receipt=IntegrityRepair.Code(scope,"Interrupted");
@@ -659,8 +689,10 @@ namespace KernAid.Maintenance
                 "Se Windows è stato riavviato dopo un intervento completato, ripeto i controlli richiesti. Non ripeto comandi di riparazione.";
             if(pending!=null) {
                 receipt=IntegrityRepair.Code(pending.Scope,pending.State);
-                description="Immagine del "+pending.Version+" · "+pending.Scope+"\r\n"+
-                    (pending.State=="AwaitingColdBoot"?"Per la verifica finale serve un riavvio di Windows.":
+                string kind=pending.Scope==IntegrityRepair.Scope.Both?"DISM e SFC":
+                    pending.Scope==IntegrityRepair.Scope.Sfc?"SFC":"DISM";
+                description="Immagine · ID Windows "+pending.Version+" (UTC) · "+kind+"\r\n"+
+                    (pending.State=="AwaitingColdBoot"?"Se hai già riavviato Windows, verifica ora il risultato. Altrimenti riavvia prima di verificare.":
                     "Intervento non convalidato. Conserva la copia. Controlla i registri di Windows. Se Windows è ancora al lavoro attendi prima di riavviare.")+
                     "\r\n\r\n"+description+"\r\n\r\n"+pending.Details+"\r\n"+pending.Review;
             }

@@ -178,8 +178,8 @@ def icons(pe):
     return result
 
 
-def launcher(pe, private, defs, *, p93=False, p94=False, p95=False, p96=False):
-    require(sha(pe) == launcher_sha256(private, p93=p93, p94=p94, p95=p95, p96=p96),
+def launcher(pe, private, defs, *, p93=False, p94=False, p95=False, p96=False, p97=False):
+    require(sha(pe) == launcher_sha256(private, p93=p93, p94=p94, p95=p95, p96=p96, p97=p97),
             "wrong signed launcher receipt")
     sizes = icons(pe)
     # The pinned .NET launcher prefixes its embedded ZIP with its exact size.

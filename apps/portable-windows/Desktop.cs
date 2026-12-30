@@ -19,7 +19,7 @@ using Microsoft.Win32;
 [assembly:System.Reflection.AssemblyProduct("KernAid")]
 [assembly:System.Reflection.AssemblyCompany("0xfunboy")]
 [assembly:System.Reflection.AssemblyVersion("0.3.0.0")]
-[assembly:System.Reflection.AssemblyFileVersion("0.3.0.96")]
+[assembly:System.Reflection.AssemblyFileVersion("0.3.0.97")]
 
 namespace KernAid.Portable
 {

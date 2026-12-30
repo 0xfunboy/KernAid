@@ -17,7 +17,23 @@ namespace KernAid.Portable
             }
             foreach(var view in new[]{"integrity_sfc","integrity_dism","integrity_both","image_backup"}) {
                 string arg=view=="image_backup" ? "--review-integrity-backup" : "--review-"+view.Replace('_','-');
-                if(MaintenanceLink.ViewArgument(view)!=arg || MaintenanceLink.AutoView(view)!=0 ||
+                byte scope=MaintenanceLink.AutoView(view);
+                if(scope!=(view=="integrity_sfc"?91:view=="integrity_dism"?92:view=="integrity_both"?93:0))
+                    throw new Exception("Unexpected integrity scope.");
+                if(scope!=0) {
+                    int receipt=89305+(scope-91)*100;
+                    var frame=new byte[33];frame[0]=scope;
+                    if(MaintenanceLink.AcceptFrame(scope,frame))throw new Exception("Empty integrity digest.");
+                    frame[21]=17;
+                    if(!MaintenanceLink.AcceptFrame(scope,frame) || MaintenanceLink.AcceptFrame((byte)(scope+1),frame) ||
+                        !MaintenanceLink.AutomaticResult(view,receipt,false).Uncertain ||
+                        MaintenanceLink.AutomaticResult(view,receipt,true).Uncertain ||
+                        !MaintenanceLink.AutomaticResult(view,receipt+1,true).Uncertain ||
+                        !MaintenanceLink.AutomaticResult(view,receipt+100,true).Uncertain ||
+                        !MaintenanceLink.AutomaticResult(view,receipt-100,true).Uncertain)
+                        throw new Exception("Cross-scope or pre-boot receipt accepted.");
+                }
+                if(MaintenanceLink.ViewArgument(view)!=arg ||
                     MaintenanceLink.ViewArgument(view+" --apply")!=null || MaintenanceLink.Decode(view,0).Invalidate ||
                     !MaintenanceLink.Decode(view,89003).Uncertain)throw new Exception("Unexpected write route for image review.");
                 foreach(int basis in new[]{89300,89400,89500}) {

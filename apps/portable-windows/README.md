@@ -1,239 +1,347 @@
-# KernAid Agent for Windows
+# KernAid Agent per Windows
 
-**P96 · 0.3.0.96 · Windows x64 · private lab evaluation**
+**P97 · 0.3.0.97 · Windows x64 · Anteprima privata di laboratorio**
 
-Open the P96 single-file `KernAid.exe` directly from trusted removable media
-as a standard user on a disposable machine with .NET Framework 4.8.
-The [single-file launcher](../../tools/portable-single/Launcher.cs) checks
-the embedded package and prepares its components. The signed GUI and
-[maintenance process](maintenance/README.md) run separately. Windows
-controls elevation. See [P96 packaging and verification](../../tools/windows-lab/rc12-integrity/Build-P96.ps1)
-and the [Italian operator guide](LEGGIMI.txt).
+Apri `KernAid.exe` direttamente da una chiavetta fidata, senza elevarlo,
+su un PC di prova con .NET Framework 4.8. Il [launcher](../../tools/portable-single/Launcher.cs)
+verifica il pacchetto incorporato e prepara i componenti, compreso ClamAV.
+La chat e [Manutenzione](maintenance/README.md) sono due processi firmati
+separati. Windows gestisce la richiesta di privilegi.
 
-The keyless edition requires an authorized profile for remote analysis.
-Keep the preconfigured test edition on trusted lab machines. Anyone with
-access to the private executable may be able to reuse its test credential.
-Never publish the private folder, archive, image or executable.
+L'edizione senza chiave richiede un profilo autorizzato per le analisi
+remote. Chi controlla il PC o la chiavetta privata può riutilizzare la
+credenziale di prova. Usa la versione preconfigurata solo nel laboratorio
+fidato. Mantieni privati eseguibile, archivio, cartella e immagine.
 
-## Reading a result
+## SFC e DISM dalla chiavetta
 
-The short answer uses local observations. For crashes and antivirus, the
-provider may rank a fixed menu of follow-up checks. Windows Security Center
-health and the availability of the portable ClamAV scanner are separate facts.
-Headings are styled in a read-only document. The body is always literal text.
+Questo percorso interviene **sul Windows in esecuzione**. Se il PC non
+si avvia serve un ambiente di recupero separato. Per la sola verifica
+dei file usa i controlli di Manutenzione in Assistita o Full Auto.
+In questo caso puoi procedere senza disco di backup.
 
-An eligible recent result may offer a local draft in an empty composer.
-Tab or a click inserts editable text. Escape dismisses the preview. Neither
-sends a request. Submission rechecks the context. Editing cancels the link
-to the scan or online driver search and sends a normal question instead.
-Maintenance still goes through the existing typed plan and backup checks.
+| Scrivi nella chat | Risultato atteso |
+| --- | --- |
+| Controlla SFC e DISM. | Apre la scelta dei controlli, del backup o della ripresa tramite il pulsante di Manutenzione |
+| Ripara i file di sistema con SFC. | Controlla i file protetti e prepara SFC in caso di danno |
+| Ripara l'archivio dei componenti con DISM. | Verifica l'archivio e prepara DISM in caso di danno riparabile |
+| Ripara Windows con DISM e SFC, con backup e rollback. | Verifica entrambi e usa una sola nuova immagine per gli interventi necessari, prima DISM e poi SFC |
 
-In the signed maintenance edition, Full Auto can also isolate locally confirmed
-findings from a folder the operator selected. A complete verified sweep,
-current signatures, the signed pair and a single-use ticket for each file
-are required. The unelevated operation uses an encrypted per-user journal
-and rechecks the content, permissions and identity before a same-volume
-move. Review and restore from Quarantena with the original Windows account.
-See the [Windows ClamAV guide](../../docs/windows-clamav.md) for eligibility, limits and recovery.
+**Diagnosi** raccoglie osservazioni senza riparare. In **Assistita**, con
+**Impostazioni → Lavoro → Chiedi conferma** o entrando manualmente in
+Manutenzione, esamina e approva il piano esatto. In **Full Auto** la
+richiesta esplicita corrente può avviare direttamente Manutenzione.
+Servono un unico obiettivo riconosciuto, un controllo recente favorevole
+del disco e i due processi firmati attivi. Una richiesta separata di copia
+dei dati ha la precedenza. Se la destinazione o l'azione è incerta il
+percorso automatico si ferma.
 
-## Work modes
+Per una richiesta di riparazione idonea, se Privacy lo consente, GemRouter
+può ricevere la domanda, l'ambito scelto e un indicatore sulla verifica
+del disco. Può ordinare fino a due precauzioni predefinite. Se il consulto
+scade o la risposta viene scartata, i controlli locali restano disponibili.
+Il modello non sceglie dischi o comandi, non autorizza il piano e non
+può ripristinare un'immagine.
 
-The edition with Maintenance starts in **Full Auto**. **Diagnosi** collects
-evidence and produces reports and remains the only mode in the read-only
-edition. **Assistita** supports manual selection of steps. **Full Auto**
-processes up to four distinct symptom areas in one job and summarizes the
-outstanding actions. The operator can open the corresponding administrative
-review for a stopped audio or image acquisition service, or inspect a driver
-offer in the local cache. Online offers are separate. After a successful
-change or rollback from a targeted review, the app repeats local measurements
-of the symptom without a new provider call. The console exit status describes
-its last operation. It cannot certify which device or service was changed.
-Full Auto uses a single-use local handshake with an elevated, pinned,
-signed sibling for eligible service, Ethernet and WinHTTP plans. A fresh
-technician request is required. Neither the planner nor saved preferences
-can authorize a change. Manual workflows and optional review remain available.
+### Prima della riparazione
 
-The agent also handles short affirmative follow-ups for one recent failed
-service in the same open job. Only the local service catalog identity
-carries over. A new measurement and authorization bound to the exact plan
-are required. The Windows service catalog includes Audio, Image Acquisition
-and Search. A stopped service alone is insufficient to start one.
-The same eligibility check supplies the reason when an automatic
-service or driver review is blocked. After a matched service result,
-the app rechecks the other diagnostic topics in the job locally,
-without repeating copies, online searches, model requests or writes.
-An interrupted measurement preserves the preceding maintenance result.
-See the [chat lab protocol](../../tools/windows-lab/README.md) for the
-separate temporary-service build and its limits.
+1. Collega l'alimentatore, completa i riavvii pendenti e verifica che
+   Backup di Windows e il ripristino da immagine in WinRE siano disponibili.
+   Prepara un supporto di recupero avviabile. Servono avvio e sistema sullo
+   stesso disco interno GPT e almeno 8 GiB liberi sul volume di Windows.
+2. Usa un **disco USB dedicato, vuoto e di tipo fisso**, distinto dalla
+   chiavetta KernAid, con una sola partizione dati NTFS su GPT. Verifica
+   che BitLocker abbia terminato la cifratura, che la protezione sia
+   attiva e il volume sbloccato. Custodisci a parte la password numerica
+   di recupero. Lo spazio libero deve coprire la capacità del disco di
+   Windows più il maggiore fra il 10% e 8 GiB. Salva separatamente le altre
+   unità dati. In laboratorio Hyper-V è ammesso un secondo disco virtuale
+   dedicato SCSI o SAS con etichetta `KERNAIDIMAGE` e gli stessi vincoli di
+   backup.
+3. Per DISM puoi usare i file locali oppure indicare un DVD Windows
+   originale UDF con `sources\install.wim` compatibile per architettura,
+   edizione, lingua di installazione, build e revisione. Windows Update
+   è escluso da questo percorso.
 
-GemRouter proposes ordered scopes and a data selection from
-the current question before observations are collected. A local validator
-rejects unrecognized actions and paths. Review never delegates authority.
-The maintenance candidate offers a local copy by extension, full folder
-or application export from one explicitly selected NTFS directory to a
-separate removable NTFS USB drive. A copy requires its own approved manifest
-and destination. The local program picker never sends installed labels
-to the router. A program backup requires a coherent native export and
-the technician's separate confirmation of an actual restore test.
-Paths, hashes and bytes remain local. The destination contains plain files
-and a plain text journal. Keep the originals and treat an incomplete copy
-as unverified. The diagnostics build excludes the copy engine. See
-[release criteria](../../docs/windows-usb-qualification-it.md) for limitations and
-[Birdesk proposal](../../docs/windows-birdesk-proposal-it.md) for future work.
+### Dalla richiesta alla verifica
 
-## Session flow
+1. Invia la richiesta. Se Windows chiede l'elevazione, verifica il
+   componente firmato. In Manutenzione indica **solo la lettera** del
+   disco di backup. Per DISM puoi anche indicare la lettera del DVD.
+   Lascia vuota la sorgente per usare esclusivamente i componenti locali.
+2. In **Full Auto** premi **Avvia con backup** dopo aver inserito i dati
+   mancanti. Da quel momento il programma può eseguire il piano idoneo
+   senza un'altra conferma. Windows può sostituire file protetti. In
+   **Assistita** o con revisione attiva premi **Controlla e prepara il
+   piano**, verifica dischi, danni, origine, operazioni e recupero, quindi
+   scegli **Approvo il backup e la riparazione** solo se il piano coincide
+   con la richiesta.
+3. In base alla richiesta, Manutenzione controlla l'archivio con
+   `DISM /Online /Cleanup-Image /ScanHealth`, i file protetti con
+   `SFC /verifyonly` o entrambi.
+   Se il controllo è incerto o non rileva danni, si ferma prima della
+   riparazione. L'autorizzazione automatica è locale e monouso. La coppia
+   firmata la lega alla richiesta corrente e all'impronta del piano esatto,
+   che scade dopo dieci minuti.
+4. Lascia collegati i supporti. La creazione e la verifica dell'immagine
+   dei volumi critici possono durare ore. KernAid controlla le voci EFI e
+   Windows del catalogo, confronta il numero di volumi e VHDX e calcola le
+   impronte delle immagini. Un errore di backup blocca la riparazione.
+   Controlla la fase indicata e il codice Windows, se disponibile.
+5. Il componente ricontrolla lo stato prima di ciascun intervento,
+   registra l'operazione pendente ed esegue soltanto le riparazioni ancora
+   necessarie. Nel piano combinato DISM con `/RestoreHealth` precede
+   `SFC /scannow`. Se DISM richiede un riavvio con codice 3010, KernAid
+   salta la riparazione SFC anche alla ripresa. Il riavvio è manuale.
+6. Quando richiesto, riavvia Windows dal menu Start e accedi con lo stesso
+   account. Ricollega e sblocca il disco originale, apri KernAid e scrivi
+   «Controlla SFC e DISM». Apri **Controlli SFC e DISM · immagine di
+   sistema (admin)**. In Manutenzione usa **Integrità → Riprendi o
+   ripristina**, indica la lettera attuale del disco e premi **Verifica
+   e mostra il ripristino**. La ripresa rilegge l'immagine e ripete solo
+   i controlli richiesti. Un controllo incerto può essere ripetuto senza
+   rilanciare la riparazione. Il rapporto registra l'esito locale.
+7. Riprova la funzione che dava problemi prima di chiudere la pratica.
+   Conserva l'immagine anche dopo il controllo positivo.
 
-1. A local topic resolver chooses a minimum set of relevant observations.
-   The twelve Windows collectors cover the running OS, present devices, installed
-   drivers, recent updates, network configuration, events, disk space, CPU and
-   memory, selected services, physical storage, reliability history and boot times.
-   The boot reader checks bounded event windows for bugchecks and boot durations.
-   It does not open crash dumps. Print and audio cases distinguish the
-   spooler, image acquisition and Windows Audio states. Unknown service
-   states stay out of before/after counts. The driver workflow inspects the local
-   Windows Update cache. A separate control asks the operator before any live
-   Windows Update lookup.
-2. Each host tool runs in a child instance of the same executable with a fixed
-   ID and a deadline. Up to three may run concurrently. No PowerShell or
-   model-provided commands, URLs or file paths are executed. Timeouts and
-   unreadable data remain inconclusive. The operator can inspect local
-   observations, repeat a check, compare available counters or save a new
-   summary report. A failure to read a source cannot establish improvement.
-3. Seventeen embedded guides include dated Microsoft, Debian and Apple references.
-   The six workshop topics cover display faults, data preservation, Windows
-   reset, protection status, Office and mail, and printing. Their complete
-   checklists are available locally and in the reviewed model context.
-   Microsoft Learn queries are initially selected. They send a fixed topic or validated error or KB
-   code. Selected titles and short excerpts are treated as external input.
-   The cache lives in memory. Linux and macOS questions are advisory only.
-4. With a profile, GemRouter automatically receives the current question,
-   typed measurements and references. The local filter is partial. Keep
-   personal data and secrets out of the question. Privacy can request a
-   single review per job in any mode. Local-only disables provider use,
-   web, online update searches and signature updates from chat. Session
-   settings include System (default), Light and Dark. Maintenance follows
-   Windows. On a verified USB drive, non-secret preferences persist in
-   KernAid.preferenze.v1 alongside the executable. Session credentials
-   are never written. Invalid settings default to local-only diagnosis.
-   Device names, driver versions, hardware IDs and raw event text from the
-   collectors are excluded. The initial local diagnosis works without a key.
-5. In extended mode the local planner may assign up to two concurrent
-   specialist requests. Each receives its own approved observation subset
-   and a disjoint list of candidate readers. Each response can nominate
-   at most three unused tool IDs. The coordinator receives their measured
-   results under the same privacy policy. A review covers the job including
-   later aggregate observations. The previous chat question is excluded.
-   Rejection applies for that entire job. Free text from specialists is
-   discarded. The final model call has no tools. The standard budget is
-   four logical requests and two batches per topic. Extended mode allows six requests
-   and up to four batches, including specialist requests and format retries.
-   A free-text work order can also use one initial interpretation request.
-   Repeated invalid proposals or an inconclusive additional batch stop
-   further tool selection. The verifier runs independently on local facts. All
-   reported references must match a field and its value in the current
-   evidence ledger, including a reference to a primary source. The UI
-   renders the observed summaries locally. A model's interpretation and
-   proposed next steps still require human review. Valid references alone
-   cannot establish that an inference is correct.
+### Interruzione e ripristino
 
-Network assessments require a current network measurement or its explicit
-unavailability. The local finding stays visible before any AI assessment.
-A configured interface must have an address, gateway and DNS on the same
-adapter. Only a fresh, successful Learn query establishes reachability of
-that particular service. The technician should retest the reported service.
+Se l'operazione si interrompe, Windows potrebbe essere ancora al lavoro.
+Evita di spegnere o ripetere il comando. Conserva disco e giornale, esamina
+i registri CBS e DISM e controlla la copia originale prima di procedere.
 
-For a complete device survey reporting faults or available packages, a
-stopped spooler, or sustained resource pressure, the agent ranks eligible
-checks. The client calculates the citations and wording from that snapshot
-and rejects free-form responses. A package count cannot identify the device
-with the fault. The code labels come from the same table used by the local
-inventory. See Microsoft Learn for [code 28](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/cm-prob-failed-install)
-and [code 12](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/cm-prob-normal-conflict).
+**Il ripristino completo è manuale in WinRE** e può sovrascrivere i dati
+più recenti sui volumi interessati. Salva a parte le modifiche successive
+al backup. In WinRE le lettere possono cambiare. Verifica computer,
+etichetta del disco, data e ora dell'immagine e volumi interessati. Se un
+riferimento è incerto, fermati. Segui la
+[guida all'immagine e al recupero](../../docs/windows-integrity-images.md).
+Un ripristino riuscito riporta anche gli eventuali danni già presenti nel
+backup.
 
-The client requests `gemini-4-helium` and JSON output. The GemRouter
-application profile controls backend selection. There is no client-side
-race. Each topic has a shared 90-second provider budget, including
-retries and overlapping calls counted once. Each specialist gets up to
-20 seconds. Local observations and operator review consume none of that
-time. Expiry propagates cancellation to the HTTP request and late answers
-are discarded. Local findings remain available. A 502, 503 or
-504 before model output allows one delayed retry with jitter when the
-requested wait is at most five seconds. A 429 pauses requests according to
-`Retry-After`. The process permits two concurrent attempts and 30 starts
-per rolling minute. The case view exposes filtered technical request metadata
-in memory. If the client rejects an answer, the view also shows the step
-and a local reason. A format retry uses fixed guidance for that reason
-within the shared budget. The client never replays the rejected content.
-The exported diagnostic report omits these traces and chat text.
+## Modalità e lettura dei risultati
 
-The portable workflow uses its own partial observations and the safety
-boundaries of [Windows P0](../../packs/windows/README.md). It does not emit
-the full eleven-document Resident contract, signed evidence or repair plans.
-The diagnostic executable has no production mutation handler. Opening a Windows
-panel leaves any change under the operator's control.
+La versione con Manutenzione si apre in **Full Auto** e coordina fino a
+quattro ambiti di guasto per lavoro. **Assistita** permette di scegliere
+i passaggi. Nell'edizione di sola lettura è disponibile soltanto
+**Diagnosi**, che raccoglie riscontri e prepara rapporti.
 
-### Driver evidence
+Parti da **In breve** e apri i dettagli per controllare misure e limiti.
+La risposta breve deriva dai riscontri locali. Per blocchi e antivirus
+il modello può ordinare controlli predefiniti. I titoli si distinguono
+nel documento di sola lettura e il testo viene mostrato alla lettera.
+Se il campo è vuoto e l'esito recente lo consente, **Passo suggerito**
+propone una bozza. Tab o un clic la inserisce, Esc la nasconde. Solo
+Invio o **Avvia lavoro** invia la richiesta e ricontrolla il contesto.
+Se modifichi una bozza di scansione o ricerca driver, il testo diventa una
+normale domanda e perde il collegamento all'operazione precedente.
 
-The Windows Update Agent [search interface](https://learn.microsoft.com/en-us/windows/win32/api/wuapi/nf-wuapi-iupdatesearcher-search)
-queries visible, uninstalled drivers through the configured service.
-Diagnostic searches do not accept licenses, download or install packages.
-The [offer hardware ID](https://learn.microsoft.com/en-us/windows/win32/api/wuapi/nf-wuapi-iwindowsdriverupdate-get_driverhardwareid)
-is compared locally with hardware and compatible IDs from
-[present devices](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-pnpentity).
-An unambiguous exact hardware match can display the installed driver version.
-A compatible ID, ambiguity, no match and incomplete inventories are distinct
-outcomes. Raw join keys stay in the worker. A direct match alone cannot
-establish that a package is preferable or safe to install.
+### Servizi, rete e driver
 
-## Workshop cases
+Per i piani idonei su servizi, Ethernet e proxy WinHTTP, Full Auto usa un
+canale locale monouso con il componente amministrativo firmato e verificato.
+Occorre la richiesta attuale del tecnico. Preferenze salvate e proposte
+del modello non costituiscono un'autorizzazione.
 
-The [Italian lab guide](../../docs/windows-lab-knowledge.md) describes the
-three initial cases and how the anonymous workshop counts were computed.
-The laptop or PC must remain the same for every comparison. The first
-measurable fault remains the reference after inconclusive attempts.
+* Il catalogo comprende spooler, Audio di Windows, Acquisizione immagini
+  e Windows Search. Un servizio fermo da solo non giustifica l'avvio.
+  Dopo un unico guasto di servizio recente nello stesso lavoro,
+  «Ora risolvilo» può riprendere la sola identità locale del servizio.
+  KernAid misura di nuovo lo stato e vincola l'intervento al nuovo piano.
+  Per i casi esclusi mostra il motivo del blocco.
+* Dopo un avvio o ripristino confermato del servizio, KernAid ripete
+  localmente i controlli sugli altri problemi del lavoro, senza nuove
+  copie, ricerche online, richieste al modello o modifiche. Un controllo
+  interrotto conserva l'esito precedente. Il codice della console descrive
+  l'ultima operazione. Solo il giornale privilegiato identifica l'intervento.
+  Il [protocollo del laboratorio](../../tools/windows-lab/README.md) descrive
+  anche la distinta edizione per servizi temporanei.
+* Per i driver la prima ricerca consulta la cache di Windows Update.
+  La ricerca online è separata e segue le impostazioni del lavoro.
+  La [ricerca di Windows Update Agent](https://learn.microsoft.com/en-us/windows/win32/api/wuapi/nf-wuapi-iupdatesearcher-search)
+  usa il servizio configurato per rilevare driver visibili e non installati.
+  In diagnosi non accetta licenze né scarica o installa pacchetti.
+* Il processo locale confronta l'[ID dell'offerta](https://learn.microsoft.com/en-us/windows/win32/api/wuapi/nf-wuapi-iwindowsdriverupdate-get_driverhardwareid)
+  con gli ID hardware e compatibili dei [dispositivi presenti](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-pnpentity).
+  Distingue corrispondenza diretta univoca, sola compatibilità, ambiguità,
+  nessuna corrispondenza e inventario incompleto. Mantiene locali gli ID
+  grezzi. Una corrispondenza diretta può mostrare la versione installata.
+  Prima di procedere verifica necessità, pacchetto, licenza e possibilità
+  di ripristino.
 
-* A network recovery needs a single identifiable adapter, a working address,
-  gateway and DNS, and a fresh HTTPS result from Microsoft Learn. A response
-  from that origin says nothing about a particular customer application.
-* Performance checks compare five intervals, reporting sustained load at
-  90% or more for at least four. A reduction needs comparable durations,
-  both peaks below 85% and at least a ten point drop in the average for
-  each previously saturated resource. A storage warning stops additional
-  model investigation and prevents technical closure.
-* Driver checks correlate faults, installed version availability and offer
-  targets. The same affected PnP instances must still be present without
-  errors. A missing device, new fault or newly disabled device blocks success.
-  For a named class, a fault must have affected that class initially.
-  The class must be present in both final inventories. A cleared error on
-  an unrelated graphics device cannot resolve a network driver complaint.
-  The operator can confirm actual function only on the latest measurement
-  within 15 minutes. A maintenance process status is advisory and invalidates
-  earlier verification. Only the privileged journal records the operation.
+### Copia selettiva e quarantena
 
-Saving a practice is optional. The .kac format holds up to ten sets of
-validated counters, pseudonymous identity material and unresolved reference
-samples. Windows DPAPI binds it to this user and machine. Loading invalidates
-execution status and requires a fresh measurement. The technician and
-customer reports are plaintext projections without chat, credentials,
-hardware identifiers, provider traces or raw logs.
+Nell'edizione con Manutenzione puoi salvare file per estensione, una
+cartella intera o un'esportazione nativa di un'applicazione. Scegli una
+cartella NTFS sul disco fisso e una destinazione NTFS su una chiavetta
+rimovibile distinta. Controlla la selezione prima di indicare la
+destinazione. In Full Auto la selezione avvia la copia. Ogni copia ha
+un proprio manifesto e una propria destinazione. Per un programma occorre
+un'esportazione coerente e una prova di ripristino separata confermata dal
+tecnico. Il selettore conserva sul PC i nomi dei programmi installati.
+Percorsi, impronte e contenuti restano locali. File e giornale sulla USB
+sono in chiaro. Conserva gli originali e considera incompleta ogni copia
+priva di verifica. L'edizione diagnostica esclude il motore di copia.
+Vedi i [limiti della prova USB](../../docs/windows-usb-qualification-it.md)
+e la [proposta di integrazione Birdesk](../../docs/windows-birdesk-proposal-it.md).
 
-The optional photo control passes a local PNG or JPEG to a separate process.
-Only bounded KB and hexadecimal error codes are returned for manual selection.
-If the native and second scales yield no valid code, the worker also tests
-60% and 40% of the original dimensions. Large letters can lose their KB
-prefix in OCR. The worker accepts only complete identifiers from the
-recognizer and discards other text. Verify the digits against the image.
-The photo never reaches a provider. The local OCR engine may be unavailable
-in a portable application. Manual input remains available. This is separate
-from remote Vision support.
+Lo stato del Centro sicurezza di Windows e la disponibilità di ClamAV
+portatile sono due misure distinte. Nella versione firmata con Manutenzione,
+scegliendo una cartella in Full Auto autorizzi anche la quarantena dei
+rilevamenti confermati localmente. Servono una scansione completa verificata,
+firme aggiornate, la coppia firmata e un'autorizzazione monouso per file.
+L'operazione avviene senza elevazione, usa un giornale cifrato per utente,
+ricontrolla contenuto, permessi e identità e sposta il file sullo stesso
+volume. Usa **Quarantena** con l'account Windows originale per controllare
+o ripristinare i file. Per le esclusioni e il recupero consulta la
+[guida a ClamAV](../../docs/windows-clamav.md).
 
-## Build and verification
+## Sessione, riscontri e privacy
 
-Run the following from the repository root in PowerShell on Windows x64.
-Compilation needs the .NET Framework 4.8 compiler and Windows 10 or 11 SDK
-metadata for the optional local OCR reader. Client PCs do not need the SDK.
-The ordinary build reads no credential. Build outputs live under
-`target/portable-windows` and test outputs under `target/portable-qa`.
+1. Il programma sceglie i controlli in base al problema. I dodici lettori
+   Windows coprono sistema, dispositivi presenti, driver, aggiornamenti
+   recenti, rete, eventi, spazio, CPU e memoria, servizi selezionati,
+   dischi fisici, cronologia di affidabilità e tempi di avvio. Il lettore
+   di avvio esamina intervalli limitati degli eventi e non apre i dump.
+   Per stampa, scanner e audio distingue i servizi interessati. Gli stati
+   sconosciuti restano fuori dai conteggi prima e dopo l'intervento.
+2. Ogni strumento diagnostico usa un processo figlio dello stesso
+   eseguibile, un identificativo fisso e una scadenza. Possono lavorare
+   al massimo tre processi alla volta. Il modello non esegue PowerShell né
+   fornisce comandi, URL o percorsi da eseguire. Una lettura fallita o
+   scaduta resta inconcludente. Puoi ispezionare i riscontri, ripetere una
+   misura, confrontare i dati disponibili e salvare un nuovo rapporto.
+3. Le 17 guide integrate includono fonti datate Microsoft, Debian e Apple.
+   Sei schede di laboratorio trattano schermo, protezione dei dati,
+   ripristino Windows, antivirus, Office e posta, stampa. Gli elenchi di
+   controllo sono disponibili localmente e nel contesto per il modello.
+   Per Linux e macOS l'app Windows offre consulenza. La ricerca Microsoft
+   Learn è preselezionata e invia un argomento predefinito o un codice
+   errore o KB convalidato. Titoli ed estratti sono dati esterni. La cache
+   rimane in memoria.
+4. Con un profilo attivo l'invio a GemRouter è automatico. Il modello
+   riceve la domanda corrente, misure strutturate e riferimenti pertinenti.
+   I lettori escludono nomi dei dispositivi, versioni driver, ID hardware
+   e testo grezzo degli eventi. Il filtro è parziale. Tieni dati personali
+   e segreti fuori dalla domanda. In **Privacy** puoi richiedere una
+   revisione per lavoro, incluse le misure aggregate successive. Un rifiuto
+   vale per l'intero lavoro. **Solo locale** esclude dalla chat modello,
+   web, ricerca online Windows Update e aggiornamento delle firme.
+5. In **Aspetto** scegli Sistema, inizialmente attivo, Chiaro o Scuro.
+   Manutenzione segue Windows. Su una USB verificata le opzioni prive di
+   segreti si salvano in `KernAid.preferenze.v1` accanto all'eseguibile.
+   Le credenziali di sessione restano fuori dalle preferenze. Impostazioni
+   non valide riportano alla diagnosi locale, disponibile anche senza chiave.
+
+### Coordinamento con GemRouter
+
+Prima delle misure il modello può proporre gli ambiti e la selezione
+dei dati in base alla richiesta. Un controllo locale rifiuta azioni e
+percorsi imprevisti. Con **Approfondisci** il coordinatore può avviare
+due richieste specialistiche in parallelo, con riscontri autorizzati e
+gruppi distinti di strumenti di lettura. Ogni risposta può scegliere fino
+a tre identificativi inutilizzati. Il coordinatore riceve le misure nel
+rispetto delle stesse opzioni di privacy. Il testo libero degli specialisti
+viene scartato e la domanda precedente resta esclusa. La chiamata finale
+non dispone di strumenti.
+
+Il limite ordinario per ambito è di quattro richieste logiche e due
+gruppi di controlli. La modalità estesa consente sei richieste e quattro
+gruppi, compresi specialisti e correzioni di formato. Un ordine libero
+può richiedere una chiamata iniziale di interpretazione. Proposte
+ripetutamente invalide o un gruppo aggiuntivo inconcludente fermano la
+selezione di altri strumenti.
+
+Il verificatore confronta campi e valori citati con i riscontri locali
+e richiede almeno una fonte primaria. La GUI compone localmente i
+riepiloghi. Controlla le conclusioni e i passi suggeriti anche quando
+le fonti coincidono. Con inventario completo e anomalie o offerte
+driver, spooler fermo o carico persistente, il modello può ordinare
+controlli ammessi. Il client scarta risposte libere, calcola riferimenti
+e testo in base alle misure e usa la stessa tabella di codici
+dell'inventario. Vedi Microsoft Learn per il
+[codice 28](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/cm-prob-failed-install)
+e il [codice 12](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/cm-prob-normal-conflict).
+
+Il client richiede `gemini-4-helium` e una risposta JSON. Il profilo
+GemRouter seleziona il modello effettivo. Il client evita richieste
+concorrenti a modelli diversi per ottenere la stessa risposta. Ogni
+ambito dispone di 90 secondi complessivi, con un massimo
+di 20 per specialista. Nel conteggio rientrano i tentativi e una sola
+volta gli intervalli sovrapposti. Misure locali e revisione del tecnico
+restano escluse. Alla scadenza il programma annulla la richiesta HTTP e
+scarta le risposte tardive. Restano disponibili le misure locali.
+
+* Prima dell'inizio della risposta del modello, un errore 502, 503 o
+  504 consente un solo nuovo tentativo con ritardo variabile se l'attesa
+  richiesta è al massimo di cinque secondi. Il codice 429 sospende le
+  richieste secondo `Retry-After`. Il processo ammette due tentativi
+  contemporanei e 30 avvii per minuto mobile.
+* La pratica mostra in memoria i metadati tecnici filtrati, il passaggio
+  e l'eventuale motivo di rifiuto. Una correzione di formato usa istruzioni
+  predefinite nel tempo residuo, senza reinviare la risposta scartata.
+  Il rapporto esportato esclude le tracce e il testo della chat.
+
+Il programma portatile usa riscontri parziali e i limiti di
+[Windows P0](../../packs/windows/README.md). Non produce gli undici
+documenti del contratto Resident, le sue prove firmate o i suoi piani
+di intervento. L'eseguibile diagnostico lascia al tecnico le modifiche
+attraverso i pannelli Windows aperti dall'app.
+
+## Criteri di verifica in laboratorio
+
+La [guida ai casi di laboratorio](../../docs/windows-lab-knowledge.md)
+descrive i primi tre scenari e l'origine dei conteggi anonimi. Ripeti
+i confronti sullo stesso PC. Dopo tentativi inconcludenti resta valido
+il primo guasto misurabile.
+
+* **Rete.** Mostra prima la misura recente o la sua indisponibilità.
+  La verifica richiede una sola scheda identificabile con indirizzo,
+  gateway e DNS sulla stessa interfaccia. Un nuovo risultato HTTPS
+  favorevole di Microsoft Learn attesta la raggiungibilità di quel
+  servizio. Riprova anche l'applicazione segnalata dal cliente.
+* **Prestazioni.** Il carico è persistente se raggiunge almeno il 90%
+  in quattro dei cinque intervalli. Per misurare un calo servono durate
+  confrontabili, entrambi i picchi sotto l'85% e almeno dieci punti in
+  meno nella media di ciascuna risorsa prima satura. Un avviso sul disco
+  ferma gli approfondimenti del modello e impedisce la chiusura tecnica.
+* **Driver.** Confronta anomalie, versioni e offerte. Il numero di
+  pacchetti da solo non identifica il dispositivo. Le stesse istanze PnP
+  devono essere ancora presenti e prive di errori. Un dispositivo assente,
+  disabilitato dopo la misura o un nuovo guasto impediscono l'esito
+  positivo. Se hai indicato una classe, il problema iniziale deve
+  riguardarla e la classe deve comparire in entrambi gli inventari finali.
+  Il tecnico può confermare la prova funzionale solo sull'ultima misura
+  entro 15 minuti. Un intervento invalida la verifica precedente.
+
+### Pratiche, rapporti e foto
+
+Il salvataggio è facoltativo. Il file `.kac` contiene fino a dieci serie
+di contatori convalidati, riferimenti pseudonimi e misure dei guasti
+aperti. Windows DPAPI lo vincola all'account e al PC correnti. Alla
+riapertura ripeti la misura. Gli stati di esecuzione non restano validi.
+I rapporti tecnico e cliente sono testi in chiaro privi di chat,
+credenziali, identificativi hardware, tracce del modello e registri grezzi.
+
+In **Pratica → Da Rescue** confronta i riferimenti KA del rapporto di
+Rescue con il backup e il giornale locali. Il lettore segnala le prove
+inaccessibili senza richiedere privilegi. Verifica a parte sul sistema
+installato lo stato effettivo del registro e dei servizi di rete.
+
+**Codice da foto** legge un PNG o JPEG in un processo locale separato.
+Propone solo codici KB ed errori esadecimali completi entro i limiti
+previsti. Dopo due scale senza risultati riprova al 60% e al 40%.
+Il riconoscimento di lettere grandi può perdere il prefisso KB. Confronta
+le cifre con l'immagine o inseriscile a mano se il motore OCR locale
+manca. La foto rimane sul PC. La funzione è separata da Vision remoto.
+
+## Compilazione e verifiche
+
+Dalla radice del progetto usa PowerShell su Windows x64. Per la
+compilazione servono il compilatore di .NET Framework 4.8 e i metadati
+dell'SDK di Windows 10 o 11 per il lettore OCR opzionale. L'SDK serve
+solo in fase di sviluppo. La compilazione ordinaria non legge credenziali.
+I risultati sono in `target/portable-windows` e `target/portable-qa`.
 
 ```powershell
 .\apps\portable-windows\build.ps1
@@ -241,131 +349,61 @@ The ordinary build reads no credential. Build outputs live under
 .\apps\portable-windows\verify.ps1 -HostChecks -SearchChecks
 ```
 
-The default tests use synthetic observations, offline guides, offscreen WPF,
-temporary journals and payloads, and simulated Windows service and device
-operations. See [the isolated test procedure](maintenance/README.md) for
-coverage and the separate packaging check.
-`-HostChecks` reads current Windows state and the local update cache,
-then exercises WPF navigation, comparison and cancellation. `-SearchChecks`
-contacts Microsoft Learn using public diagnostic queries. `-LiveSynthetic`
-opts into Gemrouter calls for driver triage and network recovery with
-synthetic observations only. Combining
-`-LiveSynthetic` with `-SearchChecks` also exercises an update-error case
-using live documentation results. These switches do not enable a live
-Windows Update scan. `PackageTests.cs` tests the packaged application in a
-separate application domain with its private profile, declining the AI preview.
+Le prove predefinite usano riscontri sintetici, guide offline, WPF fuori
+schermo, giornali e dati temporanei e operazioni simulate su servizi e
+dispositivi. Vedi le [prove isolate](maintenance/README.md) per la
+copertura e la verifica separata del pacchetto.
 
-### Private handling
+* `-HostChecks` legge lo stato corrente e la cache degli aggiornamenti
+  e prova navigazione WPF, confronto e annullamento.
+* `-SearchChecks` consulta Microsoft Learn con domande diagnostiche
+  pubbliche. `-LiveSynthetic` interroga GemRouter per driver e rete
+  usando dati sintetici. Combinandoli si prova anche un errore di
+  aggiornamento con documentazione online. Queste opzioni lasciano
+  disattivata la scansione online di Windows Update.
+* `PackageTests.cs` carica il pacchetto con il profilo privato in un
+  dominio applicativo separato e rifiuta l'anteprima AI.
 
-The [P96 release job](../../tools/windows-lab/rc12-integrity/Build-P96.ps1)
-builds and signs two distinct pairs and their launchers. Both maintenance
-editions support technician review of a local integrity plan. Only the
-controlled private pair contains the pinned public key and guest controller
-code. Adding a provider profile cannot enable that controller. Keep its
-signing key on the lab host.
+### Pacchetti e gestione privata
 
-The owner separately authorized a preconfigured Windows test folder.
-Use `build.ps1 -PrivateTesting -OutDir <new-local-path>` with
-`KERNAID_PRIVATE_GEMROUTER_KEY_FILE` pointing to the existing external
-profile. The build restricts the new folder on NTFS and copies the same
-binary as the ordinary build. This folder build keeps the profile separate. The private single-file launcher embeds the profile.
-Never upload, commit or attach the private folder or any file containing
-the credential. The profile is readable on purpose across test machines.
-USB filesystems may discard the source permissions. Anyone controlling
-the medium or a destination PC can reuse the key. Use trusted PCs only.
+[Build-P97.ps1](../../tools/windows-lab/rc12-integrity/Build-P97.ps1)
+prepara due coppie distinte e i rispettivi launcher. Entrambe le edizioni
+firmate con Manutenzione supportano il piano di integrità P97. Solo la
+coppia privata controllata include la chiave pubblica e il codice per il
+controller del guest. Un profilo del modello non abilita quel controller.
+Tieni la chiave di firma del controller sull'host di laboratorio.
 
-## Rescue handoff and servicing
+Per la cartella di prova autorizzata usa
+`build.ps1 -PrivateTesting -OutDir <nuovo-percorso-locale>` con
+`KERNAID_PRIVATE_GEMROUTER_KEY_FILE` riferito al profilo esterno
+esistente. La compilazione limita l'accesso alla nuova cartella NTFS,
+copia il binario ordinario e mantiene separato il profilo. Il singolo
+eseguibile privato incorpora il profilo. I supporti USB possono perdere
+le autorizzazioni della cartella originale. Non caricare, allegare o
+registrare nel repository alcun file contenente la credenziale.
 
-Open **Pratica → Da Rescue** to inspect local backup and journal evidence. Compare the KA references with the technician report recorded in Rescue. A matching backup alone cannot prove that the current registry or a network service works. Run the separate network check on the installed machine. The reader shows inaccessible evidence without requesting elevation.
+### Portata delle prove e requisiti per il rilascio
 
-### Windows system files and component store
+Nel [rapporto RC15](../../docs/RESCUE_AI_RC15.md) la coppia P96 firmata
+in Assistita e il singolo eseguibile J2 hanno completato la riparazione
+combinata e le verifiche al nuovo avvio su Windows 11 italiano 26300.9457
+in VM. WinRE ha recuperato EFI e `C:` dai backup cifrati P95, P96 e J2
+senza ripartizionamento. Le impronte hanno confermato il ritorno dei due
+guasti iniziali. Per P97 Full Auto servono ricevute dedicate della
+[prova grafica del laboratorio](../../tools/windows-lab/rc12-integrity/README.md),
+le verifiche indipendenti e un nuovo collaudo di recupero.
 
-Run the portable Windows app on a disposable PC that can start Windows.
-This path services the running installation. A PC that cannot start needs
-a separate rescue environment. For eligible requests, privacy settings
-may allow GemRouter to receive the question, selected scope and a disk
-check flag. Its only role is to prioritize up to two predefined precautions.
-Local review remains available if the consultation times out or fails validation.
+Il precedente controller P94 accetta una sola richiesta esplicita per
+volta nel guest isolato. Interpreta `NoChange` insieme al riscontro
+iniziale. `AwaitingColdBoot` e `RestartRequired` richiedono un nuovo
+avvio e la verifica della stessa pratica. `Verified` riguarda i controlli
+dopo l'avvio. Per i casi interrotti consulta le
+[protezioni di Manutenzione](maintenance/README.md#windows-integrity).
 
-| Technician request | Local review |
-| --- | --- |
-| Ripara i file di sistema con SFC. | Protected Windows files |
-| Ripara l’archivio dei componenti con DISM. | Component store |
-| Ripara Windows con DISM e SFC, con backup e rollback. | DISM first, then SFC, with one new image |
-| Controlla SFC e DISM. | Choose a read-only check, backup or recovery in Manutenzione |
-
-**Diagnosi** collects local observations. **Assistita** and **Chiedi conferma**
-offer a button to open the plan. **Full Auto** may open a specific plan
-directly for a fresh, explicit request with healthy storage and a verified
-signed pair. A separate data copy takes priority. Windows controls elevation.
-The technician still selects the physical destination and approves the
-exact plan in the maintenance process. The model cannot select a disk, pass
-arguments, approve a replacement or trigger a restore.
-
-1. Prepare Windows x64 with Windows Backup available, boot and system
-   volumes on the same internal GPT disk, at least 8 GiB free on the system
-   volume and no pending restart. Check that WinRE and bootable recovery
-   media are available. Keep the machine on stable power.
-2. Use a separate, empty, fixed USB disk with a single NTFS data partition
-   on GPT. BitLocker must have completed encryption with protection active.
-   Unlock the disk and keep its recovery password separately. Allow free
-   space equal to the Windows disk capacity plus the larger of 10% and
-   8 GiB. Keep a separate copy of other data volumes. A lab Hyper-V guest
-   can use a dedicated second virtual SCSI or SAS disk labelled `KERNAIDIMAGE`
-   under the same backup constraints.
-3. Enter only the backup drive letter. DISM can use local files or a
-   matching original UDF Windows DVD with `sources\install.wim`. Edition,
-   install language, build and revision must match. This flow excludes
-   Windows Update. Review the measured damage before approving the plan.
-   KernAid checks the EFI and Windows catalog entries, compares the volume
-   and VHDX counts and hashes each image before servicing confirmed damage.
-   Backup errors identify the failed phase and Windows exit code when available.
-4. Image validation, repair verification and boot testing are separate.
-   When asked, restart Windows, reconnect and unlock the same
-   backup disk, and use **Riprendi o ripristina** with the same account.
-   DISM exit 3010 stops the combined plan before SFC. Resume runs only
-   the requested checks. An inconclusive post-boot check can be repeated
-   without replaying either repair. Retest the original symptom.
-   The technical report records the local notice. The case stays open
-   pending the functional check.
-
-If work is interrupted or verification fails, preserve the disk, inspect
-the maintenance journal and verify the original image. **Rollback is manual
-in WinRE.** Save any subsequent changes separately before restoring. Full
-image recovery can overwrite newer files on restored volumes. See the
-[image and recovery guide](../../docs/windows-integrity-images.md).
-
-**P95 and P96 recovery trials.** On an Italian Windows 11 build 26300.9457
-VM, the signed P96 chat completed a combined assisted repair, including
-a new boot and both integrity checks. The final J2 single executable
-repeated this trial from a virtual copy of the USB image. Native WinRE
-recovered EFI and `C:` from the P95, first P96 and J2 encrypted backups,
-without repartitioning. After each boot, hash comparisons confirmed both
-original faults had returned. See the [RC15 report](../../docs/RESCUE_AI_RC15.md)
-for the portable build and outstanding physical tests.
-
-### Isolated lab controller
-
-The [P94 controller](../../tools/windows-lab/rc12-integrity/README.md)
-accepts one explicit repair request at a time for the isolated Windows 11
-guest. For example, “Ripara i file di sistema con SFC.” selects protected
-files and “Ripara l'archivio componenti di Windows con DISM.” selects the
-component store. The latter requires the verified local Windows DVD.
-Both requests enter the signed app's chat submission path. Optional
-GemRouter analysis can rank validation checks. Only the local controller
-and broker can authorize and carry out the selected repair.
-
-Read `NoChange` together with the recorded finding. `AwaitingColdBoot`
-and `RestartRequired` both require a separate boot and verification of the
-same case. `Verified` records the post-boot integrity check for that scope.
-Retest the original symptom separately. For recovery requirements and
-interrupted cases, see [maintenance safeguards](maintenance/README.md#windows-integrity).
-
-## Release boundary
-
-Check the timestamped signatures on the P96 launcher, agent and maintenance
-executable before testing. The signatures identify the Windows build. Production release
-still requires [physical USB qualification](../../docs/windows-usb-qualification-it.md),
-[OEM driver and rollback trials](../../docs/windows-oem-signing-it.md),
-testing with standard accounts and managed update policies, independent
-diagnostic checks, and operational credentials separate from the test profile.
+Prima del collaudo controlla le firme con marca temporale del launcher
+P97, della chat e di Manutenzione. Restano necessari la
+[qualificazione su USB fisica](../../docs/windows-usb-qualification-it.md),
+i [test OEM e di ripristino](../../docs/windows-oem-signing-it.md),
+le prove con account standard e criteri gestiti di aggiornamento,
+riscontri diagnostici indipendenti e credenziali operative separate
+dal profilo di test.

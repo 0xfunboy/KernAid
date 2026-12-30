@@ -123,7 +123,7 @@ namespace KernAid.Lab
             Require(drive.IsReady && drive.DriveType==DriveType.Fixed && drive.VolumeLabel=="KERNAID" &&
                 drive.DriveFormat=="FAT");
         }
-        static FileStream Pin(string path,string pin)
+        static FileStream Pin(string path,string pin,bool fullAuto=false)
         {
             Plain(path);
             Require(!File.Exists(path+".config") && !File.Exists(path+".local") && !Directory.Exists(path+".local"));
@@ -131,7 +131,7 @@ namespace KernAid.Lab
             try{
                 using(var hash=SHA256.Create())
                     Require(Same(BitConverter.ToString(hash.ComputeHash(file)).Replace("-",""),pin));
-                Require(FileVersionInfo.GetVersionInfo(path).FileVersion=="0.3.0.96");
+                Require(FileVersionInfo.GetVersionInfo(path).FileVersion==(fullAuto?"0.3.0.97":"0.3.0.96"));
                 return file;
             }catch{file.Dispose();throw;}
         }

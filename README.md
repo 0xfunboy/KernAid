@@ -4,18 +4,26 @@ KernAid aiuta il tecnico a diagnosticare un guasto, controllare le prove e verif
 
 | Situazione | Come iniziare | Cosa puoi verificare |
 | --- | --- | --- |
-| Windows si avvia | Apri **KernAid.exe** dal volume USB come utente normale. Per P96 serve .NET Framework 4.8. | Servizi, rete, Windows Update, driver, salvataggi, ClamAV e riparazioni DISM e SFC con immagine di sistema. |
-| Windows non si avvia | Avvia **Rescue RC15** dalla chiavetta. Premi **F3**, descrivi il problema e seleziona il volume. | File di avvio sulla EFI, installazione NTFS accessibile, stampa e ricerca, configurazione di rete, WinHTTP, blocchi in `hosts` e scansioni in lettura. L’edizione privata aggiunge copia selettiva e quarantena assistita. |
+| Windows si avvia | Apri **KernAid.exe** dal volume USB come utente normale. Per P97 serve .NET Framework 4.8. | Servizi, rete, Windows Update, driver, salvataggi, ClamAV e riparazioni DISM e SFC con immagine di sistema. |
+| Windows non si avvia | Avvia **Rescue RC16** dalla chiavetta. Premi **F3**, descrivi il problema e seleziona il volume. | File di avvio sulla EFI, installazione NTFS accessibile, stampa e ricerca, configurazione di rete, WinHTTP, blocchi in `hosts` e scansioni in lettura. L’edizione privata aggiunge copia selettiva e quarantena assistita. |
 
-**RC15 e Windows P96 sono versioni di laboratorio.** Usa macchine di prova ripristinabili e una copia indipendente del disco. La versione 1.0 richiede ancora [verifiche su hardware reale](docs/CURRENT_STATUS.md).
+**RC16 e Windows P97 sono versioni di laboratorio.** Usa macchine di prova ripristinabili e una copia indipendente del disco. La versione 1.0 richiede ancora [verifiche su hardware reale](docs/CURRENT_STATUS.md).
 
-[Guida del tecnico](tools/rescue-core/INIZIA-QUI-RC15.html) · [Risultati e impronte SHA-256](docs/RESCUE_AI_RC15.md) · [Indice della documentazione](docs/PROJECT_MAP.md)
+[Guida del tecnico](tools/rescue-core/INIZIA-QUI-RC16.html) · [Risultati e impronte SHA-256](docs/RESCUE_AI_RC16.md) · [Indice della documentazione](docs/PROJECT_MAP.md)
 
 ## Preparare la chiavetta
 
 1. Scegli l’immagine raw x64 da 1 GiB. La versione **Senza-chiave** permette la diagnosi in Rescue. **Laboratorio-PRIVATO** abilita i piani offline supportati e contiene un profilo GemRouter di test riutilizzabile da chi accede al supporto. Tienila in laboratorio.
-2. Confronta lo SHA-256 del file `.img` con quello della stessa edizione nel [verbale RC15](docs/RESCUE_AI_RC15.md). Usa una chiavetta dedicata e verifica con attenzione l’unità selezionata. **La scrittura cancella il contenuto della chiavetta.**
+2. Confronta lo SHA-256 del file `.img` con quello della stessa edizione nel [verbale RC16](docs/RESCUE_AI_RC16.md). Usa una chiavetta dedicata e verifica con attenzione l’unità selezionata. **La scrittura cancella il contenuto della chiavetta.**
 3. Seleziona l’immagine in Rufus, premi **Avvia** e, se compare la scelta, seleziona **Immagine DD**. L’eseguibile Windows è già incluso. Non occorre copiare altre cartelle.
+
+## Diagnostica hardware in Rescue
+
+**F6** avvia prove brevi di CPU e memoria, con lettura di sensori, rete e firmware. **V** apre la prova visiva dello schermo. **S** mostra i dischi per un campionamento in sola lettura subordinato a SMART. Se i risultati sono incerti, proteggi i dati prima di proseguire. La [guida hardware](docs/DIAGNOSTICA_HARDWARE_RC16.md) indica copertura, esclusioni, tasti e procedura di prova su PC reali.
+
+## Riparazione dalla chat Windows
+
+Su un PC di laboratorio avviato in Windows, scrivi **«Ripara Windows con DISM e SFC, con backup e rollback»**. Il consulto GemRouter rispetta le preferenze di privacy. In Full Auto con la coppia firmata specifica il disco di backup e l’eventuale sorgente Windows, poi premi **Avvia con backup**. Il piano corrente viene controllato e usato una sola volta. Per rivederlo prima dell’esecuzione scegli **Assistita**. Il [recupero da WinRE](docs/windows-integrity-images.md) è separato e sovrascrive le modifiche successive alla copia.
 
 ## Rete e Windows Update dalla chat Linux
 
