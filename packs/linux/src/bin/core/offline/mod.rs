@@ -19,6 +19,8 @@ mod bcd_hive;
 mod boot;
 mod hosts;
 mod runtime;
+mod service_hive;
+use hosts::Kind;
 use runtime::{bounded, helper};
 
 type Result<T> = std::result::Result<T, String>;
@@ -38,6 +40,14 @@ pub(super) enum Action {
     Full,
     Update,
     Plan,
+    ServicePlan,
+    ServiceRecovery,
+    ServiceApply(String),
+    ServiceUndo(String),
+    SearchPlan,
+    SearchRecovery,
+    SearchApply(String),
+    SearchUndo(String),
     BootPlan,
     BootRecovery,
     BootApply(String),
@@ -55,6 +65,9 @@ pub(super) struct Report {
     pub boot_repairable: bool,
     pub bcd: bool,
     pub hosts_repairable: bool,
+    pub service_repairable: bool,
+    pub search_repairable: bool,
+    pub service_pending: bool,
 }
 
 pub(super) fn notify(tx: &Progress, s: impl Into<String>) -> Result<()> {
@@ -441,6 +454,32 @@ fn inspect(root: &Path, target: &Selected) -> Result<Report> {
         return boot::diagnose(root, target);
     }
     windows(root)?;
+    match hosts::pending_service(root) {
+        Ok(None) => {}
+        pending => {
+            let line = match pending {
+                Ok(Some(Kind::Spooler)) => {
+                    "Stampa interrotta. F3 → annulla riparazione servizio di stampa → volume → U."
+                }
+                Ok(Some(Kind::Search)) => {
+                    "Ricerca interrotta. F3 → annulla riparazione servizio di ricerca → volume → U."
+                }
+                _ => {
+                    "Registro operazioni non verificabile. Conserva SYSTEM e i backup per il recupero."
+                }
+            };
+            mark("KERNAID_SERVICE_RECOVERY_REQUIRED");
+            return Ok(Report {
+                service_pending: true,
+                lines: vec![
+                    "Verifica il registro di Windows prima di avviare il PC.".into(),
+                    line.into(),
+                    "Nessun nuovo intervento sul registro. Volume in sola lettura.".into(),
+                ],
+                ..Report::default()
+            });
+        }
+    }
     let mut lines = vec![
         "Windows rilevato · volume aperto in sola lettura.".into(),
         "Presenti il kernel e le intestazioni SYSTEM e SOFTWARE.".into(),
@@ -497,6 +536,22 @@ fn inspect(root: &Path, target: &Selected) -> Result<Report> {
                 .into(),
         );
     }
+    let mut service = |kind: Kind, unavailable: &str| {
+        let p = hosts::inspect_kind(root, &target.stable, kind);
+        let line = p
+            .as_ref()
+            .ok()
+            .and_then(|v| v.lines.first())
+            .map(String::as_str)
+            .filter(|s| *s == kind.status(true) || *s == kind.status(false))
+            .unwrap_or(unavailable);
+        lines.push(line.to_owned());
+        summary.push(' ');
+        summary.push_str(line);
+        cfg!(feature = "rescue-windows-offline-lab") && p.is_ok_and(|plan| plan.apply.is_some())
+    };
+    let service_repairable = service(Kind::Spooler, "Stato dello spooler non verificabile.");
+    let search_repairable = service(Kind::Search, "Stato di Windows Search non verificabile.");
     let hostplan = hosts::inspect(root, &target.stable);
     let hosts_repairable = cfg!(feature = "rescue-windows-offline-lab")
         && hostplan.as_ref().is_ok_and(|p| p.apply.is_some());
@@ -521,6 +576,8 @@ fn inspect(root: &Path, target: &Selected) -> Result<Report> {
     Ok(Report {
         lines,
         hosts_repairable,
+        service_repairable,
+        search_repairable,
         boot_repairable: boot.boot_repairable,
         summary: Some(format!(
             "Windows offline. pending.xml {}, dump {}. {summary} {}",
@@ -564,14 +621,34 @@ struct Approval {
     seq: u64,
     part: String,
     undo: bool,
-    boot: bool,
+    file: Option<Kind>,
     token: String,
     created: Instant,
 }
 #[cfg(feature = "rescue-windows-offline-lab")]
 static TICKET: Mutex<Option<Approval>> = Mutex::new(None);
-fn review(root: &Path, target: &Selected, undo: bool, boot: bool) -> Result<Report> {
-    if boot && !cfg!(feature = "rescue-windows-offline-lab") {
+// None is reserved for the existing EFI/BCD operation. NTFS grants are
+// scoped to one specific file and one specific service, even on the same hive.
+fn file_kind(action: &Action) -> Option<Kind> {
+    match action {
+        Action::BootPlan | Action::BootRecovery | Action::BootApply(_) | Action::BootUndo(_) => {
+            None
+        }
+        Action::ServicePlan
+        | Action::ServiceRecovery
+        | Action::ServiceApply(_)
+        | Action::ServiceUndo(_) => Some(Kind::Spooler),
+        Action::SearchPlan
+        | Action::SearchRecovery
+        | Action::SearchApply(_)
+        | Action::SearchUndo(_) => Some(Kind::Search),
+        Action::Plan | Action::Recovery | Action::Apply(_) | Action::Undo(_) => Some(Kind::Hosts),
+        Action::Inspect | Action::Update | Action::Quick | Action::Full => None,
+    }
+}
+fn review(root: &Path, target: &Selected, undo: bool, file: Option<Kind>) -> Result<Report> {
+    let boot = file.is_none();
+    if file != Some(Kind::Hosts) && !cfg!(feature = "rescue-windows-offline-lab") {
         mark("KERNAID_OFFLINE_PLAN_DISABLED");
         return Ok(Report {
             lines: vec!["Edizione diagnostica. Scritture disattivate.".into()],
@@ -585,7 +662,7 @@ fn review(root: &Path, target: &Selected, undo: bool, boot: bool) -> Result<Repo
         boot::review(root, target, undo)?
     } else {
         windows(root)?;
-        hosts::inspect(root, &target.stable)?
+        hosts::inspect_kind(root, &target.stable, file.ok_or(STALE)?)?
     };
     if !cfg!(feature = "rescue-windows-offline-lab") {
         mark("KERNAID_OFFLINE_PLAN_DISABLED");
@@ -611,7 +688,7 @@ fn review(root: &Path, target: &Selected, undo: bool, boot: bool) -> Result<Repo
                 seq: target.disk.disk_sequence,
                 part: target.part.identity.clone(),
                 undo,
-                boot,
+                file,
                 token,
                 created: Instant::now(),
             });
@@ -643,7 +720,7 @@ fn execute(
     token: &str,
     undo: bool,
     approval: Option<Approval>,
-    boot: bool,
+    file: Option<Kind>,
 ) -> Result<Report> {
     mark("KA_RC6_WRITER");
     let ticket = approval.ok_or(STALE)?;
@@ -652,20 +729,22 @@ fn execute(
             && ticket.seq == target.disk.disk_sequence
             && ticket.part == target.part.identity
             && ticket.undo == undo
-            && ticket.boot == boot
+            && ticket.file == file
             && ticket.token == token
             && ticket.created.elapsed().as_secs() < 180,
         STALE,
     )?;
+    let boot = file.is_none();
     if boot && token.starts_with("bcd8-") {
         return bcd::change(target, token, undo);
     }
     if boot {
         return boot::change(target, token, undo);
     }
+    let kind = file.ok_or(STALE)?;
     with_volume(target, false, |root| {
         windows(root)?;
-        let plan = hosts::inspect(root, &target.stable)?;
+        let plan = hosts::inspect_kind(root, &target.stable, kind)?;
         require(
             if undo { plan.undo } else { plan.apply }.as_deref() == Some(token),
             STALE,
@@ -673,17 +752,53 @@ fn execute(
     })?;
     let changed = with_volume(target, true, |root| {
         windows(root)?;
-        hosts::change(root, &target.stable, token, undo)
+        hosts::change_kind(root, &target.stable, token, undo, kind)
     })?;
-    let verified = with_volume(target, false, |root| hosts::inspect(root, &target.stable))?;
+    let verified = with_volume(target, false, |root| {
+        windows(root)?;
+        hosts::reopened(root, &target.stable, kind, undo)
+    })?;
     require(
         if undo {
-            verified.apply.is_some() && verified.undo.is_none() && changed.undo.is_none()
+            verified.undo.is_none() && changed.undo.is_none()
         } else {
             verified.undo.is_some() && verified.undo == changed.undo && verified.apply.is_none()
         },
         "Risultato non confermato dopo riapertura. Controlla il backup con U.",
     )?;
+    if kind != Kind::Hosts {
+        let status = kind.status(undo);
+        require(verified.lines.first().is_some_and(|s| s == status), STALE)?;
+        mark(match (kind, undo) {
+            (Kind::Spooler, false) => "KERNAID_SERVICE_APPLY_OK",
+            (Kind::Spooler, true) => "KERNAID_SERVICE_UNDO_OK",
+            (Kind::Search, false) => "KERNAID_SEARCH_APPLY_OK",
+            (Kind::Search, true) => "KERNAID_SEARCH_UNDO_OK",
+            _ => return Err(STALE.into()),
+        });
+        let result = if undo {
+            "Backup ripristinato. SYSTEM identico all’originale."
+        } else {
+            "Configurazione riletta e verificata. U annulla prima del riavvio."
+        };
+        return Ok(Report {
+            lines: vec![
+                status.into(),
+                result.into(),
+                "Backup e registro operazioni conservati sul volume.".into(),
+                if undo {
+                    "La disabilitazione iniziale è di nuovo attiva."
+                } else {
+                    kind.test()
+                }
+                .into(),
+            ],
+            summary: Some(format!(
+                "{status} {result} Funzionamento in Windows non verificato."
+            )),
+            ..Report::default()
+        });
+    }
     mark(if undo {
         "KERNAID_OFFLINE_UNDO_OK"
     } else {
@@ -769,16 +884,27 @@ pub(super) fn run(disks: Vec<Device>, index: usize, action: Action, tx: Progress
                 ..Report::default()
             }),
             Action::Inspect => with_volume(&target, false, |root| inspect(root, &target)),
-            Action::Plan | Action::Recovery | Action::BootPlan | Action::BootRecovery => {
-                with_volume(&target, false, |root| {
-                    review(
-                        root,
-                        &target,
-                        matches!(action, Action::Recovery | Action::BootRecovery),
-                        matches!(action, Action::BootPlan | Action::BootRecovery),
-                    )
-                })
-            }
+            Action::ServicePlan
+            | Action::ServiceRecovery
+            | Action::SearchPlan
+            | Action::SearchRecovery
+            | Action::Plan
+            | Action::Recovery
+            | Action::BootPlan
+            | Action::BootRecovery => with_volume(&target, false, |root| {
+                review(
+                    root,
+                    &target,
+                    matches!(
+                        action,
+                        Action::Recovery
+                            | Action::BootRecovery
+                            | Action::ServiceRecovery
+                            | Action::SearchRecovery
+                    ),
+                    file_kind(&action),
+                )
+            }),
             Action::Quick | Action::Full => with_volume(&target, false, |root| {
                 let (lines, summary) = av::scan(root, matches!(action, Action::Full), &tx)?;
                 Ok(Report {
@@ -787,7 +913,11 @@ pub(super) fn run(disks: Vec<Device>, index: usize, action: Action, tx: Progress
                     ..Report::default()
                 })
             }),
-            Action::Apply(ref token)
+            Action::ServiceApply(ref token)
+            | Action::ServiceUndo(ref token)
+            | Action::SearchApply(ref token)
+            | Action::SearchUndo(ref token)
+            | Action::Apply(ref token)
             | Action::Undo(ref token)
             | Action::BootApply(ref token)
             | Action::BootUndo(ref token) => {
@@ -795,9 +925,15 @@ pub(super) fn run(disks: Vec<Device>, index: usize, action: Action, tx: Progress
                 return execute(
                     &target,
                     token,
-                    matches!(action, Action::Undo(_) | Action::BootUndo(_)),
+                    matches!(
+                        action,
+                        Action::Undo(_)
+                            | Action::BootUndo(_)
+                            | Action::ServiceUndo(_)
+                            | Action::SearchUndo(_)
+                    ),
                     approval,
-                    matches!(action, Action::BootApply(_) | Action::BootUndo(_)),
+                    file_kind(&action),
                 );
                 #[cfg(not(feature = "rescue-windows-offline-lab"))]
                 {

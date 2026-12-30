@@ -6,7 +6,8 @@
 
 | Attività | Guida |
 | --- | --- |
-| Preparare la chiavetta e intervenire su un PC che non si avvia | [Guida RC8](../tools/rescue-core/INIZIA-QUI-RC8.html) e [prove della build B3](RESCUE_AI_RC8.md) |
+| Preparare la chiavetta e intervenire su un PC che non si avvia | [Guida RC9](../tools/rescue-core/INIZIA-QUI-RC9.html) e [prove della build C3](RESCUE_AI_RC9.md) |
+| Verificare le prove di avvio precedenti | [RC8 B3, BCD e WinRE](RESCUE_AI_RC8.md) |
 | Aprire l’app portatile da Windows | [KernAid.exe P91](KERNAID_USB_P91.md) e [modalità di lavoro](../apps/portable-windows/README.md) |
 | Diagnosi, rete, servizi e Windows Update | [Strumenti Windows](windows-bench-tools.md) e [casi ricorrenti](windows-lab-knowledge.md) |
 | Cercare minacce e gestire la quarantena Windows | [ClamAV](windows-clamav.md) |
@@ -21,7 +22,7 @@
 
 ## Sviluppo e altre edizioni
 
-Le specifiche progettuali descrivono anche funzionalità proposte. Per decidere cosa è stato realmente verificato su RC8 consulta il [verbale di collaudo](RESCUE_AI_RC8.md).
+Le specifiche progettuali descrivono anche funzionalità proposte. Per decidere cosa è stato realmente verificato su RC9 consulta il [verbale di collaudo](RESCUE_AI_RC9.md).
 
 - [Architettura di riferimento](MASTERPLAN.md), [ricerca di prodotto](ricerca-banco-p31.md) e [proposta di integrazione Birdesk](windows-birdesk-proposal-it.md)
 - [Desk e profilo diagnostico](architecture/phase-0.md), [guida operativa](operator-guide.md) e [matrice desktop](support-matrix/desktop.md)

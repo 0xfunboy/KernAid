@@ -21,6 +21,11 @@ pub(super) fn volumes(c: &mut Canvas, app: &mut App, r: Rect) {
         Intent::Diagnose => "Scelto il volume, avvio la diagnosi in sola lettura.",
         Intent::Repair => "Controllo Windows Update e hosts sul volume NTFS che scegli.",
         Intent::Restore => "Recupero · Scegli il volume NTFS con il backup di hosts.",
+        Intent::Service => "Scegli il volume NTFS di Windows per controllare lo Spooler di stampa.",
+        Intent::RestoreService => "Scegli il volume NTFS con il backup dello Spooler di stampa.",
+        Intent::Search => "Scegli il volume Windows NTFS per controllare Windows Search.",
+        Intent::RestoreSearch => "Scegli il volume NTFS con il backup di Windows Search.",
+        Intent::ServicesOnly => "Servizi · Solo diagnosi sul volume Windows NTFS.",
         Intent::Boot => "EFI per Boot Manager e BCD. NTFS per winload.efi.",
         Intent::Bcd => {
             "Scegli la partizione EFI di Windows per controllare il BCD in sola lettura."
@@ -232,15 +237,22 @@ pub(super) fn workbench(c: &mut Canvas, app: &mut App, r: Rect) {
     let bh = if compact { 37 } else { 45 };
     let top = y + bar + 11;
     let efi = app.desk.efi;
-    let columns = if efi { 3 } else { 4 };
+    let columns = if efi || app.desk.intent.service() {
+        3
+    } else {
+        4
+    };
     let col = (w + 8) / columns - 8;
     let first = match app.desk.intent {
         Intent::Antivirus => Task::Quick,
         Intent::Restore => Task::Recovery,
+        Intent::RestoreService => Task::ServiceRecovery,
+        Intent::RestoreSearch => Task::SearchRecovery,
         Intent::RestoreBoot | Intent::RestoreBcd => Task::BootRecovery,
         _ => Task::Inspect,
     };
-    for (i, (task, text)) in [
+    let intent = app.desk.intent;
+    let actions = [
         (Task::Inspect, "Diagnosi   D"),
         (Task::Quick, "AV rapido   V"),
         (Task::Full, "AV completo   C"),
@@ -251,9 +263,16 @@ pub(super) fn workbench(c: &mut Canvas, app: &mut App, r: Rect) {
         (Task::Recovery, "Backup hosts   U"),
     ]
     .into_iter()
-    .filter(|(task, _)| !efi || task.for_efi())
-    .enumerate()
-    {
+    .map(|(task, text)| match intent.route(task) {
+        Task::ServicePlan => (Task::ServicePlan, "Piano stampa   P"),
+        Task::ServiceRecovery => (Task::ServiceRecovery, "Backup stampa   U"),
+        Task::SearchPlan => (Task::SearchPlan, "Piano ricerca   P"),
+        Task::SearchRecovery => (Task::SearchRecovery, "Backup ricerca   U"),
+        _ => (task, text),
+    })
+    .filter(|(task, _)| app.desk.permits(*task))
+    .collect::<Vec<_>>();
+    for (i, (task, text)) in actions.into_iter().enumerate() {
         let area = Rect(
             x + (col + 8) * (i as i32 % columns),
             top + (bh + 8) * (i as i32 / columns),
@@ -263,7 +282,7 @@ pub(super) fn workbench(c: &mut Canvas, app: &mut App, r: Rect) {
         let highlight = app.desk.next.or(app.desk.task).unwrap_or(first) == task;
         button(c, app, area, Action::StartOffline(task), text, highlight);
     }
-    let body = if app.desk.efi {
+    let body = if app.desk.efi || intent.service() {
         top + bh + 13
     } else {
         top + bh * 2 + 21
@@ -288,7 +307,22 @@ pub(super) fn workbench(c: &mut Canvas, app: &mut App, r: Rect) {
         panel(c, rect);
         let left = x + 20;
         let pitch = if compact { 65 } else { 79 };
-        let instructions = if app.desk.efi {
+        let instructions = if app.desk.service_pending {
+            [
+                (
+                    "Recupero in sospeso",
+                    "Premi D per identificare il servizio interessato.",
+                ),
+                (
+                    "Ripristino prima del riavvio",
+                    "Nella scheda del servizio indicato usa U per verificare il backup.",
+                ),
+                (
+                    "Controllo finale",
+                    "Ripeti la diagnosi prima di qualsiasi altro intervento.",
+                ),
+            ]
+        } else if app.desk.efi {
             [
                 (
                     "Windows Boot Manager e archivio BCD",
@@ -301,6 +335,40 @@ pub(super) fn workbench(c: &mut Canvas, app: &mut App, r: Rect) {
                 (
                     "Volume Windows protetto",
                     "L’accesso alla partizione EFI non sblocca i dati cifrati da BitLocker.",
+                ),
+            ]
+        } else if intent == Intent::ServicesOnly {
+            [
+                (
+                    "Solo diagnosi",
+                    "D controlla le modalità di avvio salvate sul disco.",
+                ),
+                (
+                    "Un servizio alla volta",
+                    "In chat indica Spooler di stampa oppure Windows Search.",
+                ),
+                (
+                    "Altri servizi",
+                    "Per verificare gli altri servizi usa Windows.",
+                ),
+            ]
+        } else if intent.service() {
+            [
+                (
+                    if intent.search() {
+                        "Windows Search"
+                    } else {
+                        "Spooler di stampa"
+                    },
+                    "D controlla la modalità di avvio salvata in Windows.",
+                ),
+                (
+                    "Configurazione e backup",
+                    "P prepara il piano. U verifica il backup di questo servizio.",
+                ),
+                (
+                    "Annullamento di più interventi",
+                    "Annulla le modifiche ai servizi dall’ultima alla prima.",
                 ),
             ]
         } else {
@@ -330,10 +398,17 @@ pub(super) fn workbench(c: &mut Canvas, app: &mut App, r: Rect) {
 pub(super) fn confirmation(c: &mut Canvas, app: &mut App, r: Rect) {
     let Rect(x, y, w, h) = r;
     volume(c, app, Rect(x, y, w, 58));
-    let undo = matches!(app.desk.proposed(), Some(Task::Undo | Task::BootUndo));
+    let undo = matches!(
+        app.desk.proposed(),
+        Some(Task::Undo | Task::BootUndo | Task::ServiceUndo | Task::SearchUndo)
+    );
     let title = match app.desk.proposed() {
         Some(Task::Undo) => "Ripristinare il file hosts dal backup?",
         Some(Task::Apply) => "Applicare la modifica a hosts?",
+        Some(Task::ServiceApply) => "Impostare lo Spooler su avvio automatico?",
+        Some(Task::ServiceUndo) => "Ripristinare le impostazioni dello Spooler?",
+        Some(Task::SearchApply) => "Windows Search su avvio automatico?",
+        Some(Task::SearchUndo) => "Ripristinare Windows Search dal backup?",
         Some(Task::BootApply) if app.desk.bcd => "Ricostruire l’archivio BCD?",
         Some(Task::BootUndo) if app.desk.bcd => "Annullare la ricostruzione del BCD?",
         Some(Task::BootApply) if app.desk.efi => "Riparare Windows Boot Manager?",

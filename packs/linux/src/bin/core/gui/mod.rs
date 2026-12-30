@@ -583,16 +583,17 @@ impl App {
                 Some(ConsultOffline)
             }
             Event::Key(c) if self.page == Windows => desk::Task::shortcut(c)
+                .map(|task| self.desk.intent.route(task))
                 .filter(|&task| self.desk.permits(task))
                 .map(StartOffline),
             Event::Key('w' | 'W') if self.page == Reply && self.followup.is_some() => {
                 Some(ReturnOffline)
             }
-            Event::Key(c @ ('t' | 'T' | 'p' | 'P')) if self.page == Reply => {
-                desk::Task::shortcut(c)
-                    .filter(|&task| self.followup.as_ref().and_then(|l| l.next) == Some(task))
-                    .map(StartOffline)
-            }
+            Event::Key(c @ ('t' | 'T' | 'p' | 'P')) if self.page == Reply => self
+                .followup
+                .as_ref()
+                .and_then(|link| link.shortcut(c))
+                .map(StartOffline),
             Event::Up | Event::Left => Some(Scroll(-1)),
             Event::Down | Event::Right => Some(Scroll(1)),
             Event::Scroll(n) => Some(Scroll(n)),

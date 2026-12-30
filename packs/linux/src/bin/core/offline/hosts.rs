@@ -3,7 +3,7 @@
 //! local approval. A digest here is a change detector, never authorization.
 //!
 //! Never replace the NTFS file, reset its ACLs or truncate an alternate stream.
-//! Each comment changes ONE byte of the unnamed data stream. A power cut can
+//! Each comment or service edit changes ONE byte of the unnamed data stream. A power cut can
 //! leave a prefix of those edits. Only the exact before image and such prefixes
 //! are eligible for recovery, and only while a matching intent is pending.
 //! Modification time and NTFS archive status can change. Backups on this same
@@ -23,7 +23,7 @@ const LIMIT: usize = 256 * 1024;
 const MAX_PHASES: usize = 256;
 const MAX_CHANGES: usize = 16;
 const STALE: &str = "Stato inatteso. Conserva file e backup, ripeti la diagnosi.";
-const IO: &str = "Accesso a hosts o al backup non riuscito. Verifica il volume.";
+const IO: &str = "Accesso al file o al backup non riuscito. Verifica il volume.";
 const AMBIGUOUS: &str = "Formato o associazione ambigua in hosts. Serve una verifica manuale.";
 const NAMES: &[&str] = &[
     "windowsupdate.microsoft.com",
@@ -213,29 +213,172 @@ fn create(parent: &File, name: &str, bytes: &[u8]) -> Result<()> {
     require(data(parent, name, bytes.len())? == bytes, STALE)
 }
 
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub(super) enum Kind {
+    Hosts,
+    Spooler,
+    Search,
+}
+
+impl Kind {
+    fn dir(self) -> &'static str {
+        match self {
+            Self::Hosts => DIR,
+            Self::Spooler => "KernAid-SVC-v1",
+            Self::Search => "KernAid-SEARCH-v1",
+        }
+    }
+    fn backup(self) -> &'static str {
+        if self == Self::Hosts {
+            BACKUP
+        } else {
+            "SYSTEM.before"
+        }
+    }
+    fn file(self) -> &'static str {
+        if self == Self::Hosts {
+            "hosts"
+        } else {
+            "SYSTEM"
+        }
+    }
+    fn limit(self) -> usize {
+        if self == Self::Hosts { LIMIT } else { 32 << 20 }
+    }
+    fn byte(self) -> u8 {
+        if self == Self::Hosts { b'#' } else { 2 }
+    }
+    fn service(self) -> Result<&'static str> {
+        match self {
+            Self::Spooler => Ok("Spooler"),
+            Self::Search => Ok("WSearch"),
+            Self::Hosts => Err(STALE.into()),
+        }
+    }
+    pub(super) fn status(self, disabled: bool) -> &'static str {
+        match (self, disabled) {
+            (Self::Spooler, true) => "Spooler di stampa · Avvio disabilitato.",
+            (Self::Spooler, false) => "Spooler di stampa · Avvio automatico.",
+            (Self::Search, true) => "Windows Search · Avvio disabilitato.",
+            (Self::Search, false) => "Windows Search · Avvio automatico.",
+            (Self::Hosts, _) => "",
+        }
+    }
+    pub(super) fn test(self) -> &'static str {
+        if self == Self::Search {
+            "Avvia Windows e verifica l’indicizzazione e la ricerca di un file."
+        } else {
+            "Avvia Windows e prova a stampare una pagina di test."
+        }
+    }
+}
+
 struct Target {
+    kind: Kind,
     etc: File,
     file: File,
     id: String,
 }
 
+fn windows_dir(root: &Path) -> Result<File> {
+    require(root.is_absolute(), STALE)?;
+    let fd = fs::openat(
+        CWD,
+        root,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        Mode::empty(),
+    )
+    .map_err(|_| IO)?;
+    directory(&File::from(fd), "Windows")
+}
+
+// Both supported services live in SYSTEM. Never start the other operation
+// while the first is interrupted, even if its changed byte is already visible.
+fn journal_phase(config: &File, kind: Kind) -> Result<Option<u8>> {
+    if !exists(config, kind.dir())? {
+        return Ok(None);
+    }
+    let store = directory(config, kind.dir())?;
+    let history = data(&store, LOG, MAX_PHASES)?;
+    require(!data(&store, SEAL, 1024)?.is_empty(), STALE)?;
+    let backup = regular(&store, kind.backup(), OFlags::RDONLY)?;
+    require(
+        (1..=kind.limit() as u64).contains(&info(&backup)?.len()),
+        STALE,
+    )?;
+    phase(&history).map(Some)
+}
+
+pub(super) fn pending_service(root: &Path) -> Result<Option<Kind>> {
+    let config = directory(&directory(&windows_dir(root)?, "System32")?, "config")?;
+    let mut pending = None;
+    for kind in [Kind::Spooler, Kind::Search] {
+        if matches!(journal_phase(&config, kind)?, Some(b'A' | b'U')) {
+            require(pending.is_none(), STALE)?;
+            pending = Some(kind);
+        }
+    }
+    Ok(pending)
+}
+
+// Exact Microsoft binaries from the qualified reference image. These pins
+// apply only to activation. Recovery must remain possible if a file is lost.
+fn service_binary(root: &Path, kind: Kind) -> Result<()> {
+    let (name, pin) = match kind {
+        Kind::Hosts => return Ok(()),
+        Kind::Spooler => (
+            "spoolsv.exe",
+            "e570cdefbb4a75bcbe9a5c4389f5c17c57c3a18016c0107f701ae000b720a4d1",
+        ),
+        Kind::Search => (
+            "SearchIndexer.exe",
+            "4bcb53929a984ae8bc3e3be7a755059fcdbf92c882b980ba6b92db2d488d4f14",
+        ),
+    };
+    let sys = directory(&windows_dir(root)?, "System32")?;
+    let bytes = data(&sys, name, 16 << 20)?;
+    require(
+        hash(&bytes) == pin,
+        "Eseguibile del servizio non riconosciuto.",
+    )
+}
+
 impl Target {
-    fn open(root: &Path, identity: &str, write: bool) -> Result<Self> {
+    fn open(root: &Path, identity: &str, write: bool, kind: Kind) -> Result<Self> {
         require(
             !identity.is_empty() && identity.len() <= 4096 && root.is_absolute(),
             STALE,
         )?;
-        let mut etc = File::from(
-            fs::openat(
-                CWD,
-                root,
-                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-                Mode::empty(),
-            )
-            .map_err(|_| IO)?,
-        );
-        for component in ["Windows", "System32", "drivers", "etc"] {
-            etc = directory(&etc, component)?;
+        let mut etc = windows_dir(root)?;
+        if kind == Kind::Hosts {
+            for component in ["System32", "drivers", "etc"] {
+                etc = directory(&etc, component)?;
+            }
+        } else {
+            if exists(&etc, "WinSxS")? {
+                require(
+                    !exists(&directory(&etc, "WinSxS")?, "pending.xml")?,
+                    "Aggiornamento in sospeso. Registro protetto.",
+                )?;
+            }
+            etc = directory(&directory(&etc, "System32")?, "config")?;
+            let peer = if kind == Kind::Spooler {
+                Kind::Search
+            } else {
+                Kind::Spooler
+            };
+            require(
+                !matches!(journal_phase(&etc, peer)?, Some(b'A' | b'U')),
+                "Un altro servizio ha un intervento interrotto. Ripristinalo per primo.",
+            )?;
+            for log in ["SYSTEM.LOG", "SYSTEM.LOG1", "SYSTEM.LOG2"] {
+                if exists(&etc, log)? {
+                    require(
+                        info(&regular(&etc, log, OFlags::RDONLY)?)?.len() == 0,
+                        "Log del registro presenti. Usa il ripristino di Windows.",
+                    )?;
+                }
+            }
         }
         #[cfg(not(any(test, feature = "rescue-windows-offline-lab")))]
         let flags = {
@@ -244,11 +387,11 @@ impl Target {
         };
         #[cfg(any(test, feature = "rescue-windows-offline-lab"))]
         let flags = if write { OFlags::RDWR } else { OFlags::RDONLY };
-        let file = regular(&etc, "hosts", flags)?;
+        let file = regular(&etc, kind.file(), flags)?;
         #[cfg(any(test, feature = "rescue-windows-offline-lab"))]
         if write {
             fs::flock(&file, fs::FlockOperation::NonBlockingLockExclusive)
-                .map_err(|_| "Impossibile bloccare hosts. Nessuna modifica.")?;
+                .map_err(|_| "Impossibile bloccare il file. Nessuna modifica.")?;
         }
         let id = format!(
             "{}:{}:{}",
@@ -256,16 +399,22 @@ impl Target {
             info(&etc)?.ino(),
             info(&file)?.ino()
         );
-        Ok(Self { etc, file, id })
+        Ok(Self {
+            kind,
+            etc,
+            file,
+            id,
+        })
     }
 
     fn current(&self) -> Result<Vec<u8>> {
-        check(&self.etc, "hosts", &self.file)?;
-        read(&self.file, LIMIT)
+        check(&self.etc, self.kind.file(), &self.file)?;
+        read(&self.file, self.kind.limit())
     }
 }
 
 struct State {
+    kind: Kind,
     original: Vec<u8>,
     changes: Vec<Edit>,
     count: usize,
@@ -294,14 +443,15 @@ fn phase(history: &[u8]) -> Result<u8> {
 
 impl State {
     fn load(t: &Target) -> Result<Self> {
+        let kind = t.kind;
         let now = t.current()?;
-        let store = if exists(&t.etc, DIR)? {
-            Some(directory(&t.etc, DIR)?)
+        let store = if exists(&t.etc, kind.dir())? {
+            Some(directory(&t.etc, kind.dir())?)
         } else {
             None
         };
         let (original, journal, ready) = if let Some(ref dir) = store {
-            let original = data(dir, BACKUP, LIMIT)?;
+            let original = data(dir, kind.backup(), kind.limit())?;
             let ready = exists(dir, SEAL)?;
             let journal = if exists(dir, LOG)? {
                 require(ready, STALE)?;
@@ -313,29 +463,56 @@ impl State {
         } else {
             (now.clone(), Vec::new(), false)
         };
-        let changes = edits(&original)?;
+        let changes = if kind == Kind::Hosts {
+            edits(&original)?
+        } else {
+            let (offset, start) = super::service_hive::inspect(&original, kind.service()?)
+                .ok_or("Configurazione SYSTEM non riconosciuta. Intervento bloccato.")?;
+            require(
+                original.get(offset..offset + 4) == Some(&start.to_le_bytes()[..]),
+                STALE,
+            )?;
+            match start {
+                4 => vec![Edit { offset, line: 0 }],
+                2 => Vec::new(),
+                _ => return Err(STALE.into()),
+            }
+        };
         let mut after = original.clone();
         let mut count = 0;
         for edit in &changes {
-            after[edit.offset] = b'#';
-            if now.get(edit.offset) == Some(&b'#') {
+            after[edit.offset] = kind.byte();
+            if now.get(edit.offset) == Some(&kind.byte()) {
                 count += 1;
             }
         }
-        let manifest = format!(
-            "KernAid.windows.hosts.wu.v1\nfile={}\nbytes={}\nbefore={}\nafter={}\nlines={}\n",
-            t.id,
-            original.len(),
-            hash(&original),
-            hash(&after),
-            changes.len(),
-        );
+        let manifest = if kind == Kind::Hosts {
+            format!(
+                "KernAid.windows.hosts.wu.v1\nfile={}\nbytes={}\nbefore={}\nafter={}\nlines={}\n",
+                t.id,
+                original.len(),
+                hash(&original),
+                hash(&after),
+                changes.len(),
+            )
+        } else {
+            format!(
+                "KernAid.windows.service.v1\nfile={}\nbytes={}\nbefore={}\nafter={}\nservice={}\nstart_offset={}\n",
+                t.id,
+                original.len(),
+                hash(&original),
+                hash(&after),
+                kind.service()?,
+                changes.first().map_or(0, |e| e.offset)
+            )
+        };
         if let Some(ref dir) = store {
             if ready {
                 require(data(dir, SEAL, 1024)? == manifest.as_bytes(), STALE)?;
             }
         }
         let state = Self {
+            kind,
             original,
             changes,
             count,
@@ -344,6 +521,13 @@ impl State {
             ready,
         };
         require(now == state.at(count), STALE)?;
+        if kind != Kind::Hosts && count == 1 {
+            require(
+                super::service_hive::inspect(&now, kind.service()?)
+                    == Some((state.changes[0].offset, 2)),
+                STALE,
+            )?;
+        }
         match phase(&state.journal)? {
             b'R' => require(count == 0, STALE)?,
             b'V' => require(count > 0 && count == state.changes.len(), STALE)?,
@@ -355,7 +539,7 @@ impl State {
     fn at(&self, count: usize) -> Vec<u8> {
         let mut bytes = self.original.clone();
         for edit in self.changes.iter().take(count) {
-            bytes[edit.offset] = b'#';
+            bytes[edit.offset] = self.kind.byte();
         }
         bytes
     }
@@ -367,8 +551,14 @@ impl State {
             undo: None,
         };
         if self.changes.is_empty() {
-            plan.lines
-                .push("Nessun blocco locale noto di Windows Update in hosts.".into());
+            plan.lines.push(
+                if self.kind == Kind::Hosts {
+                    "Nessun blocco locale noto di Windows Update in hosts."
+                } else {
+                    self.kind.status(false)
+                }
+                .into(),
+            );
             return Ok(plan);
         }
         let last = phase(&self.journal)?;
@@ -384,11 +574,40 @@ impl State {
             plan.undo = Some(hash(format!("undo:{nonce}").as_bytes()));
         } else {
             if self.journal.len() > MAX_PHASES - 4 {
+                if self.kind != Kind::Hosts {
+                    plan.lines.push(self.kind.status(true).into());
+                }
                 plan.lines
                     .push("Registro operazioni pieno. Conserva il backup.".into());
                 return Ok(plan);
             }
             plan.apply = Some(hash(format!("apply:{nonce}").as_bytes()));
+        }
+        if self.kind != Kind::Hosts {
+            plan.lines = vec![
+                self.kind.status(self.count == 0).into(),
+                format!("SYSTEM · Services/{}/Start · DWORD", self.kind.service()?),
+                match last {
+                    b'V' => "Ripristino del backup · da automatico (2) a disabilitato (4).",
+                    b'A' | b'U' => "Operazione interrotta. Ripristina lo stato iniziale (4).",
+                    _ => "Da disabilitato (4) ad automatico (2). Un solo byte.",
+                }
+                .into(),
+                "Verifica che il servizio non sia disabilitato per scelta aziendale.".into(),
+                "Solo copia di laboratorio, Windows spento e registro integro.".into(),
+                format!(
+                    "Backup locale in System32/config/{}/SYSTEM.before.",
+                    self.kind.dir()
+                ),
+                "Rilettura integrale. Per annullare usa U prima di avviare Windows.".into(),
+                if undo {
+                    "Il ripristino riporta il servizio allo stato disabilitato."
+                } else {
+                    self.kind.test()
+                }
+                .into(),
+            ];
+            return Ok(plan);
         }
         plan.lines = vec![
             match last {
@@ -426,8 +645,35 @@ impl State {
     }
 }
 
+pub(super) fn inspect_kind(root: &Path, identity: &str, kind: Kind) -> Result<Plan> {
+    let mut plan = State::load(&Target::open(root, identity, false, kind)?)?.plan()?;
+    if plan.apply.is_some() && service_binary(root, kind).is_err() {
+        plan.apply = None;
+        plan.lines.truncate(1);
+        plan.lines.push(
+            "Eseguibile del servizio assente o diverso dal riferimento. Avvio bloccato.".into(),
+        );
+    }
+    Ok(plan)
+}
+
+#[cfg(any(test, feature = "rescue-windows-offline-lab"))]
+pub(super) fn reopened(root: &Path, identity: &str, kind: Kind, undo: bool) -> Result<Plan> {
+    let state = State::load(&Target::open(root, identity, false, kind)?)?;
+    require(
+        state.ready
+            && !state.changes.is_empty()
+            && state.journal.last() == Some(if undo { &b'R' } else { &b'V' }),
+        STALE,
+    )?;
+    if !undo {
+        service_binary(root, kind)?;
+    }
+    state.plan()
+}
+
 pub(super) fn inspect(root: &Path, identity: &str) -> Result<Plan> {
-    State::load(&Target::open(root, identity, false)?)?.plan()
+    inspect_kind(root, identity, Kind::Hosts)
 }
 
 #[cfg(any(test, feature = "rescue-windows-offline-lab"))]
@@ -444,20 +690,45 @@ struct Transaction<'a> {
 
 #[cfg(any(test, feature = "rescue-windows-offline-lab"))]
 impl<'a> Transaction<'a> {
+    #[cfg(test)]
     fn begin(root: &'a Path, identity: &'a str, token: &str, undo: bool) -> Result<Self> {
-        let target = Target::open(root, identity, true)?;
+        Self::begin_kind(root, identity, token, undo, Kind::Hosts)
+    }
+    fn begin_kind(
+        root: &'a Path,
+        identity: &'a str,
+        token: &str,
+        undo: bool,
+        kind: Kind,
+    ) -> Result<Self> {
+        let target = Target::open(root, identity, true, kind)?;
         let mut state = State::load(&target)?;
         let plan = state.plan()?;
         let approved = if undo { plan.undo } else { plan.apply };
         require(approved.as_deref() == Some(token), STALE)?;
-        if !exists(&target.etc, DIR)? {
-            require(!undo && !state.ready, STALE)?;
-            fs::mkdirat(&target.etc, DIR, Mode::RUSR | Mode::WUSR | Mode::XUSR).map_err(|_| IO)?;
-            durable(&target.etc)?;
-            create(&directory(&target.etc, DIR)?, BACKUP, &state.original)?;
+        if !undo {
+            service_binary(root, kind)?;
         }
-        let store = directory(&target.etc, DIR)?;
-        require(data(&store, BACKUP, LIMIT)? == state.original, STALE)?;
+        if !exists(&target.etc, kind.dir())? {
+            require(!undo && !state.ready, STALE)?;
+            fs::mkdirat(
+                &target.etc,
+                kind.dir(),
+                Mode::RUSR | Mode::WUSR | Mode::XUSR,
+            )
+            .map_err(|_| IO)?;
+            durable(&target.etc)?;
+            create(
+                &directory(&target.etc, kind.dir())?,
+                kind.backup(),
+                &state.original,
+            )?;
+        }
+        let store = directory(&target.etc, kind.dir())?;
+        require(
+            data(&store, kind.backup(), kind.limit())? == state.original,
+            STALE,
+        )?;
         if !state.ready {
             create(&store, SEAL, state.manifest.as_bytes())?;
             state.ready = true;
@@ -486,21 +757,23 @@ impl<'a> Transaction<'a> {
     }
 
     fn verify(&self) -> Result<()> {
-        let fresh = Target::open(self.root, self.identity, false)?;
+        let fresh = Target::open(self.root, self.identity, false, self.target.kind)?;
         require(
             fresh.id == self.target.id
                 && info(&fresh.file)?.dev() == info(&self.target.file)?.dev(),
             STALE,
         )?;
-        let dir = directory(&fresh.etc, DIR)?;
+        let dir = directory(&fresh.etc, self.target.kind.dir())?;
         require(info(&dir)?.ino() == info(&self.store)?.ino(), STALE)?;
         check(&dir, LOG, &self.log)?;
-        let current = State::load(&fresh)?;
+        // Compare with the exact bytes approved at begin_kind. Never
+        // reinterpret a changed hive, journal, backup or manifest as a new plan.
+        let kind = self.target.kind;
         require(
-            current.ready
-                && current.manifest == self.state.manifest
-                && current.journal == self.state.journal
-                && current.count == self.state.count,
+            data(&dir, SEAL, 1024)? == self.state.manifest.as_bytes()
+                && data(&dir, LOG, MAX_PHASES)? == self.state.journal
+                && data(&dir, kind.backup(), kind.limit())? == self.state.original
+                && fresh.current()? == self.state.at(self.state.count),
             STALE,
         )
     }
@@ -524,10 +797,13 @@ impl<'a> Transaction<'a> {
         while self.state.count != destination {
             self.verify()?;
             let old = self.state.count;
+            if old < destination {
+                service_binary(self.root, self.target.kind)?;
+            }
             let next = if old > destination { old - 1 } else { old + 1 };
             let offset = self.state.changes[old.min(next)].offset;
             let value = if next > old {
-                b'#'
+                self.target.kind.byte()
             } else {
                 self.state.original[offset]
             };
@@ -574,7 +850,7 @@ impl<'a> Transaction<'a> {
         if undo {
             plan.lines = vec![
                 "Ripristino completato e verificato byte per byte.".into(),
-                "Le regole originali di hosts sono di nuovo attive.".into(),
+                "Configurazione originale ripristinata.".into(),
                 "Backup e registro conservati. Ripeti la diagnosi.".into(),
             ];
             plan.apply = None;
@@ -584,6 +860,17 @@ impl<'a> Transaction<'a> {
 }
 
 #[cfg(any(test, feature = "rescue-windows-offline-lab"))]
+pub(super) fn change_kind(
+    root: &Path,
+    identity: &str,
+    token: &str,
+    undo: bool,
+    kind: Kind,
+) -> Result<Plan> {
+    Transaction::begin_kind(root, identity, token, undo, kind)?.finish(undo)
+}
+
+#[cfg(test)]
 pub(super) fn change(root: &Path, identity: &str, token: &str, undo: bool) -> Result<Plan> {
     Transaction::begin(root, identity, token, undo)?.finish(undo)
 }
@@ -605,6 +892,71 @@ mod tests {
         disk::write(path.join("hosts"), BEFORE).map_err(|_| IO)?;
         let token = inspect(temp.path(), ID)?.apply.ok_or(STALE)?;
         Ok((temp, path, token))
+    }
+
+    #[test]
+    fn interrupted_hive_blocks_the_other_service_until_reconciled() -> Result<()> {
+        let (temp, _, _) = setup()?;
+        let root = temp.path();
+        let config = root.join("Windows/System32/config");
+        disk::create_dir(&config).map_err(|_| IO)?;
+        disk::write(config.join("SYSTEM"), b"regf").map_err(|_| IO)?;
+        assert!(pending_service(root)?.is_none());
+        for (one, other) in [(Kind::Spooler, Kind::Search), (Kind::Search, Kind::Spooler)] {
+            let store = config.join(one.dir());
+            disk::create_dir(&store).map_err(|_| IO)?;
+            assert!(pending_service(root).is_err());
+            assert!(Target::open(root, ID, false, other).is_err());
+            disk::write(store.join(SEAL), b"seal").map_err(|_| IO)?;
+            disk::write(store.join(one.backup()), b"regf").map_err(|_| IO)?;
+            for h in ["A", "AU", "AVU", "AVUR", "AV", "VA"] {
+                disk::write(store.join(LOG), h).map_err(|_| IO)?;
+                if h == "VA" {
+                    assert!(pending_service(root).is_err());
+                } else {
+                    let pending = h.ends_with(['A', 'U']);
+                    assert!(pending_service(root)? == pending.then_some(one));
+                }
+                assert_eq!(
+                    Target::open(root, ID, false, other).is_ok(),
+                    matches!(h, "AV" | "AVUR")
+                );
+            }
+            disk::write(store.join(LOG), "AVUR").map_err(|_| IO)?;
+            assert!(service_binary(root, one).is_err());
+            assert!(reopened(root, ID, one, true).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn service_operations_refuse_stale_logs_pending_updates_and_unknown_hives() -> Result<()> {
+        let (temp, _, host_token) = setup()?;
+        let root = temp.path();
+        let config = root.join("Windows/System32/config");
+        let sxs = root.join("Windows/WinSxS");
+        disk::create_dir(&config).map_err(|_| IO)?;
+        disk::create_dir(&sxs).map_err(|_| IO)?;
+        disk::write(config.join("SYSTEM"), b"regf").map_err(|_| IO)?;
+        for kind in [Kind::Spooler, Kind::Search] {
+            assert!(Target::open(root, ID, false, kind).is_ok());
+            assert!(inspect_kind(root, ID, kind).is_err());
+            assert!(change_kind(root, ID, &host_token, false, kind).is_err());
+            for path in [
+                sxs.join("pending.xml"),
+                config.join("SYSTEM.LOG"),
+                config.join("SYSTEM.LOG1"),
+                config.join("SYSTEM.LOG2"),
+            ] {
+                disk::write(&path, b"pending").map_err(|_| IO)?;
+                assert!(Target::open(root, ID, false, kind).is_err());
+                disk::remove_file(path).map_err(|_| IO)?;
+            }
+            assert!(!config.join(kind.dir()).exists());
+        }
+        assert_eq!(disk::read(config.join("SYSTEM")).map_err(|_| IO)?, b"regf");
+        assert_eq!(inspect(root, ID)?.apply, Some(host_token));
+        Ok(())
     }
 
     #[test]

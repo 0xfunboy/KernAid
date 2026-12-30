@@ -1,16 +1,14 @@
 #requires -Version 7.2
 [CmdletBinding()]
-param([switch]$P61Regression)
+param()
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 
 # This test only exercises Sandbox. It never invokes a scanner or updater.
 # Keep rejected workspaces as evidence, including the synthetic links.
-$road='D:\ailab\TestData\KernAid-0.2.0\Roadmap'
-$lab="$road\AV63"
+$lab='D:\ailab\KernAid-USB-RC8-P91\tmp'
 $work="$lab\Refresh-$([guid]::NewGuid().ToString('N'))"
-$src=if($P61Regression){"$road\KernAid-Signing\P61-S1\apps\portable-windows"}
-    else{[IO.Path]::GetFullPath("$PSScriptRoot\..\..\apps\portable-windows")}
+$src=[IO.Path]::GetFullPath("$PSScriptRoot\..\..\apps\portable-windows")
 function Assert-PlainDirectory([string]$Path) {
     $item=Get-Item -LiteralPath $Path -Force
     while($item){
@@ -33,10 +31,8 @@ function New-PrivateFolder([string]$Path) {
         throw 'Expected an empty private folder.'
     }
 }
-Assert-PlainDirectory $road
 Assert-PlainDirectory $src
 if([IO.DriveInfo]::new('D:\').DriveFormat -ne 'NTFS'){throw 'NTFS required.'}
-if(!(Test-Path -LiteralPath $lab)){New-PrivateFolder $lab}
 Assert-PlainDirectory $lab
 New-PrivateFolder $work
 $scratch="$work\Scratch"
@@ -75,7 +71,7 @@ namespace KernAid.Portable
                 string work=Path.GetDirectoryName(typeof(ClamScanner).Assembly.Location);
                 string scratch=Path.Combine(work,"Scratch");
                 Require(args.Length==1 && (args[0]=="Restart" || args[0]=="Dispose") &&
-                    Regex.IsMatch(work,@"\AD:\\ailab\\TestData\\KernAid-0\.2\.0\\Roadmap\\AV63\\Refresh-[0-9a-f]{32}\z") &&
+                    Regex.IsMatch(work,@"\AD:\\ailab\\KernAid-USB-RC8-P91\\tmp\\Refresh-[0-9a-f]{32}\z") &&
                     Path.GetTempPath().TrimEnd('\\')==scratch);
                 using(var user=WindowsIdentity.GetCurrent())
                     Require(!new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator));
@@ -165,10 +161,9 @@ namespace KernAid.Portable
             $result=$process.StandardOutput.ReadToEnd().Trim()
             $after=(Get-FileHash -LiteralPath $sentinel).Hash
             if($before -cne $after){throw 'External marker changed.'}
-            $refused=$P61Regression -or $Name -ne 'Valid'
+            $refused=$Name -ne 'Valid'
             if($refused){
                 if($result -cnotmatch '\Arefused [A-Za-z]+ [A-F0-9]{8}\z'){throw "Expected refusal for $Name $Action."}
-                if($P61Regression -and $result -cne 'refused IOException 80070091'){throw 'Unexpected baseline failure.'}
                 if($Name -eq 'Junction'){
                     $junction=Get-Item -LiteralPath $tmp -Force
                     if($junction.LinkType -ne 'Junction' -or $junction.LinkTarget -cne $outside){throw 'Junction changed.'}
@@ -191,21 +186,18 @@ namespace KernAid.Portable
     }
     $results=@(
         Invoke-WorkspaceCase Valid Restart
-        if(!$P61Regression){
-            Invoke-WorkspaceCase Valid Dispose
-            foreach($name in 'Junction','Hardlink','Nested'){
-                Invoke-WorkspaceCase $name Restart
-                Invoke-WorkspaceCase $name Dispose
-            }
+        Invoke-WorkspaceCase Valid Dispose
+        foreach($name in 'Junction','Hardlink','Nested'){
+            Invoke-WorkspaceCase $name Restart
+            Invoke-WorkspaceCase $name Dispose
         }
     )
-    $preserved=if($P61Regression){1}else{6}
+    $preserved=6
     if(@(Get-ChildItem -LiteralPath $scratch -Force).Count -ne $preserved){throw 'Unexpected workspace residue.'}
     if(($hashes.Hash -join ',') -cne ((Get-FileHash -LiteralPath $files).Hash -join ',')){throw 'Source changed during test.'}
     $out="$work\Results.json"
     [ordered]@{
         utc=[DateTime]::UtcNow.ToString('o')
-        baselineP61=[bool]$P61Regression
         cases=$results
         intentionallyRetained=$preserved
         sources=@($hashes | ForEach-Object {[ordered]@{name=[IO.Path]::GetFileName($_.Path);sha256=$_.Hash}})

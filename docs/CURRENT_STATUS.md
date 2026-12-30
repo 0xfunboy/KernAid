@@ -1,10 +1,18 @@
 # Stato di KernAid
 
-**30 dicembre 2026 · Rescue RC8 B3 e Windows P91 · x64 · collaudo privato**
+**30 dicembre 2026 · Rescue RC9 C3 e Windows P91 · x64 · collaudo privato**
 
-Il [verbale RC8](RESCUE_AI_RC8.md) identifica le immagini e le impronte di ciascuna edizione. Il [percorso Windows P91](KERNAID_USB_P91.md) documenta il programma portatile firmato, la gestione dei componenti e i limiti delle prove. L’eseguibile è alla versione `0.3.0.91`. La firma BISP&D S.R.L. riguarda Windows e non certifica l’immagine USB.
+Il [verbale RC9](RESCUE_AI_RC9.md) identifica le immagini e le impronte di ciascuna edizione. Il [percorso Windows P91](KERNAID_USB_P91.md) documenta il programma portatile firmato, la gestione dei componenti e i limiti delle prove. L’eseguibile è alla versione `0.3.0.91`. La firma BISP&D S.R.L. riguarda Windows e non certifica l’immagine USB.
 
-## Cosa è stato verificato
+## Prove sulla nuova immagine RC9 C3
+
+- Due servizi disabilitati sullo stesso volume NTFS di prova con registro e file di Windows 11. Da chat Rescue, due consulti GemRouter, riparazioni separate, verifica indipendente con Offreg e due annullamenti. Il file SYSTEM finale è identico alla copia guasta iniziale.
+- Con un annullamento interrotto simulato il primo avvio blocca l’altro servizio. Il secondo completa il recupero. Nessuna scrittura con una richiesta ambigua, l’eseguibile di stampa danneggiato o l’edizione senza chiave.
+- Ripetuti il controllo del blocco locale di Windows Update con ripristino del file `hosts`, le scansioni ClamAV e il rifiuto di scrittura EFI senza chiave. Entrambi gli eseguibili P91 corrispondono ai file firmati. Superati 93 test Rust in macchina virtuale.
+
+Il volume ridotto non avvia Windows. Per verificare stampa e indicizzazione a sistema avviato occorre una copia Windows di laboratorio ripristinabile, con licenza valida e NTFS accessibile. L’installazione Hyper-V precedente ha BitLocker attivo e la valutazione è scaduta. Restano da qualificare altre revisioni dei binari e la gestione dei log di registro non vuoti.
+
+## Prove precedenti su [RC8 B3](RESCUE_AI_RC8.md) e Windows P91
 
 | Ambiente | Prova | Limite |
 | --- | --- | --- |

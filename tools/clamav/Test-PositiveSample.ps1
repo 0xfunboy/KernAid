@@ -5,15 +5,18 @@ $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 # Only a new private fixture in the ClamAV packaging lab. No application,
 # updater, network, production definitions, user files or external samples.
-$lab='D:\ailab\TestData\KernAid-0.2.0\Roadmap\AV57'
-$dir=Get-Item -LiteralPath "$lab\Antivirus\Engine"
-while($null -ne $dir){
-    if(!($dir.Attributes -band [IO.FileAttributes]::Directory) -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)){
-        throw 'Expected an isolated lab with no directory links'
-    }
-    $dir=$dir.Parent
-}
+$lab='D:\ailab\KernAid-USB-RC8-P91\tmp'
+$engine='D:\ailab\KernAid-Windows-P91\Antivirus\Engine'
 $src=(Get-Item -LiteralPath "$PSScriptRoot\..\..\apps\portable-windows").FullName
+foreach($path in $lab,$engine,$src){
+    $dir=Get-Item -LiteralPath $path
+    while($null -ne $dir){
+        if(!($dir.Attributes -band [IO.FileAttributes]::Directory) -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+            throw 'Expected an isolated lab with no directory links'
+        }
+        $dir=$dir.Parent
+    }
+}
 $work=Join-Path $lab ('Positive-'+[guid]::NewGuid().ToString('N'))
 if(Test-Path -LiteralPath $work){throw 'Use a fresh fixture directory'}
 $access=[Security.AccessControl.DirectorySecurity]::new()
@@ -61,7 +64,7 @@ namespace KernAid.Portable
     // Reuse the production pin checks, sandbox and verdict accounting verbatim.
     internal static partial class ClamScanner
     {
-        const string Lab=@"D:\ailab\TestData\KernAid-0.2.0\Roadmap\AV57";
+        const string Lab=@"D:\ailab\KernAid-USB-RC8-P91\tmp";
 
         static void CheckDocument(string dir,string root,bool positive)
         {
@@ -88,7 +91,10 @@ namespace KernAid.Portable
                 int alerts=0;
                 Require(AccountVerdict(result,path,detail,ref alerts));
                 Require(result.Scanned==1 && result.Detected==expected && result.Skipped==0 && alerts==expected);
-                Require(result.LocalFindings==(positive?path+Environment.NewLine:"") && !Counters(result,true).Contains(path));
+                string local=positive ? path+Environment.NewLine+"Firma ClamAV · "+
+                    detail.Substring(0,detail.Length-" FOUND".Length)+Environment.NewLine : "";
+                Require(result.LocalFindings==local && !Counters(result,true).Contains(path) &&
+                    !Counters(result,true).Contains("KernAid.Test.Harmless"));
                 string status=SweepStatus(result,true,false);
                 Require(status==(positive?"detected":"clean") && !result.Partial);
                 Console.WriteLine(Version+" "+raw.Code+" "+detail+" "+status);
@@ -108,7 +114,7 @@ namespace KernAid.Portable
                 Path.GetTempPath().TrimEnd('\\')==Path.Combine(root,"Scratch"));
             using(var identity=WindowsIdentity.GetCurrent())
                 Require(!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator));
-            string engine=Path.Combine(Lab,"Antivirus","Engine");
+            string engine=@"D:\ailab\KernAid-Windows-P91\Antivirus\Engine";
             using(var paths=new Paths())
             using(var sandbox=new Sandbox()){
                 paths.Retain(engine);

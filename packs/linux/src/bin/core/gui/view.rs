@@ -225,7 +225,7 @@ fn sidebar(c: &mut Canvas, app: &mut App, w: i32) {
         WHITE,
         "KernAid",
     );
-    c.text(left + 45, 51, 11, true, 0x93afc3, "RESCUE   /   RC8");
+    c.text(left + 45, 51, 11, true, 0x93afc3, "RESCUE   /   RC9");
     let muted = 0xabc0d0;
     c.rect(Rect(left, 84, w - 2 * left, 1), 0, 0x293f52);
     let page = match app.page {
@@ -1083,6 +1083,10 @@ fn document(c: &mut Canvas, app: &mut App, r: Rect) {
             Some(Task::BootPlan) if bcd => (Action::StartOffline(Task::BootPlan), "Piano BCD   T"),
             Some(Task::BootPlan) => (Action::StartOffline(Task::BootPlan), "Piano avvio   T"),
             Some(Task::Plan) => (Action::StartOffline(Task::Plan), "Piano hosts   P"),
+            Some(Task::ServicePlan) => {
+                (Action::StartOffline(Task::ServicePlan), "Piano stampa   P")
+            }
+            Some(Task::SearchPlan) => (Action::StartOffline(Task::SearchPlan), "Piano ricerca   P"),
             _ => (Action::Open(Page::Assistant), "Nuova domanda"),
         };
         button(c, app, Rect(x + w - 166, top, 144, 40), action, text, true);

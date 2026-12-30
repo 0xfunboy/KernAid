@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="it">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KernAid RC9 · Guida del banco</title>
+<style>
+:root{color-scheme:light dark;--paper:#f0f5f8;--ink:#112b40;--accent:#006f66;--card:#fff;--line:#c8d8df;--warn:#923600}
+@media(prefers-color-scheme:dark){:root{--paper:#0e1a24;--ink:#eef6fa;--accent:#70e1d3;--card:#172837;--line:#365066;--warn:#ffbe87}}
+*{box-sizing:border-box}body{max-width:980px;margin:auto;padding:2rem 5%;font:17px/1.53 system-ui,sans-serif;background:var(--paper);color:var(--ink)}header{display:flex;align-items:center;gap:.8em;border-bottom:1px solid var(--line);padding-bottom:1em}svg{width:44px;background:#67e1d1;border-radius:12px;padding:5px}header b{font-size:1.55em}header small{margin-left:auto;text-align:right}h1{font-size:clamp(2rem,4vw,2.7rem);line-height:1.13;margin-bottom:.3em}h2{font-size:1.25rem;margin:0 0 .45rem}h2,a,kbd{color:var(--accent)}p{margin:.5rem 0}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:1em;margin:1.5em 0}section{border:1px solid var(--line);padding:1.25rem;background:var(--card);border-radius:14px;margin-bottom:1em}main section{margin:0}kbd{font-size:.92em;font-weight:700;border:1px solid var(--line);padding:.1em .3em;border-radius:5px}ol{padding-left:1.25em}li{margin:.5em 0}strong{color:var(--warn)}footer{font-size:.9em}code{overflow-wrap:anywhere}
+</style>
+<header><svg viewBox="0 0 34 34" aria-hidden="true"><path d="M1 17h7l5-12 8 24 4-12h8" stroke="#102b40" stroke-width="3" stroke-linejoin="round" fill="none"/></svg><b>KernAid</b><small>Rescue RC9 C3 · Windows P91<br>Banco di prova · x64</small></header>
+<h1>Una chiavetta, due modi di lavorare</h1>
+<p>Usa un PC di prova ripristinabile. Conserva una copia del disco su un altro supporto. Tieni la chiave BitLocker fuori dalla chat.</p>
+<main>
+<section><h2>Windows si avvia</h2><p>Apri <b>KernAid.exe</b> dalla chiavetta come utente normale. Occorre .NET Framework 4.8. Descrivi il sintomo e scegli la modalità di lavoro. Controlla la privacy prima di inviare dati.</p></section>
+<section><h2>Windows non si avvia</h2><p>Avvia il PC dalla chiavetta. In Rescue premi <kbd>F3</kbd> e descrivi il problema. Seleziona il volume corretto. Per un problema di avvio esamina la partizione EFI. Per i servizi scegli il volume NTFS di Windows.</p></section>
+</main>
+<section><h2>Preparazione</h2>
+<p>Controlla <a href="SHA256SUMS.txt">l’impronta dell’immagine</a> scelta. Scrivi il file <code>.img</code> con Rufus in modalità DD se proposta. <strong>La scrittura cancella la chiavetta selezionata.</strong> L’immagine contiene già l’app e gli strumenti.</p>
+<p><b>Senza-chiave</b> consente la diagnosi in Rescue. <b>Laboratorio-PRIVATO</b> contiene una chiave GemRouter riutilizzabile e abilita gli interventi sperimentali. Custodisci questa edizione in laboratorio.</p></section>
+<section><h2>Novità · Stampa e ricerca disabilitate</h2>
+<ol><li>Con Windows spento, sulla copia di laboratorio scrivi <b>«Ripara servizio di stampa»</b> oppure <b>«Ripara servizio di ricerca»</b>. Indica un singolo servizio.</li>
+<li>Seleziona NTFS e leggi la misura locale. <kbd>G</kbd> prepara un consulto GemRouter facoltativo. Controlla l’anteprima. Per la prova di laboratorio scollega la rete dopo la risposta.</li>
+<li>Premi <kbd>P</kbd> per il piano. Verifica volume, servizio, backup ed eventuali criteri aziendali. <kbd>Esc</kbd> annulla. <kbd>S</kbd> conferma solo quel piano. Se il file o il registro differiscono dal riferimento, interrompi la prova.</li>
+<li>Per tornare indietro <b>prima di avviare Windows</b>, scrivi «Annulla riparazione servizio di stampa» o «Annulla riparazione servizio di ricerca», scegli il volume e usa <kbd>U</kbd> e <kbd>S</kbd>. Annulla prima l’ultimo intervento. Il backup riporta anche il guasto iniziale.</li></ol>
+<p><strong>Il controllo offline misura solo la configurazione.</strong> Se mantieni la riparazione, avvia Windows e stampa una pagina oppure cerca un file già indicizzato. Un sistema avviato può cambiare il registro e impedire l’annullamento offline.</p></section>
+<section><h2>Avvio, aggiornamenti e antivirus</h2>
+<p>Per «Windows non parte, controlla il BCD» seleziona la EFI corretta. <kbd>T</kbd> mostra il piano e <kbd>B</kbd> il ripristino. Per «Ripara Windows Update» il piano su NTFS riguarda soltanto blocchi locali riconosciuti nel file hosts. La scansione ClamAV in Rescue è in sola lettura.</p>
+<p>Se il disco è cifrato, ambiguo o danneggiato, conserva l’originale. Il ripristino sulla stessa unità non protegge da un guasto fisico.</p></section>
+<footer>Consulta il <a href="COLLAUDO-RC9.md">verbale di laboratorio</a> per requisiti, edizioni e limiti. Windows P91 è firmato da BISP&amp;D S.R.L. La firma riguarda l’eseguibile.</footer></html>

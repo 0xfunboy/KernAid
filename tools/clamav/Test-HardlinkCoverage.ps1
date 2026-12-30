@@ -1,16 +1,14 @@
 #requires -Version 7.2
 [CmdletBinding()]
-param([switch]$BaselineOnly)
+param()
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 
-# Both builds use the same physical fixtures and a temporary copy of the
-# same signed definitions. Neither command accepts a scan path or an update.
-$road='D:\ailab\TestData\KernAid-0.2.0\Roadmap'
-$lab="$road\AV61"
-$seed='D:\ailab\KernAid-Windows-P59\Antivirus'
-$original="$road\KernAid-Signing\P59-S1\apps\portable-windows"
-$candidate=[IO.Path]::GetFullPath("$PSScriptRoot\..\..\apps\portable-windows")
+# Current sources and a private copy of the pinned P91 seed. No scan path
+# or update is accepted from the command line.
+$lab='D:\ailab\KernAid-USB-RC8-P91\tmp'
+$seed='D:\ailab\KernAid-Windows-P91\Antivirus'
+$src=[IO.Path]::GetFullPath("$PSScriptRoot\..\..\apps\portable-windows")
 $work=Join-Path $lab ('Links-'+[guid]::NewGuid().ToString('N'))
 
 function Assert-PlainDirectory([string]$Path) {
@@ -35,10 +33,8 @@ function New-PrivateFolder([string]$Path) {
         throw 'Expected an empty private folder.'
     }
 }
-foreach($dir in $road,$original,$candidate,$seed){Assert-PlainDirectory $dir}
+foreach($dir in $lab,$src,$seed){Assert-PlainDirectory $dir}
 if([IO.DriveInfo]::new('D:\').DriveFormat -ne 'NTFS'){throw 'NTFS required.'}
-if(!(Test-Path -LiteralPath $lab)){New-PrivateFolder $lab}
-Assert-PlainDirectory $lab
 New-PrivateFolder $work
 $scratch="$work\Scratch"
 $bundle="$work\Antivirus"
@@ -112,7 +108,8 @@ internal sealed class Probe
     static int Main(string[] args)
     {
         string work=AppDomain.CurrentDomain.BaseDirectory;
-        if(args.Length!=1 || !work.StartsWith(@"D:\ailab\TestData\KernAid-0.2.0\Roadmap\AV61\Links-",StringComparison.Ordinal) ||
+        if(args.Length!=1 || !System.Text.RegularExpressions.Regex.IsMatch(work,@"\AD:\\ailab\\KernAid-USB-RC8-P91\\tmp\\Links-[0-9a-f]{32}\\\z") ||
+           Path.GetTempPath().TrimEnd('\\')!=Path.Combine(work,"Scratch") ||
            Array.IndexOf(new[]{"Pair","Unicode","Ext","Twins","Sensitive","Ancestor","Scope","Mixed","N16","N17","Batch","Single"},args[0])<0)
             return 2;
         string selected=Path.Combine(work,"Data",args[0]=="Single"?@"Pair\A.txt":args[0]);
@@ -120,14 +117,9 @@ internal sealed class Probe
         var r=args[0]=="Single" ? ClamScanner.Scan(selected,false,CancellationToken.None) :
             ClamScanner.ScanFolder(selected,false,CancellationToken.None,s=>{if(s.Contains(work))leaked=true;});
         if(leaked || r.Summary.Contains(work) || r.LocalFindings!="" || r.Updated)return 3;
-#if P63
         int linked=r.HardlinkScanned,duplicates=r.HardlinkDuplicates;
         int identities=r.HardlinkIdentities;
         bool limited=r.HardlinkIdentitiesLimited;
-#else
-        int linked=0,duplicates=0,identities=0;
-        bool limited=false;
-#endif
         Console.WriteLine(new JavaScriptSerializer().Serialize(new {
             Case=args[0],r.Status,r.Scanned,r.Skipped,r.Empty,r.Detected,r.Partial,r.DailyVersion,r.ElapsedSeconds,
             HardlinkScanned=linked,HardlinkDuplicates=duplicates,HardlinkIdentities=identities,
@@ -156,13 +148,12 @@ internal sealed class Probe
         @{Case='Single';Names=1;Allowed=0}
     )
     $csc="$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-    $builds=if($BaselineOnly){'P59'}else{'P63','P59'}
-    foreach($build in $builds){
-        $src=if($build -eq 'P59'){$original}else{$candidate}
+    $build='Current'
+    & {
         $files=@("$src\ClamScanner.cs","$src\ClamSweep.cs","$src\ClamPins.cs","$src\tests\ClamTests.cs",$probe)
         $hashes=@(Get-FileHash -LiteralPath $files)
         $exe="$work\$build.exe"
-        & $csc /nologo /define:KERNAID_DIAGNOSIS_ONLY /target:exe /platform:x64 /langversion:5 /codepage:65001 /warnaserror+ /r:System.Web.Extensions.dll "/define:$build" "/out:$exe" @files
+        & $csc /nologo /define:KERNAID_DIAGNOSIS_ONLY /target:exe /platform:x64 /langversion:5 /codepage:65001 /warnaserror+ /r:System.Web.Extensions.dll "/out:$exe" @files
         if($LASTEXITCODE){throw "Probe build failed for $build."}
         $results=@()
         $failures=@()
@@ -171,7 +162,7 @@ internal sealed class Probe
             $reply=@(& $exe $case)
             if($LASTEXITCODE -ne 0 -or $reply.Count -ne 1){throw "Invalid probe result for $build $case."}
             $r=$reply[0] | ConvertFrom-Json
-            $linked=if($build -eq 'P63'){$test.Allowed}else{0}
+            $linked=$test.Allowed
             $plain=[int]($case -eq 'Mixed')
             $excluded=$test.Names-$linked-$plain
             $status=if($case -eq 'Single'){'unavailable'}elseif($excluded){'incomplete'}else{'clean'}

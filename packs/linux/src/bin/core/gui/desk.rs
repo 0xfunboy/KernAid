@@ -15,6 +15,11 @@ pub(super) enum Intent {
     Diagnose,
     Repair,
     Restore,
+    Service,
+    RestoreService,
+    Search,
+    RestoreSearch,
+    ServicesOnly,
     Boot,
     RestoreBoot,
     Bcd,
@@ -31,6 +36,7 @@ impl Intent {
         let has = |word| words.contains(&word);
         let windows = has("windows") || has("win10") || has("win11");
         let update = words.windows(2).any(|p| p == ["windows", "update"]);
+        let windows_search = words.windows(2).any(|p| p == ["windows", "search"]);
         let bcd = crate::triage::mentions_bcd(&words);
         let startup = bcd
             || words.iter().any(|w| crate::triage::boot_code(w))
@@ -42,9 +48,136 @@ impl Intent {
                     || has("caricatore")
                     || has("efi")
                     || (!update
+                        && !windows_search
                         && (has("parte") || has("avvia") || has("avviarsi"))
                         && !has("programma"))));
         let hosts = has("hosts") || update;
+        let spooler = words.iter().any(|word| {
+            matches!(
+                *word,
+                "spooler"
+                    | "spoolsv"
+                    | "stampa"
+                    | "stampante"
+                    | "stampanti"
+                    | "stampare"
+                    | "stampo"
+                    | "printer"
+            )
+        });
+        let named = has("servizio") || has("servizi");
+        let update_lookup = (has("ricerca") || has("search"))
+            && words.iter().any(|w| {
+                w.starts_with("aggiornament")
+                    || matches!(*w, "update" | "updates" | "patch" | "driver")
+            });
+        let search = has("wsearch")
+            || update_lookup
+            || has("indicizzazione")
+            || has("search") && (windows || named || spooler)
+            || has("ricerca")
+                && (named || spooler || windows && !update || has("indice") || has("file"));
+        let service = named || spooler || search;
+        // The only new service transition is disabled -> automatic. An
+        // instruction to stop/delete/disable must never open the inverse plan.
+        // Keep symptom descriptions such as "si arresta" and "disabilitato".
+        let contrary_request = words.iter().enumerate().any(|(i, word)| {
+            let symptom = i > 0 && words[i - 1] == "si";
+            !symptom
+                && matches!(
+                    *word,
+                    "stop"
+                        | "stoppa"
+                        | "stoppare"
+                        | "arresta"
+                        | "arrestare"
+                        | "arresto"
+                        | "ferma"
+                        | "fermare"
+                        | "termina"
+                        | "terminare"
+                        | "sospendi"
+                        | "sospendere"
+                        | "disattivazione"
+                        | "disabilitazione"
+                        | "disattiva"
+                        | "disattivare"
+                        | "disabilita"
+                        | "disabilitare"
+                        | "spegni"
+                        | "spegnere"
+                        | "blocca"
+                        | "bloccare"
+                        | "rimuovi"
+                        | "rimuovere"
+                        | "elimina"
+                        | "eliminare"
+                        | "cancella"
+                        | "cancellare"
+                        | "disinstalla"
+                        | "disinstallare"
+                        | "lascia"
+                        | "mantieni"
+                        | "manuale"
+                        | "disable"
+                        | "remove"
+                        | "delete"
+                )
+        });
+        // A request naming another service, or more than one, can never
+        // select the first matching plan. Keep the entire workspace read-only.
+        let ambiguous_service = service
+            && (spooler == search
+                || update_lookup
+                || contrary_request
+                || has("servizi")
+                || has("anche")
+                || has("e")
+                || has("ed")
+                || has("o")
+                || has("oppure")
+                || has("evita")
+                || has("mai")
+                || has("nessuna")
+                || has("nessun")
+                || has("tranne")
+                || has("escluso")
+                || has("no")
+                || has("soltanto")
+                || has("eccetto")
+                || has("entrambi")
+                || has("dns")
+                || has("web")
+                || has("internet")
+                || has("rete")
+                || has("network")
+                || has("bluetooth")
+                || has("dispositivi")
+                || has("periferiche")
+                || has("browser")
+                || words.iter().enumerate().any(|(i, word)| {
+                    if *word != "servizio" {
+                        return false;
+                    }
+                    let name = words[i + 1..]
+                        .iter()
+                        .copied()
+                        .find(|w| !matches!(*w, "di" | "del" | "della" | "dello" | "windows"));
+                    !matches!(
+                        name,
+                        Some(
+                            "spooler"
+                                | "spoolsv"
+                                | "stampa"
+                                | "stampante"
+                                | "stampanti"
+                                | "wsearch"
+                                | "search"
+                                | "ricerca"
+                                | "indicizzazione"
+                        )
+                    )
+                }));
         let restore = has("rollback")
             || has("annulla")
             || has("ripristina") && (has("hosts") || has("backup") || has("avvio") && !bcd);
@@ -60,13 +193,40 @@ impl Intent {
         {
             return None;
         }
-        if (startup || hosts)
-            && (startup && hosts
+        if (startup || hosts || service)
+            && (ambiguous_service
+                || startup && hosts
+                || service && (startup || hosts)
                 || has("solo")
                 || has("senza")
                 || words.windows(2).any(|p| {
                     p[0] == "non"
                         && (p[1].starts_with("ripar")
+                            || service
+                                && matches!(
+                                    p[1],
+                                    "voglio"
+                                        | "devi"
+                                        | "fare"
+                                        | "eseguire"
+                                        | "serve"
+                                        | "provare"
+                                        | "intervenire"
+                                        | "effettuare"
+                                        | "lo"
+                                        | "la"
+                                        | "il"
+                                        | "quello"
+                                        | "quella"
+                                )
+                            || p[1].starts_with("annull")
+                            || p[1].starts_with("attiv")
+                            || p[1].starts_with("riattiv")
+                            || p[1].starts_with("avviare")
+                            || p[1].starts_with("aggiust")
+                            || p[1].starts_with("disabilit")
+                            || p[1].starts_with("ripristin")
+                            || p[1].starts_with("abilit")
                             || p[1].starts_with("modific")
                             || p[1].starts_with("ricostru")
                             || p[1].starts_with("riscriv")
@@ -74,7 +234,11 @@ impl Intent {
                             || p[1].starts_with("tocca"))
                 }))
         {
-            Some(Self::Diagnose)
+            Some(if service {
+                Self::ServicesOnly
+            } else {
+                Self::Diagnose
+            })
         } else if bcd {
             Some(if restore { Self::RestoreBcd } else { Self::Bcd })
         } else if startup {
@@ -85,6 +249,22 @@ impl Intent {
             })
         } else if hosts {
             Some(if restore { Self::Restore } else { Self::Repair })
+        } else if service {
+            if has("rollback")
+                || (has("annulla") && (repair || has("modifica")))
+                || (has("ripristina") && has("backup"))
+            {
+                Some(if search {
+                    Self::RestoreSearch
+                } else {
+                    Self::RestoreService
+                })
+            } else if has("annulla") {
+                // Cancelling a print job is not rolling back a service change.
+                Some(Self::ServicesOnly)
+            } else {
+                Some(if search { Self::Search } else { Self::Service })
+            }
         } else if [
             "antivirus",
             "virus",
@@ -110,6 +290,11 @@ impl Intent {
             Self::Antivirus => "Antivirus",
             Self::Diagnose => "Diagnosi",
             Self::Repair => "Controlla hosts",
+            Self::Service => "Verifica stampa",
+            Self::RestoreService => "Backup stampa",
+            Self::Search => "Verifica ricerca",
+            Self::RestoreSearch => "Backup ricerca",
+            Self::ServicesOnly => "Esamina servizi",
             Self::Boot => "Controlla avvio",
             Self::Bcd => "Controlla BCD",
             Self::Restore | Self::RestoreBoot | Self::RestoreBcd => "Recupero",
@@ -117,7 +302,57 @@ impl Intent {
     }
 
     fn inspect_on_select(self) -> bool {
-        matches!(self, Self::Boot | Self::Bcd | Self::Repair | Self::Diagnose)
+        matches!(
+            self,
+            Self::Boot
+                | Self::Bcd
+                | Self::Repair
+                | Self::Service
+                | Self::Search
+                | Self::ServicesOnly
+                | Self::Diagnose
+        )
+    }
+
+    pub(super) fn service(self) -> bool {
+        matches!(
+            self,
+            Self::Service
+                | Self::RestoreService
+                | Self::Search
+                | Self::RestoreSearch
+                | Self::ServicesOnly
+        )
+    }
+
+    pub(super) fn search(self) -> bool {
+        matches!(self, Self::Search | Self::RestoreSearch)
+    }
+
+    pub(super) fn service_permits(self, task: Task) -> bool {
+        match task {
+            Task::Inspect => true,
+            Task::ServicePlan | Task::ServiceRecovery | Task::ServiceApply | Task::ServiceUndo => {
+                matches!(self, Self::Service | Self::RestoreService)
+            }
+            Task::SearchPlan | Task::SearchRecovery | Task::SearchApply | Task::SearchUndo => {
+                self.search()
+            }
+            _ => !self.service(),
+        }
+    }
+
+    // P and U are contextual. Only the local request selects the tool family.
+    pub(super) fn route(self, task: Task) -> Task {
+        match task {
+            Task::Plan if self.search() => Task::SearchPlan,
+            Task::Recovery if self.search() => Task::SearchRecovery,
+            Task::Plan if matches!(self, Self::Service | Self::RestoreService) => Task::ServicePlan,
+            Task::Recovery if matches!(self, Self::Service | Self::RestoreService) => {
+                Task::ServiceRecovery
+            }
+            _ => task,
+        }
     }
 
     fn next(self, report: &Report) -> Option<Task> {
@@ -125,6 +360,8 @@ impl Intent {
             Self::Boot if report.boot_repairable => Some(Task::BootPlan),
             Self::Bcd if report.bcd && report.boot_repairable => Some(Task::BootPlan),
             Self::Repair if report.hosts_repairable => Some(Task::Plan),
+            Self::Service if report.service_repairable => Some(Task::ServicePlan),
+            Self::Search if report.search_repairable => Some(Task::SearchPlan),
             _ => None,
         }
     }
@@ -140,6 +377,14 @@ pub(super) enum Task {
     Recovery,
     Apply,
     Undo,
+    ServicePlan,
+    ServiceRecovery,
+    ServiceApply,
+    ServiceUndo,
+    SearchPlan,
+    SearchRecovery,
+    SearchApply,
+    SearchUndo,
     BootPlan,
     BootRecovery,
     BootApply,
@@ -157,6 +402,14 @@ impl Task {
             Self::Recovery => "recovery",
             Self::Apply => "apply",
             Self::Undo => "undo",
+            Self::ServicePlan => "service-plan",
+            Self::ServiceRecovery => "service-recovery",
+            Self::ServiceApply => "service-apply",
+            Self::ServiceUndo => "service-undo",
+            Self::SearchPlan => "search-plan",
+            Self::SearchRecovery => "search-recovery",
+            Self::SearchApply => "search-apply",
+            Self::SearchUndo => "search-undo",
             Self::BootPlan => "boot-plan",
             Self::BootRecovery => "boot-recovery",
             Self::BootApply => "boot-apply",
@@ -173,6 +426,14 @@ impl Task {
             Self::Recovery => "Verifica del backup",
             Self::Apply => "Riparazione di hosts",
             Self::Undo => "Ripristino di hosts",
+            Self::ServicePlan => "Piano per lo Spooler",
+            Self::ServiceRecovery => "Backup dello Spooler",
+            Self::ServiceApply => "Configurazione dello Spooler",
+            Self::ServiceUndo => "Ripristino dello Spooler",
+            Self::SearchPlan => "Piano per Windows Search",
+            Self::SearchRecovery => "Backup di Windows Search",
+            Self::SearchApply => "Configurazione di Windows Search",
+            Self::SearchUndo => "Ripristino di Windows Search",
             Self::BootPlan => "Piano di avvio",
             Self::BootRecovery => "Backup di avvio",
             Self::BootApply => "Riparazione di avvio",
@@ -195,7 +456,14 @@ impl Task {
     pub(super) fn writes(self) -> bool {
         matches!(
             self,
-            Self::Apply | Self::Undo | Self::BootApply | Self::BootUndo
+            Self::Apply
+                | Self::Undo
+                | Self::BootApply
+                | Self::BootUndo
+                | Self::ServiceApply
+                | Self::ServiceUndo
+                | Self::SearchApply
+                | Self::SearchUndo
         )
     }
     pub(super) fn for_efi(self) -> bool {
@@ -226,10 +494,15 @@ pub(super) struct Followup {
 }
 
 impl Followup {
+    pub(super) fn shortcut(&self, c: char) -> Option<Task> {
+        let requested = self.intent.route(Task::shortcut(c)?);
+        self.next.filter(|task| *task == requested)
+    }
+
     // This only selects the scope of the opinion. Editing a question must
     // never create or recover a shortcut to a plan.
     pub(super) fn focus(&self, draft: &str) -> &'static str {
-        if !self.inspection || self.bcd {
+        if !self.inspection || self.bcd || self.intent.service() {
             return "";
         }
         if matches!(self.intent, Intent::Bcd | Intent::RestoreBcd) {
@@ -281,6 +554,7 @@ pub(super) struct Desk {
     pub(super) progress: String,
     pub(super) next: Option<Task>,
     observed: EfiObservation,
+    pub(super) service_pending: bool,
     pending: Option<Approval>,
     rx: Option<Receiver<String>>,
     running: bool,
@@ -288,7 +562,17 @@ pub(super) struct Desk {
 
 impl Desk {
     pub(super) fn permits(&self, task: Task) -> bool {
-        !self.efi || task.for_efi()
+        (!self.efi || task.for_efi())
+            && self.intent.service_permits(task)
+            && (!self.service_pending
+                || matches!(
+                    task,
+                    Task::Inspect
+                        | Task::ServiceRecovery
+                        | Task::SearchRecovery
+                        | Task::ServiceUndo
+                        | Task::SearchUndo
+                ))
     }
 
     pub(super) fn busy(&self) -> bool {
@@ -387,6 +671,8 @@ impl App {
             (true, Intent::Boot) if efi => "Cosa indicano i controlli su Windows Boot Manager nella partizione EFI? Come verifico l’avvio di Windows o dell’ambiente di ripristino previsto?",
             (true, Intent::Boot) => "Problema di avvio di Windows. Cosa indicano i controlli su winload.efi? Come verifico al riavvio?",
             (true, Intent::Repair) => "Verifica Windows Update. Il controllo di hosts indica un blocco? Come verifico dopo il riavvio?",
+            (_, Intent::Service | Intent::RestoreService) => "Cosa indica la modalità di avvio dello Spooler di stampa? Quali rischi ci sono e come verifico la stampa in Windows?",
+            (_, Intent::Search | Intent::RestoreSearch) => "Cosa indica la modalità di avvio di Windows Search? Quali rischi ci sono e come verifico la ricerca in Windows?",
             _ => "Quali rischi indicano queste misure offline? Qual è la prossima verifica?",
         }.into();
         mark("KERNAID_OFFLINE_ADVICE");
@@ -397,7 +683,11 @@ impl App {
             return;
         };
         if requested.is_some()
-            && (requested != link.next || !matches!(requested, Some(Task::Plan | Task::BootPlan)))
+            && (requested != link.next
+                || !matches!(
+                    requested,
+                    Some(Task::Plan | Task::BootPlan | Task::ServicePlan | Task::SearchPlan)
+                ))
         {
             return;
         }
@@ -451,7 +741,14 @@ impl App {
         if self.desk.efi
             && matches!(
                 self.desk.intent,
-                Intent::Antivirus | Intent::Repair | Intent::Restore
+                Intent::Antivirus
+                    | Intent::Repair
+                    | Intent::Restore
+                    | Intent::Service
+                    | Intent::RestoreService
+                    | Intent::Search
+                    | Intent::RestoreSearch
+                    | Intent::ServicesOnly
             )
         {
             self.warn("Per questa operazione scegli un volume Windows NTFS.");
@@ -491,7 +788,7 @@ impl App {
     }
     pub(super) fn read_offline(&mut self, task: Task) {
         if !self.desk.permits(task) {
-            self.warn("Sulla partizione EFI sono disponibili solo i controlli di avvio.");
+            self.warn("Operazione non disponibile per questa richiesta o partizione.");
             return;
         }
         let op = match task {
@@ -501,9 +798,20 @@ impl App {
             Task::Update => Operation::Update,
             Task::Plan => Operation::Plan,
             Task::Recovery => Operation::Recovery,
+            Task::ServicePlan => Operation::ServicePlan,
+            Task::ServiceRecovery => Operation::ServiceRecovery,
+            Task::SearchPlan => Operation::SearchPlan,
+            Task::SearchRecovery => Operation::SearchRecovery,
             Task::BootPlan => Operation::BootPlan,
             Task::BootRecovery => Operation::BootRecovery,
-            Task::Apply | Task::Undo | Task::BootApply | Task::BootUndo => return,
+            Task::Apply
+            | Task::Undo
+            | Task::BootApply
+            | Task::BootUndo
+            | Task::ServiceApply
+            | Task::ServiceUndo
+            | Task::SearchApply
+            | Task::SearchUndo => return,
         };
         self.launch_offline(task, op);
     }
@@ -589,7 +897,20 @@ impl App {
             self.desk.summary = None;
             return;
         }
-        if task == Task::Inspect && report.apply.is_none() && report.undo.is_none() {
+        // A pending operation on either service concerns the same SYSTEM hive.
+        // Keep the recovery warning through cancellation and failed rechecks.
+        if report.service_pending {
+            self.desk.service_pending = true;
+        } else if matches!(task, Task::Inspect | Task::ServiceUndo | Task::SearchUndo)
+            && report.summary.is_some()
+        {
+            self.desk.service_pending = false;
+        }
+        if task == Task::Inspect
+            && !self.desk.service_pending
+            && report.apply.is_none()
+            && report.undo.is_none()
+        {
             if self.desk.efi && report.summary.is_some() {
                 self.desk.observed = EfiObservation::Inspected { bcd: report.bcd };
             }
@@ -613,6 +934,52 @@ impl App {
             u8::from(undo.is_some())
         ));
         self.desk.lines = lines;
+        if self.desk.service_pending {
+            self.desk.summary = None;
+            mark("KERNAID_SERVICE_RECOVERY_REQUIRED");
+            if !matches!(task, Task::ServiceRecovery | Task::SearchRecovery) {
+                return;
+            }
+        }
+        // Inspect covers the whole installation. Its generic instructions for
+        // hosts also use P/U. Never show these as part of the service workflow.
+        let summary = if self.desk.service_pending {
+            None
+        } else if task == Task::Inspect && self.desk.intent == Intent::ServicesOnly {
+            if let Some(text) = summary {
+                self.desk.lines = vec![
+                    "Solo diagnosi. Per intervenire chiedi un servizio alla volta in chat.".into(),
+                    super::assistant::spooler_summary(&text).into(),
+                    super::assistant::search_summary(&text).into(),
+                    "I servizi supportati sono Spooler di stampa e Windows Search.".into(),
+                ];
+            }
+            None
+        } else if self.desk.intent.service() {
+            summary.map(|text| {
+                let search = self.desk.intent.search();
+                let status = if search { super::assistant::search_summary(&text) } else { super::assistant::spooler_summary(&text) };
+                if task != Task::Inspect {
+                    // The local view retains the verified result and undo instructions.
+                    // Consult only on the service state observed after the operation.
+                    return status.to_owned();
+                }
+                self.desk.lines = vec![
+                    status.into(),
+                    "Le impostazioni sul disco non indicano se il servizio è in esecuzione.".into(),
+                    if self.desk.next.is_some() {
+                        "P esamina il piano. Verifica prima che la disattivazione non sia intenzionale."
+                    } else {
+                        "Nessuna riparazione proposta. U verifica il backup di questo servizio."
+                    }.into(),
+                    if search { "In Windows controlla il servizio e cerca un file noto tra i percorsi indicizzati." } else { "Dopo il riavvio verifica il servizio in Windows e stampa una pagina di prova." }.into(),
+                    "Per annullare più interventi sui servizi procedi dall’ultimo al primo.".into(),
+                ];
+                status.into()
+            })
+        } else {
+            summary
+        };
         if let Some(next) = self.desk.next {
             mark(&format!("KERNAID_OFFLINE_NEXT action={}", next.id()));
         }
@@ -626,6 +993,10 @@ impl App {
         let (task, token) = match (task, apply, undo) {
             (Task::Plan, Some(token), None) => (Task::Apply, token),
             (Task::Recovery, None, Some(token)) => (Task::Undo, token),
+            (Task::ServicePlan, Some(token), None) => (Task::ServiceApply, token),
+            (Task::ServiceRecovery, None, Some(token)) => (Task::ServiceUndo, token),
+            (Task::SearchPlan, Some(token), None) => (Task::SearchApply, token),
+            (Task::SearchRecovery, None, Some(token)) => (Task::SearchUndo, token),
             (Task::BootPlan, Some(token), None) => (Task::BootApply, token),
             (Task::BootRecovery, None, Some(token)) => (Task::BootUndo, token),
             _ => return,
@@ -659,6 +1030,10 @@ impl App {
         let op = match plan.task {
             Task::Apply => Operation::Apply(plan.token),
             Task::Undo => Operation::Undo(plan.token),
+            Task::ServiceApply => Operation::ServiceApply(plan.token),
+            Task::ServiceUndo => Operation::ServiceUndo(plan.token),
+            Task::SearchApply => Operation::SearchApply(plan.token),
+            Task::SearchUndo => Operation::SearchUndo(plan.token),
             Task::BootApply => Operation::BootApply(plan.token),
             Task::BootUndo => Operation::BootUndo(plan.token),
             _ => return,
@@ -720,6 +1095,82 @@ mod tests {
             ("Controlla se ci sono virus", Intent::Antivirus),
             ("Ripara Windows", Intent::Diagnose),
             ("Ripara Windows Update", Intent::Repair),
+            ("ripara servizio di stampa", Intent::Service),
+            ("Spooler disabilitato", Intent::Service),
+            ("Lo Spooler si arresta", Intent::Service),
+            ("Windows Search si blocca", Intent::Search),
+            ("Disattiva il servizio di stampa", Intent::ServicesOnly),
+            ("Disabilita Windows Search", Intent::ServicesOnly),
+            ("Arresta il servizio di ricerca", Intent::ServicesOnly),
+            ("Ferma lo Spooler", Intent::ServicesOnly),
+            ("Lascia Windows Search disattivato", Intent::ServicesOnly),
+            ("Voglio eliminare lo Spooler", Intent::ServicesOnly),
+            ("Stop WSearch", Intent::ServicesOnly),
+            (
+                "Ripara servizio di ricerca aggiornamenti",
+                Intent::ServicesOnly,
+            ),
+            ("Ricerca aggiornamenti Windows Update", Intent::ServicesOnly),
+            (
+                "Non va la ricerca dispositivi di rete in Windows",
+                Intent::ServicesOnly,
+            ),
+            ("Ricerca driver per stampante", Intent::ServicesOnly),
+            ("La stampante non stampa più", Intent::Service),
+            ("Non riesco a stampare", Intent::Service),
+            ("Spooler bloccato", Intent::Service),
+            ("Ripristina servizio di stampa", Intent::Service),
+            (
+                "annulla riparazione servizio di stampa",
+                Intent::RestoreService,
+            ),
+            ("Ripristina il backup dello Spooler", Intent::RestoreService),
+            ("Annulla il lavoro di stampa", Intent::ServicesOnly),
+            ("Non riparare lo Spooler", Intent::ServicesOnly),
+            ("Ripara stampa e Windows Update", Intent::ServicesOnly),
+            ("ripara servizio di ricerca", Intent::Search),
+            (
+                "annulla riparazione servizio di ricerca",
+                Intent::RestoreSearch,
+            ),
+            ("Windows Search non funziona", Intent::Search),
+            ("Windows Search non si avvia", Intent::Search),
+            ("Ripara WSearch", Intent::Search),
+            ("non funziona l’indicizzazione", Intent::Search),
+            (
+                "Servizio di ricerca e servizio di stampa",
+                Intent::ServicesOnly,
+            ),
+            ("spooler WSearch", Intent::ServicesOnly),
+            (
+                "Ripara il servizio di stampa o quello di ricerca",
+                Intent::ServicesOnly,
+            ),
+            (
+                "Annulla riparazione servizi WSearch, Spooler",
+                Intent::ServicesOnly,
+            ),
+            (
+                "Ripara il servizio di stampa, servizio audio",
+                Intent::ServicesOnly,
+            ),
+            ("Non voglio modificare Windows Search", Intent::ServicesOnly),
+            ("Non riattivare il servizio di stampa", Intent::ServicesOnly),
+            (
+                "Non annullare la riparazione di WSearch",
+                Intent::ServicesOnly,
+            ),
+            ("Nessuna modifica allo Spooler", Intent::ServicesOnly),
+            ("ripara servizio firewall", Intent::ServicesOnly),
+            (
+                "ripara servizio sconosciuto per la stampante",
+                Intent::ServicesOnly,
+            ),
+            ("non riparare il servizio di ricerca", Intent::ServicesOnly),
+            (
+                "La stampante non stampa e Windows non parte",
+                Intent::ServicesOnly,
+            ),
             ("Windows non parte", Intent::Boot),
             ("Windows 11 non si avvia", Intent::Boot),
             ("ripara avvio Windows", Intent::Boot),
@@ -746,7 +1197,10 @@ mod tests {
             ui.open(Page::Assistant);
             ui.draft = request.into();
             let action = ui.event(Event::Enter).expect("local");
-            assert!(action == Action::Offline(intent));
+            assert!(
+                action == Action::Offline(intent),
+                "Instradamento inatteso per {request}"
+            );
             ui.act(action);
             assert!(ui.page == Page::Volumes && ui.question.is_none() && ui.work.is_none());
             assert!(ui.desk.index.is_none() && ui.desk.pending.is_none());
@@ -837,6 +1291,16 @@ mod tests {
     }
 
     fn consultation_on(intent: Intent, boot: bool, hosts: bool, efi: Option<(bool, &str)>) -> App {
+        consultation_with_service(intent, boot, hosts, efi, None)
+    }
+
+    fn consultation_with_service(
+        intent: Intent,
+        boot: bool,
+        hosts: bool,
+        efi: Option<(bool, &str)>,
+        service: Option<(bool, &str)>,
+    ) -> App {
         use crate::storage_health::{StorageEnumerationStatus, StorageHealthSnapshot};
         let inventory = if efi.is_some() {
             r#"{
@@ -875,12 +1339,15 @@ mod tests {
             Report {
                 lines: vec!["dettaglio solo locale".into()],
                 summary: Some(
-                    efi.map_or("Osservazione di Windows offline.", |(_, text)| text)
+                    efi.or(service)
+                        .map_or("Osservazione di Windows offline.", |(_, text)| text)
                         .into(),
                 ),
                 bcd: efi.is_some_and(|(bcd, _)| bcd),
                 boot_repairable: boot,
                 hosts_repairable: hosts,
+                service_repairable: service.is_some_and(|(ready, _)| ready || intent.search()),
+                search_repairable: service.is_some_and(|(ready, _)| ready || !intent.search()),
                 ..Report::default()
             },
         );
@@ -889,6 +1356,245 @@ mod tests {
         assert!(ui.page == Page::Assistant && ui.followup.is_some());
         assert!(ui.desk.index.is_none() && ui.desk.pending.is_none() && ui.work.is_none());
         ui
+    }
+
+    #[test]
+    fn spooler_consultation_keeps_typed_evidence_and_selected_ntfs_separate_from_hosts() {
+        for (ready, status) in [
+            (true, "Spooler di stampa · Avvio disabilitato."),
+            (false, "Spooler di stampa · Avvio disabilitato."),
+            (false, "Spooler di stampa · Avvio automatico."),
+        ] {
+            let summary = format!("Windows offline. {status} Blocco di Windows Update in hosts.");
+            let mut ui = consultation_with_service(
+                Intent::Service,
+                true,
+                true,
+                None,
+                Some((ready, &summary)),
+            );
+            assert_eq!(ui.offline_context.as_deref(), Some(status));
+            assert!(
+                ui.draft.contains("Spooler")
+                    && crate::assistant::validate_symptom(&ui.draft).is_ok()
+            );
+            assert!(ui.event(Event::Enter) == Some(Action::Preview));
+            ui.reply = Some(crate::assistant::Advice {
+                body: "Controlla hosts P e conferma S".into(),
+                network: false,
+                remote: true,
+            });
+            ui.open(Page::Reply);
+            assert!(
+                ui.event(Event::Key('p'))
+                    == ready.then_some(Action::StartOffline(Task::ServicePlan))
+            );
+            for key in ['s', 'u', 't'] {
+                assert!(ui.event(Event::Key(key)).is_none());
+            }
+            ui.act(Action::StartOffline(Task::Plan));
+            assert!(ui.page == Page::Reply && ui.work.is_none());
+            ui.act(Action::ReturnOffline);
+            assert!(ui.page == Page::Windows && ui.desk.index == Some(0) && !ui.desk.efi);
+            assert!(ui.event(Event::Key('P')) == Some(Action::StartOffline(Task::ServicePlan)));
+            assert!(ui.event(Event::Key('U')) == Some(Action::StartOffline(Task::ServiceRecovery)));
+            assert!(ui.desk.pending.is_none() && ui.work.is_none());
+        }
+        let mut ui = consultation_with_service(
+            Intent::Service,
+            false,
+            false,
+            None,
+            Some((true, "Spooler di stampa · Avvio disabilitato.")),
+        );
+        ui.event(Event::Backspace);
+        ui.open(Page::Reply);
+        assert!(ui.event(Event::Key('p')).is_none());
+    }
+
+    #[test]
+    fn search_consultation_ignores_an_independent_spooler_plan() {
+        for ready in [true, false] {
+            let status = "Windows Search · Avvio disabilitato.";
+            let summary =
+                format!("Windows offline. Spooler di stampa · Avvio disabilitato. {status}");
+            let mut ui = consultation_with_service(
+                Intent::Search,
+                true,
+                true,
+                None,
+                Some((ready, &summary)),
+            );
+            assert_eq!(ui.offline_context.as_deref(), Some(status));
+            assert!(ui.draft.contains("Windows Search") && !ui.draft.contains("Spooler"));
+            assert!(crate::assistant::validate_symptom(&ui.draft).is_ok());
+            ui.open(Page::Reply);
+            assert!(
+                ui.event(Event::Key('p'))
+                    == ready.then_some(Action::StartOffline(Task::SearchPlan))
+            );
+            ui.act(Action::StartOffline(Task::ServicePlan));
+            assert!(ui.page == Page::Reply && ui.work.is_none());
+            ui.act(Action::ReturnOffline);
+            assert!(ui.event(Event::Key('p')) == Some(Action::StartOffline(Task::SearchPlan)));
+            assert!(ui.event(Event::Key('u')) == Some(Action::StartOffline(Task::SearchRecovery)));
+            assert!(!ui.desk.permits(Task::ServiceApply) && !ui.desk.permits(Task::ServiceUndo));
+        }
+    }
+
+    #[test]
+    fn interrupted_service_keeps_the_engine_warning_and_exposes_only_recovery() {
+        for (intent, recovery, undo) in [
+            (Intent::Service, Task::ServiceRecovery, Task::ServiceUndo),
+            (Intent::Search, Task::SearchRecovery, Task::SearchUndo),
+        ] {
+            let mut ui = selected();
+            ui.desk.intent = intent;
+            ui.desk.task = Some(Task::Inspect);
+            let warning = "Intervento interrotto. Verifica prima il backup del servizio indicato.";
+            ui.offline_result(
+                Task::Inspect,
+                Report {
+                    service_pending: true,
+                    service_repairable: true,
+                    search_repairable: true,
+                    lines: vec![warning.into()],
+                    summary: Some(
+                        "Spooler di stampa · Avvio automatico. Windows Search · Avvio automatico."
+                            .into(),
+                    ),
+                    ..Report::default()
+                },
+            );
+            assert!(ui.desk.service_pending && ui.desk.summary.is_none() && ui.desk.next.is_none());
+            assert_eq!(ui.desk.lines, vec![warning.to_owned()]);
+            for key in ['g', 'p', 's', 'b', 't'] {
+                assert!(ui.event(Event::Key(key)).is_none());
+            }
+            assert!(ui.event(Event::Key('u')) == Some(Action::StartOffline(recovery)));
+            // A failed inspection cannot clear the lock, nor can cancelling U.
+            ui.offline_result(Task::Inspect, Report::default());
+            assert!(ui.desk.service_pending && ui.event(Event::Key('p')).is_none());
+            ui.desk.task = Some(recovery);
+            ui.offline_result(
+                recovery,
+                Report {
+                    lines: vec!["Verifica del backup".into()],
+                    undo: Some("undo".into()),
+                    ..Report::default()
+                },
+            );
+            assert!(ui.page == Page::Confirm && ui.desk.proposed() == Some(undo));
+            ui.act(Action::CancelOffline);
+            assert!(ui.desk.service_pending && ui.event(Event::Key('p')).is_none());
+            ui.desk.task = Some(Task::Inspect);
+            ui.offline_result(Task::Inspect, Report {
+                summary: Some("Spooler di stampa · Avvio disabilitato. Windows Search · Avvio disabilitato.".into()),
+                ..Report::default()
+            });
+            assert!(!ui.desk.service_pending && ui.event(Event::Key('p')).is_some());
+        }
+    }
+
+    #[test]
+    fn pending_service_blocks_hosts_and_boot_navigation_even_on_general_inspection() {
+        let mut ui = selected();
+        ui.desk.task = Some(Task::Inspect);
+        ui.offline_result(
+            Task::Inspect,
+            Report {
+                service_pending: true,
+                lines: vec!["Verifica prima il backup dello Spooler.".into()],
+                ..Report::default()
+            },
+        );
+        for key in ['g', 'p', 'u', 's', 'b', 't'] {
+            assert!(ui.event(Event::Key(key)).is_none());
+        }
+        assert!(ui.event(Event::Key('d')) == Some(Action::StartOffline(Task::Inspect)));
+    }
+
+    #[test]
+    fn ambiguous_or_unknown_services_never_arm_any_mutation() {
+        let mut ui = selected();
+        ui.desk.intent = Intent::ServicesOnly;
+        ui.desk.task = Some(Task::Inspect);
+        ui.offline_result(
+            Task::Inspect,
+            Report {
+                service_repairable: true,
+                search_repairable: true,
+                boot_repairable: true,
+                hosts_repairable: true,
+                summary: Some(
+                    "Spooler di stampa · Avvio disabilitato. Windows Search · Avvio disabilitato."
+                        .into(),
+                ),
+                ..Report::default()
+            },
+        );
+        assert!(ui.desk.next.is_none() && ui.desk.pending.is_none());
+        assert!(ui.event(Event::Key('d')) == Some(Action::StartOffline(Task::Inspect)));
+        for key in ['p', 'u', 's', 'b', 't', 'g'] {
+            assert!(ui.event(Event::Key(key)).is_none());
+        }
+        for task in [
+            Task::Apply,
+            Task::Undo,
+            Task::SearchApply,
+            Task::SearchUndo,
+            Task::ServiceApply,
+            Task::ServiceUndo,
+            Task::BootApply,
+            Task::BootUndo,
+        ] {
+            assert!(!ui.desk.permits(task));
+        }
+    }
+
+    #[test]
+    fn service_plans_are_contextual_read_only_until_separate_local_confirmation() {
+        for (intent, key, task, mutation) in [
+            (Intent::Search, 'p', Task::SearchPlan, Task::SearchApply),
+            (
+                Intent::RestoreSearch,
+                'u',
+                Task::SearchRecovery,
+                Task::SearchUndo,
+            ),
+            (Intent::Service, 'p', Task::ServicePlan, Task::ServiceApply),
+            (
+                Intent::RestoreService,
+                'u',
+                Task::ServiceRecovery,
+                Task::ServiceUndo,
+            ),
+        ] {
+            let mut ui = selected();
+            assert!(!ui.desk.permits(task) && !ui.desk.permits(mutation));
+            ui.desk.intent = intent;
+            assert!(!ui.desk.permits(Task::Apply) && !ui.desk.permits(Task::Recovery));
+            ui.desk.efi = true;
+            assert!(!ui.desk.permits(mutation) && ui.event(Event::Key(key)).is_none());
+            ui.desk.efi = false;
+            assert!(!task.writes() && mutation.writes());
+            assert!(ui.event(Event::Key(key)) == Some(Action::StartOffline(task)));
+            ui.desk.task = Some(task);
+            ui.offline_result(
+                task,
+                Report {
+                    lines: vec!["Configurazione del servizio".into()],
+                    apply: (key == 'p').then(|| "plan".into()),
+                    undo: (key == 'u').then(|| "undo".into()),
+                    ..Report::default()
+                },
+            );
+            assert!(ui.page == Page::Confirm && ui.desk.proposed() == Some(mutation));
+            ui.act(Action::CancelOffline);
+            assert!(ui.desk.pending.is_none() && ui.work.is_none());
+        }
+        assert!(Intent::Service.inspect_on_select() && !Intent::RestoreService.inspect_on_select());
+        assert!(Intent::Search.inspect_on_select() && !Intent::RestoreSearch.inspect_on_select());
     }
 
     #[test]
@@ -1128,6 +1834,10 @@ mod tests {
             Task::Undo,
             Task::BootApply,
             Task::BootUndo,
+            Task::ServiceApply,
+            Task::ServiceUndo,
+            Task::SearchApply,
+            Task::SearchUndo,
         ] {
             let (send, recv) = mpsc::channel();
             ui.desk.running = true;

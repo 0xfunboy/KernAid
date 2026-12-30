@@ -8,7 +8,8 @@ from usb_single import LAYOUT,signed_launcher
 
 from rc7 import library
 
-def main():
+def main(release="0.1.0-rc.8"):
+    require(release in ("0.1.0-rc.8", "0.1.0-rc.9"), "unknown image version")
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("source", "cache", "launcher", "definitions", "binary", "out"):
         parser.add_argument("--"+name, type=Path, required=True)
@@ -40,6 +41,10 @@ def main():
             and (b"KERNAID_BOOT_UNDO_OK" in app) == private, "wrong boot capability for edition")
     require(b"KERNAID_BCD_INSPECT_OK" in app and (b"KERNAID_BCD_APPLY_OK" in app) == private
             and (b"KERNAID_BCD_UNDO_OK" in app) == private, "wrong BCD capability for edition")
+    for marker in (b"KERNAID_SERVICE_APPLY_OK", b"KERNAID_SERVICE_UNDO_OK",
+                   b"KERNAID_SEARCH_APPLY_OK", b"KERNAID_SEARCH_UNDO_OK"):
+        require((marker in app) == (private and release == "0.1.0-rc.9"),
+                "wrong service capability for edition")
     files["usr/bin/"+build.APP] = app
     files["init"] = (build.HERE/"init").read_bytes().replace(b"\r\n",b"\n")
     profile = None
@@ -48,7 +53,7 @@ def main():
         profile = usb.read_file(args.private_profile,4096)
         require(all(33 <= c <= 126 for c in profile), "invalid private profile")
         files[usb.PROFILE_MEMBER.decode("ascii")] = profile
-    build.RELEASE="0.1.0-rc.8"
+    build.RELEASE=release
     initrd = build.ramdisk(files)
     print("initrd", len(initrd), "pack", len(pack), flush=True)
     iso = build.remaster(build.fetch(usb.REPO/"target/core-cache", "mini.iso"), initrd)
