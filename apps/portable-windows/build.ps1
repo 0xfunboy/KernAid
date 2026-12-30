@@ -2,6 +2,7 @@
 param(
     [switch]$PrivateTesting,
     [switch]$MaintenanceCandidate,
+    [switch]$IntegrityController,
     [ValidatePattern('^[0-9A-Fa-f]{40}$')][string]$SigningThumbprint,
     [ValidateNotNullOrEmpty()][string]$ArtifactSigningProfile,
     [ValidateNotNullOrEmpty()][string]$ArtifactSigningDlib,
@@ -67,6 +68,21 @@ $refs = @('/r:System.Security.dll','/r:System.Management.dll','/r:System.Web.Ext
 $src = @('Agent','BenchGuides','BootHistory','CaseArchive','Collectors','Desktop','Dialogs','DriverClasses','DriverDiagnosis','DriverMatch','DriverOffers','Evidence','Execution','ExtraCollectors','GuidedChecks','Harness','Knowledge','Ledger','MaintenanceLink','MediaDesktop','WorkProposal','WorkOrder','WorkDesktop','Model','OcrReader','PerformanceDiagnosis','ScreenshotCodes','Specialists') |
     ForEach-Object {Join-Path $PSScriptRoot "$_.cs"}
 $src += @('BenchTools','ClamPins','ClamScanner','ClamSweep','ConnectionProbe','Theme','Preferences','PortablePreferences','NextAction','ReplyView','RescueHandoff') | ForEach-Object {Join-Path $PSScriptRoot "$_.cs"}
+if ($IntegrityController) {
+    if (!$MaintenanceCandidate -or !$ArtifactSigningProfile -or $PrivateTesting -or
+       $root -cnotmatch '\AD:\\ailab\\KernAid-RC13-Lab\\Controlled\\Build-[0-9a-f]{32}\z'){
+        throw 'Controller support requires explicit private staging with Artifact Signing.'
+    }
+    $public='D:\ailab\KernAid-RC13-Lab\Controller\controller.mod'
+    $key=Get-Item -LiteralPath $public
+    if($key.Length -ne 384 -or $key.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Invalid controller public key.'}
+    $code='namespace KernAid { internal static class ControllerPin { internal const string Modulus="'+[Convert]::ToBase64String([IO.File]::ReadAllBytes($public))+'"; } }'
+    # Keep the generated public pin outside the distribution folder.
+    $publicSource=Join-Path $root 'ControllerPin.cs'
+    $code|Out-File -LiteralPath $publicSource -NoClobber -Encoding utf8
+    $refs += '/define:KERNAID_INTEGRITY_PRIVATE',$publicSource
+    $src += "$PSScriptRoot\ControllerChat.cs","$PSScriptRoot\IntegrityAdvice.cs"
+}
 if (!$MaintenanceCandidate) { $refs += '/define:KERNAID_DIAGNOSIS_ONLY' }
 if ($MaintenanceCandidate) {
     $src += Join-Path $PSScriptRoot 'MediaBackup.cs'

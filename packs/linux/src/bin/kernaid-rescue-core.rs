@@ -55,6 +55,7 @@ struct Device {
     identity: String,
     size: u64,
     fstype: Option<String>,
+    label: Option<String>,
     pttype: Option<String>,
     parttype: Option<String>,
     #[serde(skip)]
@@ -86,7 +87,7 @@ fn inventory() -> Option<Vec<Device>> {
             "--properties-by",
             "blkid",
             "--output",
-            "NAME,TYPE,MAJ:MIN,SIZE,FSTYPE,PTTYPE,PARTTYPE,RO",
+            "NAME,TYPE,MAJ:MIN,SIZE,FSTYPE,PTTYPE,PARTTYPE,RO,LABEL",
         ])
         .output()
         .ok()?;

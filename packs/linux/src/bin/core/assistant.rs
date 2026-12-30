@@ -605,6 +605,18 @@ fn payload(
     turn: Turn,
     correcting: bool,
 ) -> String {
+    payload_with_search(model, summary, prior, symptom, turn, correcting, None)
+}
+
+fn payload_with_search(
+    model: &str,
+    summary: &str,
+    prior: &str,
+    symptom: &str,
+    turn: Turn,
+    correcting: bool,
+    references: Option<usize>,
+) -> String {
     let facts: Vec<_> = summary
         .lines()
         .enumerate()
@@ -644,6 +656,12 @@ fn payload(
             }
         }
     };
+    let mut base = base;
+    if let Some(n) = references {
+        // This is the outcome of our own fixed-topic tool, never page content.
+        data["ricerca_microsoft_learn"] = json!({"riferimenti":n});
+        base.push_str("\nLa ricerca Microsoft Learn è un’operazione del programma già terminata. Il tecnico vede i riferimenti in un riquadro separato. Nei campi della diagnosi tratta solo il sintomo e le misure locali. Lascia al riquadro separato qualsiasi commento sulla ricerca, sui risultati e sulla disponibilità dei servizi.");
+    }
     let instructions = if correcting {
         format!("{base}\n{correction}")
     } else {

@@ -12,6 +12,7 @@ pub(super) enum Intent {
     #[default]
     General,
     Antivirus,
+    Quarantine(bool),
     Inventory(DataScope),
     Integrity,
     Diagnose,
@@ -147,6 +148,15 @@ impl Intent {
         let windows = has("windows") || has("win10") || has("win11");
         if let Some(scope) = DataScope::request(&words) {
             return Some(Self::Inventory(scope));
+        }
+        if has("quarantena") && !has("non") && !has("senza") && !has("evita") {
+            if has("ripristina") || has("annulla") || has("recupera") {
+                return Some(Self::Quarantine(true));
+            }
+            if has("isola") || has("metti") || has("sposta") || has("quarantena") && has("esegui") {
+                return Some(Self::Quarantine(false));
+            }
+            return Some(Self::Antivirus);
         }
         if has("sfc")
             || has("dism")
@@ -497,6 +507,11 @@ impl Intent {
         match self {
             Self::General => "Windows offline",
             Self::Antivirus => "Antivirus",
+            Self::Quarantine(false) => "Quarantena",
+            Self::Quarantine(true) => "Recupera file",
+            Self::Inventory(s) if s.protect && cfg!(feature = "rescue-windows-offline-lab") => {
+                "Backup dati"
+            }
             Self::Inventory(_) => "Stima locale",
             Self::Integrity => "Integrità",
             Self::Diagnose => "Diagnosi",
@@ -533,6 +548,7 @@ impl Intent {
                 | Self::RepairNetwork
                 | Self::RestoreNetwork
                 | Self::Inventory(_)
+                | Self::Quarantine(_)
                 | Self::Integrity
                 | Self::Diagnose
         )
@@ -561,14 +577,30 @@ impl Intent {
     }
 
     fn permits(self, task: Task) -> bool {
-        if matches!(self, Self::Inventory(_)) {
-            return task == Task::Inventory;
+        let lab = cfg!(feature = "rescue-windows-offline-lab");
+        if let Self::Inventory(scope) = self {
+            return task == Task::Inventory
+                || lab && scope.protect && matches!(task, Task::ExportPlan | Task::ExportApply);
+        }
+        if let Self::Quarantine(undo) = self {
+            return lab
+                && match task {
+                    Task::QPlan | Task::QApply => !undo,
+                    Task::QRecovery | Task::QUndo => true,
+                    _ => false,
+                };
+        }
+        if matches!(
+            task,
+            Task::QPlan | Task::QApply | Task::QUndo | Task::QRecovery
+        ) {
+            return lab && self == Self::Antivirus;
         }
         if self == Self::Integrity {
             return task == Task::Inspect;
         }
         match task {
-            Task::Inventory => false,
+            Task::Inventory | Task::ExportPlan | Task::ExportApply => false,
             Task::Inspect => true,
             Task::LinkPlan(kind) | Task::LinkApply(kind) => self == Self::Link(kind),
             Task::LinkRecovery(kind) | Task::LinkUndo(kind) => {
@@ -586,6 +618,15 @@ impl Intent {
 
     // P and U are contextual. Only the local request selects the tool family.
     pub(super) fn route(self, task: Task) -> Task {
+        match (self, task) {
+            (Self::Inventory(scope), Task::Plan) if scope.protect => return Task::ExportPlan,
+            (Self::Quarantine(false), Task::Inspect | Task::Plan)
+            | (Self::Antivirus, Task::Plan) => return Task::QPlan,
+            (Self::Quarantine(true), Task::Inspect)
+            | (Self::Quarantine(_), Task::Recovery)
+            | (Self::Antivirus, Task::Recovery) => return Task::QRecovery,
+            _ => {}
+        }
         if matches!(self, Self::Inventory(_)) && task == Task::Inspect {
             return Task::Inventory;
         }
@@ -629,6 +670,12 @@ impl Intent {
 pub(super) enum Task {
     Inspect,
     Inventory,
+    ExportPlan,
+    ExportApply,
+    QPlan,
+    QApply,
+    QRecovery,
+    QUndo,
     Quick,
     Full,
     Update,
@@ -659,6 +706,12 @@ impl Task {
         match self {
             Self::Inspect => "inspect",
             Self::Inventory => "inventory",
+            Self::ExportPlan => "export-plan",
+            Self::ExportApply => "export-apply",
+            Self::QPlan => "quarantine-plan",
+            Self::QApply => "quarantine-apply",
+            Self::QRecovery => "quarantine-recovery",
+            Self::QUndo => "quarantine-undo",
             Self::Quick => "quick",
             Self::Full => "full",
             Self::Update => "update",
@@ -692,6 +745,9 @@ impl Task {
         match self {
             Self::Inspect => "Diagnosi Windows",
             Self::Inventory => "Stima dei file personali",
+            Self::ExportPlan | Self::ExportApply => "Backup selettivo",
+            Self::QPlan | Self::QApply => "Quarantena · Download",
+            Self::QRecovery | Self::QUndo => "Recupero dalla quarantena",
             Self::Quick => "ClamAV · Scansione rapida",
             Self::Full => "ClamAV · Scansione completa",
             Self::Update => "ClamAV · Aggiornamento firme",
@@ -738,6 +794,9 @@ impl Task {
         matches!(
             self,
             Self::Apply
+                | Self::ExportApply
+                | Self::QApply
+                | Self::QUndo
                 | Self::Undo
                 | Self::BootApply
                 | Self::BootUndo
@@ -845,6 +904,7 @@ enum EfiObservation {
 #[derive(Default)]
 pub(super) struct Desk {
     pub(super) protected: bool,
+    export_ready: bool,
     pub(super) labels: Vec<String>,
     pub(super) intent: Intent,
     pub(super) index: Option<usize>,
@@ -874,10 +934,18 @@ impl Desk {
     }
 
     pub(super) fn permits(&self, task: Task) -> bool {
+        if matches!(task, Task::ExportPlan | Task::ExportApply) && !self.export_ready {
+            return false;
+        }
         if self.protected
             && !matches!(
                 task,
-                Task::Inspect | Task::Quick | Task::Full | Task::Inventory
+                Task::Inspect
+                    | Task::Quick
+                    | Task::Full
+                    | Task::Inventory
+                    | Task::ExportPlan
+                    | Task::ExportApply
             )
         {
             return false;
@@ -913,7 +981,14 @@ impl Desk {
             && self.rx.is_some()
             && matches!(
                 self.task,
-                Some(Task::Inspect | Task::Inventory | Task::Quick | Task::Full)
+                Some(
+                    Task::Inspect
+                        | Task::Inventory
+                        | Task::Quick
+                        | Task::Full
+                        | Task::ExportPlan
+                        | Task::QPlan
+                )
             )
     }
     pub(super) fn stop(&mut self) {
@@ -1100,6 +1175,7 @@ impl App {
                 Intent::Antivirus
                     | Intent::Integrity
                     | Intent::Inventory(_)
+                    | Intent::Quarantine(_)
                     | Intent::Repair
                     | Intent::Restore
                     | Intent::Service
@@ -1174,6 +1250,14 @@ impl App {
             Task::Inspect => self.desk.intent.link().map_or(Operation::Inspect, |kind| {
                 Operation::LinkInspect(kind, matches!(self.desk.intent, Intent::InspectLink(_)))
             }),
+            Task::ExportPlan => {
+                let Intent::Inventory(scope) = self.desk.intent else {
+                    return;
+                };
+                Operation::Export(scope, None)
+            }
+            Task::QPlan | Task::QRecovery => Operation::Quarantine(task == Task::QRecovery, None),
+            Task::ExportApply | Task::QApply | Task::QUndo => return,
             Task::Quick => Operation::Quick,
             Task::Full => Operation::Full,
             Task::Update => Operation::Update,
@@ -1216,6 +1300,9 @@ impl App {
         self.open(Page::Windows);
         self.desk.pending = None;
         self.desk.task = Some(task);
+        if task == Task::Inventory {
+            self.desk.export_ready = false;
+        }
         if task == Task::Inspect {
             self.desk.job.clear();
         }
@@ -1254,6 +1341,10 @@ impl App {
             self.desk.job.clear();
             self.warn("Esito non associato al controllo richiesto.");
             return;
+        }
+        if task == Task::Inventory {
+            self.desk.export_ready = !cancelled
+                && matches!(self.desk.intent,Intent::Inventory(s) if report.inventory.is_some_and(|i|i.ready_for_export(s)));
         }
         if cancelled {
             self.desk.job.clear();
@@ -1306,6 +1397,11 @@ impl App {
             u8::from(report.apply.is_some()),
             u8::from(report.undo.is_some())
         ));
+        if matches!(task, Task::ExportApply | Task::QApply | Task::QUndo) {
+            self.handoff.record_transfer(task, report.transfer);
+            self.desk.lines = report.lines;
+            return;
+        }
         if task.writes() {
             self.handoff
                 .change(task, &report, self.desk.intent.network());
@@ -1315,7 +1411,7 @@ impl App {
         {
             self.handoff.observe(task, &report, !report.service_pending);
         }
-        if task == Task::Inventory || self.desk.protected {
+        if task == Task::Inventory || self.desk.protected && task != Task::ExportPlan {
             if self.desk.intent.network() {
                 self.handoff.observe(task, &report, !report.service_pending);
                 self.desk.job.clear();
@@ -1346,7 +1442,11 @@ impl App {
                 }
                 self.desk.lines.insert(
                     0,
-                    "Copia richiesta, non eseguita. Riparazioni sospese in questa sessione.".into(),
+                    if self.desk.permits(Task::ExportPlan) {
+                        "P · Esamina il piano di copia su KERNAIDDATA. Riparazioni sospese.".into()
+                    } else {
+                        "Copia richiesta. Riparazioni sospese in questa sessione.".into()
+                    },
                 );
             }
             return;
@@ -1475,6 +1575,9 @@ impl App {
         // An undo ticket following an apply is not a request for another
         // mutation. U always asks the engine to rediscover the sealed backup.
         let (task, token) = match (task, apply, undo) {
+            (Task::ExportPlan, Some(token), None) => (Task::ExportApply, token),
+            (Task::QPlan, Some(token), None) => (Task::QApply, token),
+            (Task::QRecovery, None, Some(token)) => (Task::QUndo, token),
             (Task::Plan, Some(token), None) => (Task::Apply, token),
             (Task::Recovery, None, Some(token)) => (Task::Undo, token),
             (Task::ServicePlan, Some(token), None) => (Task::ServiceApply, token),
@@ -1559,6 +1662,15 @@ impl App {
             return;
         }
         let op = match plan.task {
+            Task::ExportApply => {
+                let Intent::Inventory(scope) = self.desk.intent else {
+                    return;
+                };
+                Operation::Export(scope, Some(plan.token))
+            }
+            Task::QApply | Task::QUndo => {
+                Operation::Quarantine(plan.task == Task::QUndo, Some(plan.token))
+            }
             Task::Apply => Operation::Apply(plan.token),
             Task::Undo => Operation::Undo(plan.token),
             Task::ServiceApply => Operation::ServiceApply(plan.token),
@@ -1794,6 +1906,20 @@ mod tests {
         assert!(
             matches!(ui.event(Event::Enter),Some(Action::Offline(Intent::Inventory(scope))) if scope.protect)
         );
+    }
+
+    #[test]
+    fn quarantine_recovery_is_local_and_never_opens_other_writes() {
+        let lab = cfg!(feature = "rescue-windows-offline-lab");
+        for undo in [true, false] {
+            let intent = Intent::Quarantine(undo);
+            assert!(intent.route(Task::Recovery) == Task::QRecovery);
+            assert_eq!(intent.permits(Task::QRecovery), lab);
+            assert_eq!(intent.permits(Task::QUndo), lab);
+            assert_eq!(intent.permits(Task::QApply), lab && !undo);
+            assert!(!intent.permits(Task::ExportApply));
+            assert!(!intent.permits(Task::ServiceApply));
+        }
     }
 
     #[test]

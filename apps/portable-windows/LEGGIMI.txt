@@ -1,4 +1,4 @@
-KernAid Agent per Windows x64    |    Anteprima tecnica 0.3.0 · P93
+KernAid Agent per Windows x64    |    Anteprima tecnica 0.3.0 · P94
 
 AVVIO
 Sul file ZIP scegli Estrai tutto e apri KernAid.exe dalla cartella estratta.

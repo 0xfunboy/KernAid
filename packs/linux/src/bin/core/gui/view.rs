@@ -225,7 +225,7 @@ fn sidebar(c: &mut Canvas, app: &mut App, w: i32) {
         WHITE,
         "KernAid",
     );
-    c.text(left + 45, 51, 11, true, 0x93afc3, "RESCUE   /   RC12");
+    c.text(left + 45, 51, 11, true, 0x93afc3, "RESCUE   /   RC13");
     let muted = 0xabc0d0;
     c.rect(Rect(left, 84, w - 2 * left, 1), 0, 0x293f52);
     let page = match app.page {
@@ -1035,6 +1035,7 @@ fn document(c: &mut Canvas, app: &mut App, r: Rect) {
                 | "Misure della sessione Rescue"
                 | "Interpretazione di GemRouter"
                 | "Proteggi prima i dati"
+                | "Ricerca su Microsoft Learn"
                 | "Ipotesi da verificare"
                 | "Prossimo passo"
                 | "Prossimi passi"
@@ -1261,7 +1262,7 @@ pub(super) fn draw(c: &mut Canvas, app: &mut App) {
                     "Scegli con il numero o con le frecce e Invio. R aggiorna l’elenco."
                 }
                 Page::Windows if app.desk.protected => {
-                    "Sessione in sola lettura · Esegui e verifica la copia separatamente prima di intervenire."
+                    "Originali in sola lettura · Riparazioni sospese per questa sessione."
                 }
                 Page::Windows => {
                     "Esc   Cambia volume    ·    Frecce o rotella per leggere i risultati"

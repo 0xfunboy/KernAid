@@ -22,10 +22,21 @@ pub(super) fn volumes(c: &mut Canvas, app: &mut App, r: Rect) {
             "Scegli il volume NTFS per controllare i segnali di integrità. Nessuna riparazione."
         }
         Intent::Inventory(scope) => {
-            scope_text = format!("NTFS · Solo stima, nessuna copia · {}", scope.description());
+            scope_text = if scope.protect && cfg!(feature = "rescue-windows-offline-lab") {
+                format!(
+                    "Sorgente NTFS · {} · Destinazione separata KERNAIDDATA",
+                    scope.description()
+                )
+            } else {
+                format!("NTFS · Solo stima, nessuna copia · {}", scope.description())
+            };
             scope_text.as_str()
         }
         Intent::General => "NTFS per Windows e ClamAV. EFI per Boot Manager e BCD.",
+        Intent::Quarantine(false) => {
+            "Scansiono le cartelle Download. Ogni isolamento richiede un piano verificato."
+        }
+        Intent::Quarantine(true) => "Seleziona il volume sul quale è stato isolato il file.",
         Intent::Antivirus => "Antivirus · Scegli la partizione NTFS da controllare con ClamAV.",
         Intent::Diagnose => "Scelto il volume, avvio la diagnosi in sola lettura.",
         Intent::Repair => "Controllo Windows Update e hosts sul volume NTFS che scegli.",
@@ -369,10 +380,14 @@ pub(super) fn workbench(c: &mut Canvas, app: &mut App, r: Rect) {
         (Task::Recovery, "Backup hosts   U"),
     ]
     .into_iter()
+    .filter(|(task, _)| !matches!(intent, Intent::Quarantine(_)) || *task != Task::Inspect)
     .map(|(task, text)| {
         let task = app.desk.route(task);
         let label = match task {
             Task::Inventory => "Riconta   D",
+            Task::ExportPlan => "Piano copia   P",
+            Task::QPlan => "Quarantena   P",
+            Task::QRecovery => "Ripristina   U",
             Task::ServicePlan => "Piano stampa   P",
             Task::ServiceRecovery => "Backup stampa   U",
             Task::SearchPlan => "Piano ricerca   P",
@@ -610,6 +625,9 @@ pub(super) fn confirmation(c: &mut Canvas, app: &mut App, r: Rect) {
         )
     );
     let title = match app.desk.proposed() {
+        Some(Task::ExportApply) => "Copiare le categorie selezionate?",
+        Some(Task::QApply) => "Isolare il file segnalato?",
+        Some(Task::QUndo) => "Ripristinare un file potenzialmente pericoloso?",
         Some(Task::Undo) => "Ripristinare il file hosts dal backup?",
         Some(Task::Apply) => "Applicare la modifica a hosts?",
         Some(Task::ServiceApply) => "Impostare lo Spooler su avvio automatico?",
@@ -656,7 +674,13 @@ pub(super) fn confirmation(c: &mut Canvas, app: &mut App, r: Rect) {
         let area = Rect(x + w - 248, bottom, 248, 42);
         let hot = target(c, app, area, Action::ConfirmOffline);
         c.rect(area, 8, if hot { 0x792710 } else { WARN });
-        let label = if direct {
+        let label = if app.desk.proposed() == Some(Task::ExportApply) {
+            "Copia e verifica   S"
+        } else if app.desk.proposed() == Some(Task::QApply) {
+            "Isola il file   S"
+        } else if app.desk.proposed() == Some(Task::QUndo) {
+            "Ripristina il file   S"
+        } else if direct {
             "Sì, voglio accesso diretto   S"
         } else if app.desk.proposed() == Some(Task::BootUndo) {
             "Confermo l’annullamento   S"

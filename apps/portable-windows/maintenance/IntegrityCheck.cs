@@ -120,7 +120,7 @@ namespace KernAid.Maintenance
             }
             public void Dispose(){binary.Dispose();}
             internal Result Verify(){return Execute(Arguments(tool),true);}
-#if KERNAID_INTEGRITY_LAB
+#if KERNAID_INTEGRITY_LAB || KERNAID_INTEGRITY_PRIVATE
             internal Result Repair(IntegrityAuthority approved)
             {
                 return Execute(approved.Consume(tool,Hash),false);

@@ -72,10 +72,13 @@ foreach($name in $names | Where-Object { $_.EndsWith('.exe') }){
             }
             # Test entry points are built in separate assemblies that also
             # contain application classes. Keep them out of both packages.
+            $privateTypes=@()
             foreach ($id in $metadata.TypeDefinitions) {
                 $type=$metadata.GetTypeDefinition($id)
                 $ns=$metadata.GetString($type.Namespace)
-                if ($metadata.GetString($type.Name) -match 'Tests$|^(?:TrialBuild|TrialMedia|TrialController|TrialService|FaultService|TrialPin|TrialReport|TrialHistory|TrialChat|TrialChatPipe|ChatPin|IntegrityTrial|IntegrityAuthority|TrialKey|IntegrityChat)$' -or $ns -eq 'KernAid.Lab') {
+                $typeName=$metadata.GetString($type.Name)
+                if($typeName -cin 'ControllerPin','ControllerChat','IntegrityAdvice','IntegrityAuthority','IntegritySession'){$privateTypes+=$typeName}
+                if ($typeName -match 'Tests$|^(?:TrialBuild|TrialMedia|TrialController|TrialService|FaultService|TrialPin|TrialReport|TrialHistory|TrialChat|TrialChatPipe|ChatPin|IntegrityTrial|TrialKey|IntegrityChat)$' -or $ns -eq 'KernAid.Lab') {
                     throw 'Unexpected lab or test code in distribution.'
                 }
                 if (($name -eq 'KernAid.Maintenance.exe' -and $ns -eq 'KernAid.Portable') -or
@@ -83,6 +86,16 @@ foreach($name in $names | Where-Object { $_.EndsWith('.exe') }){
                     throw 'Unexpected code across privilege boundary.'
                 }
             }
+            # The controller-enabled pair has a separate, private signing
+            # reference. Reject any mix with the ordinary public tree.
+            $isControlled=$dir.FullName -cmatch '\AD:\\ailab\\KernAid-RC13-Lab\\Controlled\\(?:Build-[0-9a-f]{32}\\target\\portable-windows-maintenance|KernAid-Windows-P94\\(?:Privata|Senza-chiave))\z' -or
+                $dir.FullName -ceq 'D:\ailab\KernAid-Windows-P94\Privata'
+            if($isControlled){
+                $wanted=if($name -eq 'KernAid.exe'){'ControllerChat,ControllerPin,IntegrityAdvice'}else{'ControllerPin,IntegrityAuthority,IntegritySession'}
+                if($Profile -notin 'SignedCandidate','PrivateCandidate' -or ($privateTypes|Sort-Object) -join ',' -cne $wanted){
+                    throw 'Missing private controller module or invalid profile.'
+                }
+            }elseif($privateTypes.Count){throw 'Private controller code outside the controlled release.'}
             # The product starts a verified existing service. Only the
             # separate VM fixture can register, host or remove a service.
             foreach($id in $metadata.MethodDefinitions) {

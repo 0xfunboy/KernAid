@@ -1,13 +1,13 @@
 # KernAid Agent for Windows
 
-**P93 · 0.3.0.93 · Windows x64 · private lab evaluation**
+**P94 · 0.3.0.94 · Windows x64 · private lab evaluation**
 
-Open `KernAid.exe` directly from the [RC12 USB](../../docs/RESCUE_AI_RC12.md)
+Open the P94 single-file `KernAid.exe` directly from trusted removable media
 as a standard user on a disposable machine with .NET Framework 4.8.
 The [single-file launcher](../../tools/portable-single/Launcher.cs) checks
 the embedded package and prepares its components. The signed GUI and
 [maintenance process](maintenance/README.md) run separately. Windows
-controls elevation. See [P93 packaging and verification](../../docs/RESCUE_AI_RC12.md)
+controls elevation. See [P94 packaging and verification](../../tools/windows-lab/rc12-integrity/README.md)
 and the [Italian operator guide](LEGGIMI.txt).
 
 The keyless edition requires an authorized profile for remote analysis.
@@ -257,6 +257,12 @@ separate application domain with its private profile, declining the AI preview.
 
 ### Private handling
 
+The [P94 release job](../../tools/windows-lab/rc12-integrity/Build-P94.ps1)
+builds and signs two distinct pairs and their launchers. Only the controlled
+private pair contains the pinned public key and guest servicing code for
+SFC and DISM. Adding a provider profile to an ordinary build cannot enable
+that code. Keep the controller's signing key on the lab host.
+
 The owner separately authorized a preconfigured Windows test folder.
 Use `build.ps1 -PrivateTesting -OutDir <new-local-path>` with
 `KERNAID_PRIVATE_GEMROUTER_KEY_FILE` pointing to the existing external
@@ -271,11 +277,33 @@ the medium or a destination PC can reuse the key. Use trusted PCs only.
 
 Open **Pratica → Da Rescue** to inspect local backup and journal evidence. Compare the KA references with the technician report recorded in Rescue. A matching backup alone cannot prove that the current registry or a network service works. Run the separate network check on the installed machine. The reader shows inaccessible evidence without requesting elevation.
 
-For SFC and DISM, see [native checks and images](../../docs/windows-integrity-images.md). Protected-file repairs remain isolated in the guest test controller. Neither the maintenance GUI nor the portable service accepts a raw command from the assistant.
+### Windows system files and component store
+
+On a PC started normally from Windows, open **Manutenzione** for
+[SFC verification, DISM health checks and image backup](../../docs/windows-integrity-images.md).
+An explicit repair request in Full Auto explains why servicing is blocked
+outside a signed lab session. The private launcher alone cannot authorize
+a protected-file replacement. A successful image copy or transfer check
+does not establish that Windows will boot from the restored image.
+
+The [P94 controller](../../tools/windows-lab/rc12-integrity/README.md)
+accepts one explicit repair request at a time for the isolated Windows 11
+guest. For example, “Ripara i file di sistema con SFC.” selects protected
+files and “Ripara l'archivio componenti di Windows con DISM.” selects the
+component store. The latter requires the verified local Windows DVD.
+Both requests enter the signed app's chat submission path. Optional
+GemRouter analysis can rank validation checks. Only the local controller
+and broker can authorize and carry out the selected repair.
+
+Read `NoChange` together with the recorded finding. `AwaitingColdBoot`
+and `RestartRequired` both require a separate boot and verification of the
+same case. `Verified` records the post-boot integrity check for that scope.
+Retest the original symptom separately. For recovery requirements and
+interrupted cases, see [maintenance safeguards](maintenance/README.md#windows-integrity).
 
 ## Release boundary
 
-P93 includes timestamped signatures on the launcher, agent and maintenance
+P94 includes timestamped signatures on the launcher, agent and maintenance
 executable. The signatures identify the Windows build. Production release
 still requires [physical USB qualification](../../docs/windows-usb-qualification-it.md),
 [OEM driver and rollback trials](../../docs/windows-oem-signing-it.md),

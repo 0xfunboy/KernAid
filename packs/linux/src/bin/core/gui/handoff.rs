@@ -9,6 +9,8 @@ pub(super) struct Session {
     pub(super) customer: bool,
     checked: Vec<&'static str>,
     inventory: Option<Inventory>,
+    exported: Option<&'static str>,
+    isolated: Option<&'static str>,
     av: Option<ScanResult>,
     pub(super) protected: bool,
     changes: Vec<Change>,
@@ -35,9 +37,20 @@ impl Session {
         }
     }
 
+    pub(super) fn record_transfer(&mut self, task: Task, result: Option<&'static str>) {
+        if task == Task::ExportApply {
+            self.exported = result;
+            self.inventory = None;
+        } else {
+            self.isolated = result;
+        }
+        self.failed |= result.is_none();
+    }
     pub(super) fn available(&self) -> bool {
         !self.checked.is_empty()
             || self.inventory.is_some()
+            || self.exported.is_some()
+            || self.isolated.is_some()
             || self.av.is_some()
             || self.protected
             || !self.changes.is_empty()
@@ -50,6 +63,7 @@ impl Session {
         self.checked.clear();
         self.incomplete = !complete;
         if task == Task::Inventory {
+            self.exported = None;
             self.inventory = report.inventory.filter(|_| complete);
             self.incomplete = self.inventory.is_none_or(|result| result.incomplete());
             return;
@@ -200,7 +214,19 @@ impl Session {
                 rows.push((false, text.into()));
             }
         }
-        if self.protected {
+        if let Some(message) = self.isolated {
+            rows.push((true, "Quarantena".into()));
+            rows.push((false, message.into()));
+        }
+        if let Some(message) = self.exported {
+            rows.push((true, "Backup verificato".into()));
+            rows.push((false, message.into()));
+            rows.push((
+                false,
+                "Controlla le esclusioni. Le riparazioni restano sospese per questa sessione."
+                    .into(),
+            ));
+        } else if self.protected {
             rows.push((true, "Copia da effettuare".into()));
             rows.push((false,"Riparazioni sospese per questa sessione. Esegui e verifica la copia su un supporto distinto prima di intervenire.".into()));
         }
@@ -234,7 +260,12 @@ impl Session {
                     ));
                 }
             }
-            rows.push((false, "Nessuna quarantena o rimozione.".into()));
+            if self.isolated.is_none() {
+                rows.push((
+                    false,
+                    "Nessuna quarantena automatica durante la scansione.".into(),
+                ));
+            }
         }
         rows.push((true, "Da verificare".into()));
         if self.av.is_some_and(|s| s.alerts > 0) {
@@ -354,6 +385,9 @@ mod tests {
         let shown = text(&session);
         assert!(shown.contains("31") && shown.contains("Avvisi 1") && shown.contains("1234"));
         assert!(shown.contains("Nessuna quarantena") && !shown.contains("testo"));
+        session.record_transfer(Task::QApply, Some("Isolamento completato."));
+        assert!(text(&session).contains("Isolamento completato."));
+        assert!(!text(&session).contains("Nessuna quarantena"));
         assert!(!shown.contains("prova dopo l’avvio"));
         session.customer = true;
         assert!(text(&session).contains("Avvisi 1") && !text(&session).contains("1234"));

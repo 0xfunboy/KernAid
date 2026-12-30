@@ -720,6 +720,13 @@ namespace KernAid.Portable
                 WorkOrder.Continuation(question,currentWork,Last,DateTime.UtcNow) : null;
             string scoped=WorkOrder.WithContext(question,reference);
             var order=new WorkOrder(scoped,Mode,shortcut || Last==null?"":Last.Topic,media,origin==null?null:origin.Topic);
+#if KERNAID_INTEGRITY_PRIVATE
+            if(controlledSession){
+                CaptureControllerRequest(order,!shortcut && !recheck && !online && origin==null && reference==null &&
+                    !media && !incomplete && !backupPending && !supportWarning && restoreRequired==null && currentWork.Count==0);
+                return;
+            }
+#endif
             var execution=new Execution(order,!shortcut && origin==null && !recheck && !online);
             bool retain=origin!=null && currentWork.Contains(origin) && order.Mode==origin.Mode && !incomplete;
             if(!retain){currentWork.Clear();incomplete=false;orderNotice="";}
@@ -739,7 +746,7 @@ namespace KernAid.Portable
                 bool useAI=permitNetwork && Find<CheckBox>("AI").IsChecked==true && Ready &&
                     (origin==null || (origin.Consulted && !origin.Archived));
                 bool imageRequired=BenchPolicy.NeedsImage(order.Question);
-                if(imageRequired){incomplete=true;orderNotice=BenchPolicy.Barrier;useAI=false;}
+                if(imageRequired){incomplete=true;orderNotice=BenchPolicy.IntegrityBarrier(order);useAI=false;}
                 bool localFirst=false;
                 if(!shortcut && !recheck && origin==null && order.Automatic && !order.Backup &&
                     (BenchPolicy.ConnectionIntent(order.Question,"network") || BenchPolicy.ConnectionIntent(order.Question,"updates"))) {

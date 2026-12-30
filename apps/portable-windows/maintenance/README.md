@@ -1,7 +1,7 @@
-# Windows maintenance for KernAid P93
+# Windows maintenance for KernAid P94
 
 **Use disposable Windows x64 systems.** The signed maintenance executable
-ships inside the [P93 launcher](../../../docs/RESCUE_AI_RC12.md).
+ships inside the [P94 launcher](../README.md).
 See the [operator guide](PROVA.txt) for preparation and recovery, the
 [lab protocol](../../../tools/windows-lab/README.md#interruzione-e-ripristino)
 for interruption tests and the [qualification record](../../../docs/CURRENT_STATUS.md)
@@ -9,7 +9,58 @@ for release limits. The service tests do not qualify physical OEM driver updates
 
 ## Windows integrity
 
-Use [the integrity guide](../../../docs/windows-integrity-images.md) for SFC verification and DISM health checks. The shipping broker can request a check on the running OS. It does not contain the authority to repair protected files. [The isolated guest controller](../../../tools/windows-lab/rc12-integrity/README.md) compiles its own authority and requires a tested offline checkpoint, a fresh observation, a one-use signed plan and verification after a cold boot.
+Use [the integrity guide](../../../docs/windows-integrity-images.md) for
+checks and image backups on the running OS. Ordinary P94 builds exclude
+the SFC and DISM repair authority. The private release compiles
+`KERNAID_INTEGRITY_PRIVATE` into a separately signed pair. Both executables
+pin the public key for the lab controller. The ordinary maintenance window
+and local Full Auto service pipe cannot grant this authority.
+
+The [P94 controller](../../../tools/windows-lab/rc12-integrity/README.md)
+requires the dedicated offline KernAid-LAB guest, a measured full parent
+VHDX, evidence of successful boot and checkpoint recovery, a powered-off
+checkpoint and a direct differencing disk. It checks the signed pair
+against the protected release reference and holds both files open.
+The host runs the actual unelevated app in a controlled session.
+The app submits one request through `Prompt`, `Submit` and `Begin`. The
+controller uses an authenticated PowerShell Direct session to load the
+matching signed maintenance assembly in the guest. The guest verifies the
+transfer digest, VM identity, Windows build, volume and network isolation.
+The provider profile stays on the host. A model cannot supply an operation,
+arguments, target, source or approval.
+
+| Scope | Read-only probe | Eligible servicing operation |
+|---|---|---|
+| Protected files | SFC `/verifyonly` | SFC `/scannow` using local Windows resources |
+| Component store | DISM `/Online /Cleanup-Image /ScanHealth` | DISM `/Online /Cleanup-Image /RestoreHealth` with a pinned WIM, `/LimitAccess` and `/NoRestart` |
+
+Both operations target the running Windows 11 Enterprise Evaluation x64
+guest. DISM accepts only the matching Italian 26300.9457 installation
+image at index 1. The controller checks the ISO digest and the broker
+checks the WIM on the guest DVD. The guest remains disconnected.
+This path cannot service an offline Windows volume from Linux.
+
+The controller binds the one-use signed plan to the request, live session,
+case, checkpoint, backup evidence, operation, binaries and measured finding.
+The broker rechecks under the exclusive lock. Only confirmed repairable
+damage permits a write. It seals the plan and pending record with restricted
+ACLs and current-user DPAPI before servicing. Windows controls any
+replacement of protected files. The recovery unit is the entire VM branch.
+
+After `AwaitingColdBoot` or `RestartRequired`, boot the guest again and use
+`Resume` for the same case. The broker requires a changed boot identity
+and matching records before repeating the probe. `Verified` refers only
+to that probe. With `Interrupted`, `RecoveryRequired`, missing evidence
+or an ambiguous state, preserve the branch and stop further servicing.
+Let any running Windows operation finish before shutting down.
+
+The [rollback procedure](../../../tools/windows-lab/rc12-integrity/README.md)
+requires the VM to be off and all affected cases to be accounted for.
+The normal path preserves the differencing disk and verifies its hash and
+chain before restoring the original checkpoint. For a verified rollback
+trial, `-RetainSnapshot` can preserve the branch in a second local checkpoint.
+Both states then depend on the same storage and parent. Keep an independent
+backup. `RestoredOffline` still requires a boot and functional verification.
 
 ## Approval and execution
 

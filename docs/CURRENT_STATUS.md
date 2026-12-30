@@ -1,10 +1,16 @@
 # Stato di KernAid
 
-**30 dicembre 2026 · Rescue RC12 F5 e Windows P93 · x64 · collaudo privato**
+**30 dicembre 2026 · Rescue RC13 G4 e Windows P94 · x64 · collaudo privato**
 
-Il [verbale RC12](RESCUE_AI_RC12.md) riporta i risultati, i limiti e le impronte. L’applicazione Windows è alla versione `0.3.0.93`. La firma BISP&D S.R.L. riguarda gli eseguibili Windows. L’immagine USB ha un’impronta indipendente per ogni edizione.
+Il [verbale RC13](RESCUE_AI_RC13.md) riporta i risultati, i limiti e le impronte. L’applicazione Windows è alla versione `0.3.0.94`. La firma BISP&D S.R.L. riguarda gli eseguibili Windows. L’immagine USB ha un’impronta indipendente per ogni edizione.
 
-## Prove sulla RC12
+## Prove sulla RC13
+
+Le due configurazioni Rust hanno superato 141 e 154 prove in QEMU. La copia selettiva privata utilizza un disco di destinazione separato, conserva gli originali e verifica i contenuti dopo la riapertura di NTFS. Le categorie interessano tutti i profili locali nelle cartelle standard. La quarantena privata richiede una rilevazione univoca nei file diretti di Download. Le copie di sicurezza sullo stesso volume e i dati esportati sono in chiaro.
+
+DISM e SFC hanno riparato due risorse Windows mancanti. Le verifiche a freddo hanno confermato entrambe le riparazioni. Un ulteriore avvio dopo il rollback ha riprodotto i due guasti iniziali. Il flusso di collaudo P94 usa la chat di Windows, il consulto GemRouter e un broker nella VM isolata. La scrittura richiede un controller esterno, la verifica del disco padre e un checkpoint avviabile. Una chiavetta avviata direttamente non dispone di questa garanzia. Vedi [procedura e limiti](../tools/windows-lab/rc12-integrity/README.md).
+
+## Prove sulla [RC12](RESCUE_AI_RC12.md)
 
 Le verifiche statiche hanno riguardato entrambe le configurazioni Linux. In QEMU sono passati 139 test Rust. Il banco ha distinto la consultazione del modello dall’autorizzazione dei singoli piani. La stima dei file selezionati su NTFS e la scansione ClamAV in Rescue restano in sola lettura.
 
@@ -59,7 +65,7 @@ Il consulto remoto può fallire la validazione. Nella prova B3 del Boot Manager 
 ## Cosa manca per la 1.0
 
 - Provare la stessa immagine su fisso e portatile con bus USB reale, anche senza rete. Controllare compatibilità del firmware, input, video, preferenze e riuso della cache. Verificare anche la perdita di alimentazione durante una scrittura su FAT.
-- Verificare altre revisioni di Windows, driver OEM su periferiche reali, rollback e ripristino da immagine su un disco indipendente. Le scritture SFC e DISM sono escluse dall’app distribuita.
+- Verificare altre revisioni di Windows, driver OEM su periferiche reali, rollback e ripristino da immagine su un disco indipendente. Le scritture SFC e DISM restano riservate al controller del laboratorio. Provare recupero dopo interruzione, copie di grandi dimensioni e ripristino su un secondo disco fisico.
 - Completare il collaudo con tecnici, profili operativi e pacchetti privi della chiave di test. Verificare i diritti di distribuzione dei componenti Microsoft prima di distribuire le immagini.
 - Qualificare separatamente Desk, Fleet e il percorso Rescue con Vault. La prova RC8 non estende le garanzie di quei prodotti.
 

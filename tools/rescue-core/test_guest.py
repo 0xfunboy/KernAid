@@ -30,12 +30,14 @@ $bb poweroff -f
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path, default=build.REPO / "target/core-cache")
+    parser.add_argument("--windows-lab", action="store_true", help="Include the private offline handlers on a RAM disk")
     args = parser.parse_args()
     qemu = shutil.which("qemu-system-x86_64")
     if not qemu:
         parser.error("qemu-system-x86_64 is required")
     cargo = subprocess.run(
         ["cargo", "test", "--no-run", "--locked", "--release", "--message-format=json",
+         *(["--features", "rescue-windows-offline-lab"] if args.windows_lab else []),
          "--target", build.TARGET, "-p", "kernaid-linux-pack", "--bin", build.APP],
         cwd=build.REPO, stdout=subprocess.PIPE,
     )

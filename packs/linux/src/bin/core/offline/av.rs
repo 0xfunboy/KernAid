@@ -281,7 +281,7 @@ fn targets(root: &Path, full: bool) -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-const SUMMARY: &str = "----------- SCAN SUMMARY -----------";
+pub(super) const SUMMARY: &str = "----------- SCAN SUMMARY -----------";
 
 // Keep only the tail, even for millions of detections. No log on the target.
 fn capture(mut output: UnixStream) -> std::io::Result<Vec<u8>> {
@@ -391,16 +391,20 @@ impl ScanResult {
     }
 }
 
-pub(super) fn scan(
-    root: &Path,
-    full: bool,
-    tx: &Progress,
-) -> Result<(Vec<String>, String, ScanResult)> {
+pub(super) struct Observation {
+    pub files:u32,
+    pub infected:u32,
+    pub errors:u32,
+    pub daily:u32,
+    pub tail:Vec<u8>
+}
+
+pub(super) fn check(paths:&[PathBuf],full:bool,listed:bool,tx:&Progress)->Result<Observation>{
+    if paths.is_empty() || paths.iter().any(|p|!p.is_absolute()) {return Err(IO.into())}
     let active = ACTIVE.try_lock().map_err(|_| BUSY)?;
     let db = active
         .as_ref()
         .map_or(Path::new(DEFAULT), |d| d.0.as_path());
-    let paths = targets(root, full)?;
     let tmp = Ram::new(true)?;
     let daily = verify(db, None, &tmp, tx)?;
     let (reader, writer) = UnixStream::pair().map_err(|_| IO)?;
@@ -414,7 +418,7 @@ pub(super) fn scan(
         "--bytecode-unsigned=no",
         "--stdout",
         "--infected",
-        "--recursive=yes",
+        if listed {"--recursive=no"} else {"--recursive=yes"},
         "--max-dir-recursion=40",
         "--cross-fs=no",
         "--follow-dir-symlinks=0",
@@ -429,9 +433,9 @@ pub(super) fn scan(
     ])
     .arg(format!("--database={}", db.display()))
     .arg(format!("--tempdir={}", tmp.0.display()))
-    .args(&paths)
+    .args(paths)
     .stdout(Stdio::from(OwnedFd::from(writer)));
-    let scope = if full { "volume completo" } else { "rapida" };
+    let scope = if listed {"Download"} else if full { "volume completo" } else { "rapida" };
     let code = run(
         &mut cmd,
         if full { 3000 } else { 240 },
@@ -446,6 +450,18 @@ pub(super) fn scan(
     mark(&format!(
         "KERNAID_AV_RESULT files={files} infected={infected} errors={errors}"
     ));
+
+    Ok(Observation{files,infected,errors,daily:daily.number,tail})
+}
+
+pub(super) fn scan(
+    root: &Path,
+    full: bool,
+    tx: &Progress,
+) -> Result<(Vec<String>, String, ScanResult)> {
+    let paths = targets(root, full)?;
+    let scope = if full { "volume completo" } else { "rapida" };
+    let Observation{files,infected,errors,daily,tail}=check(&paths,full,false,tx)?;
     let summary = format!(
         "ClamAV {scope} · file {files}, avvisi {infected}, errori {errors}. Max 64 MiB per file. Nessuna rimozione."
     );
@@ -454,11 +470,11 @@ pub(super) fn scan(
         files,
         alerts: infected,
         errors,
-        daily: daily.number,
+        daily,
         quick_folders: if full { 0 } else { paths.len() },
     };
     let mut lines = vec![
-        format!("ClamAV · {scope} · firme daily {}", daily.number),
+        format!("ClamAV · {scope} · firme daily {daily}"),
         format!("File analizzati {files} · Avvisi {infected} · Errori {errors}"),
         outcome.status().to_owned(),
     ];

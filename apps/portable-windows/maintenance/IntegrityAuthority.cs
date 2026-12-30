@@ -1,7 +1,6 @@
-// Deliberately absent from the portable retail broker. No CLI or provider
-// can create an authority. The isolated controller pins a fresh verification
-// key and signs a single disk/operation/rollback tuple per build.
-#if KERNAID_INTEGRITY_LAB
+// Only the explicitly provisioned controlled build and the RC12 lab
+// runner include this operation. The ordinary package has no writer.
+#if KERNAID_INTEGRITY_LAB || KERNAID_INTEGRITY_PRIVATE
 using System;
 using System.Globalization;
 using System.IO;
@@ -37,7 +36,16 @@ namespace KernAid.Maintenance
                 Check.Require(rsa.VerifyData(Encoding.UTF8.GetBytes(packet),signature,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1),Denied);
             }
             var p=packet.Split('|');
-            Check.Require(p.Length==12 && p[0]=="KernAid.Integrity.Lab.v1" &&
+#if KERNAID_INTEGRITY_PRIVATE
+            Check.Require(p.Length==17 && p[0]=="KernAid.Integrity.Portable.v2" &&
+                Regex.IsMatch(p[12],@"\A[0-9a-f]{32}\z") && p[12]!=new string('0',32) &&
+                p[11]!="-" && (p[1]=="Resume" ? p[16]=="PostBoot" : p[16]=="Damaged"),Denied);
+            foreach(int n in new[]{13,14,15})
+                Check.Require(Regex.IsMatch(p[n],@"\A[0-9a-f]{64}\z") && p[n]!=new string('0',64),Denied);
+#else
+            Check.Require(p.Length==12 && p[0]=="KernAid.Integrity.Lab.v1",Denied);
+#endif
+            Check.Require(
                 (p[1]=="Scannow" || p[1]=="RestoreHealth" || p[1]=="Resume") &&
                 (p[2]=="ProtectedFiles" || p[2]=="ComponentStore") &&
                 (p[1]=="Resume" || (p[1]=="Scannow")== (p[2]=="ProtectedFiles")),Denied);
@@ -53,6 +61,9 @@ namespace KernAid.Maintenance
             Check.Require(Int64.TryParse(p[9],NumberStyles.None,CultureInfo.InvariantCulture,out time) && time>0 &&
                 p[10]=="BootVerified+RecoveryVerified" && time<=now+TimeSpan.FromSeconds(30).Ticks &&
                 time>=now-TimeSpan.FromMinutes(10).Ticks,Denied);
+#if KERNAID_INTEGRITY_PRIVATE
+            Check.Require(now-time<=TimeSpan.FromSeconds(60).Ticks,Denied);
+#endif
             return p;
         }
         IntegrityAuthority(string[] p,string tool,string signature)
@@ -60,7 +71,11 @@ namespace KernAid.Maintenance
             verb=p[1];id=p[3];source=p[7];signatureDigest=signature;request=p[11];
             target=p[2]=="ProtectedFiles"?IntegrityCheck.Probe.ProtectedFiles:IntegrityCheck.Probe.ComponentStore;
             boot=Hardware.Boot();toolHash=tool;
+#if KERNAID_INTEGRITY_PRIVATE
+            proof=Check.Join(p[4],p[5],p[6],p[10],p[13],p[14]);
+#else
             proof=Check.Join(p[4],p[5],p[6],p[10]);
+#endif
             binding=Check.Join("Integrity.1",id,Store.Host(),proof,p[2],p[7],p[8],toolHash,request);
             issued=long.Parse(p[9],CultureInfo.InvariantCulture);
             record=Path.Combine(DirectoryPath(),id);
@@ -78,7 +93,7 @@ namespace KernAid.Maintenance
         }
         static void Context()
         {
-            IntegrityTrial.Guest();
+            IntegritySession.Guest();
             Operations.CheckOutstanding();
             Hardware.CheckRestart();
             Check.Require(!File.Exists(@"C:\Windows\WinSxS\pending.xml") && new DriveInfo(@"C:\").AvailableFreeSpace>=8L*1024*1024*1024,Denied);
@@ -151,7 +166,7 @@ namespace KernAid.Maintenance
         }
         string Result(string state,string prior,int exit,bool started,bool rollback,bool verified)
         {
-            return IntegrityTrial.Encode(new {Action=verb,CaseId=id,State=state,Before=prior,Exit=exit,RepairRequested=started,
+            return IntegritySession.Encode(new {Action=verb,CaseId=id,State=state,Before=prior,Exit=exit,RepairRequested=started,
                 RequiresCheckpointRecovery=rollback,PostBootVerified=verified,Target=target.ToString(),Binding=binding});
         }
         string Begin(IntegrityCheck.ToolLease lease)
@@ -219,9 +234,13 @@ namespace KernAid.Maintenance
         }
         public static string Execute(string packet,string signature)
         {
-            IntegrityTrial.Guest();
+            IntegritySession.Guest();
             byte[] seal=Convert.FromBase64String(signature);
+#if KERNAID_INTEGRITY_PRIVATE
+            var p=Parse(packet,seal,Convert.FromBase64String(ControllerPin.Modulus),DateTime.UtcNow.Ticks);
+#else
             var p=Parse(packet,seal,Convert.FromBase64String(TrialKey.Modulus),DateTime.UtcNow.Ticks);
+#endif
             using(var operation=Store.Lock()){
                 Context();
                 Store.Create(DirectoryPath());

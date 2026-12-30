@@ -14,6 +14,17 @@ namespace KernAid.Portable
     internal static class BenchPolicy
     {
         internal const string Barrier="Riparazione sospesa. Puoi controllare i file protetti con SFC e l’archivio componenti con DISM senza riparare. Per intervenire serve una copia completa con prova di ripristino e avvio.";
+        internal static string IntegrityBarrier(WorkOrder order)
+        {
+            if(order.Automatic && IntegrityScope(order)!=IntegritySubject.Unspecified){
+#if KERNAID_INTEGRITY_PRIVATE
+                return "Riparazione sospesa. Nessuna sessione firmata attiva per KernAid-LAB. Servono copia avviabile verificata, checkpoint e piano monouso. Su questo PC sono disponibili controllo e backup.";
+#else
+                return "Riparazione sospesa. Questa edizione consente i controlli SFC e DISM e il backup. Le riparazioni richiedono la sessione privata del laboratorio e una prova di ripristino.";
+#endif
+            }
+            return Barrier;
+        }
         internal const string IntegrityTitle="Integrità di Windows";
         internal const string IntegrityOutcome="Nessuna riparazione avviata. I controlli di integrità sono locali.";
         internal const string IntegrityPlan="Per il controllo scegli «File protetti · SFC» o «Archivio componenti · DISM». Non serve un disco esterno. Per il backup prepara un disco USB dedicato, distinto dalla chiavetta con KernAid. La copia richiede un disco esterno fisso GPT e NTFS con BitLocker attivo e sbloccato. Conserva la chiave di recupero separatamente. La verifica dell’immagine non sostituisce la prova di ripristino e avvio.";

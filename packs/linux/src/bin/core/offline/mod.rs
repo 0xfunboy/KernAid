@@ -21,8 +21,14 @@ mod hosts;
 mod integrity;
 mod link;
 pub(crate) use link::{Link, NetworkReport};
+#[cfg(feature = "rescue-windows-offline-lab")]
+mod quarantine;
 mod runtime;
 mod service_hive;
+#[cfg(feature = "rescue-windows-offline-lab")]
+mod transfer;
+#[cfg(feature = "rescue-windows-offline-lab")]
+mod user_export;
 mod user_files;
 pub(crate) use av::ScanResult;
 use hosts::Kind;
@@ -44,6 +50,8 @@ pub(super) enum Action {
     Inspect,
     Integrity,
     Inventory(DataScope),
+    Export(DataScope, Option<String>),
+    Quarantine(bool, Option<String>),
     Quick,
     Full,
     Update,
@@ -74,6 +82,7 @@ pub(super) enum Action {
 pub(super) struct Report {
     pub lines: Vec<String>,
     pub inventory: Option<Inventory>,
+    pub transfer: Option<&'static str>,
     pub av: Option<ScanResult>,
     pub apply: Option<String>,
     pub undo: Option<String>,
@@ -240,16 +249,16 @@ impl<'a> Selected<'a> {
 fn mounts() -> Result<String> {
     fs::read_to_string("/proc/self/mounts").map_err(|_| CLOSED.into())
 }
-fn active() -> Result<bool> {
+fn active(at: &str) -> Result<bool> {
     Ok(mounts()?
         .lines()
-        .any(|s| s.split_ascii_whitespace().nth(1) == Some(ROOT)))
+        .any(|s| s.split_ascii_whitespace().nth(1) == Some(at)))
 }
 
-fn do_mount(selected: &Selected, rw: bool) -> Result<()> {
+fn do_mount(selected: &Selected, rw: bool, at: &str) -> Result<()> {
     let source = &selected.source;
     selected.current()?;
-    require(!active()?, CLOSED)?;
+    require(!active(at)?, CLOSED)?;
     let existing = mounts()?;
     require(
         !existing
@@ -257,10 +266,10 @@ fn do_mount(selected: &Selected, rw: bool) -> Result<()> {
             .any(|s| s.split_ascii_whitespace().next() == Some(source)),
         UNSAFE,
     )?;
-    if !Path::new(ROOT).exists() {
-        fs::create_dir(ROOT).map_err(|_| CLOSED)?;
+    if !Path::new(at).exists() {
+        fs::create_dir(at).map_err(|_| CLOSED)?;
     }
-    require(fs::symlink_metadata(ROOT).is_ok_and(|s| s.is_dir()), CLOSED)?;
+    require(fs::symlink_metadata(at).is_ok_and(|s| s.is_dir()), CLOSED)?;
     let efi = super::is_esp(selected.part);
     if rw && !efi {
         let rc = bounded(
@@ -284,14 +293,14 @@ fn do_mount(selected: &Selected, rw: bool) -> Result<()> {
         );
         bounded(
             Command::new("/usr/bin/busybox")
-                .args(["mount", "-t", "vfat", "-o", &flags, source, ROOT]),
+                .args(["mount", "-t", "vfat", "-o", &flags, source, at]),
             12,
             None,
             "Apertura EFI",
         )?
     } else {
         bounded(
-            helper("ntfs-3g").args(["-o", opts, source, ROOT]),
+            helper("ntfs-3g").args(["-o", opts, source, at]),
             15,
             None,
             "Apertura NTFS",
@@ -307,7 +316,7 @@ fn do_mount(selected: &Selected, rw: bool) -> Result<()> {
     let fields = list
         .lines()
         .map(|l| l.split_ascii_whitespace().collect::<Vec<_>>())
-        .find(|fields| fields.get(1) == Some(&ROOT))
+        .find(|fields| fields.get(1) == Some(&at))
         .ok_or(UNSAFE)?;
     require(
         fields.len() >= 4
@@ -324,27 +333,28 @@ fn do_mount(selected: &Selected, rw: bool) -> Result<()> {
     )
 }
 
-fn close_volume() -> Result<()> {
-    if active()? {
+fn close_volume(at: &str) -> Result<()> {
+    if active(at)? {
         let rc = bounded(
-            Command::new("/usr/bin/busybox").args(["umount", ROOT]),
+            Command::new("/usr/bin/busybox").args(["umount", at]),
             15,
             None,
             "Chiusura NTFS",
         )?;
-        require(rc == 0 && !active()?, CLOSED)?;
+        require(rc == 0 && !active(at)?, CLOSED)?;
     }
     Ok(())
 }
 
 struct Lease<'a> {
     selected: &'a Selected<'a>,
+    at: &'static str,
     writing: bool,
     valid: bool,
 }
 impl Lease<'_> {
     fn finish(&mut self) -> Result<()> {
-        let unmount = close_volume();
+        let unmount = close_volume(self.at);
         if self.writing {
             let part = self.selected.set(self.selected.part, true);
             let parent = self.selected.set(self.selected.disk, true);
@@ -371,8 +381,18 @@ fn with_volume<T>(
     write: bool,
     task: impl FnOnce(&Path) -> Result<T>,
 ) -> Result<T> {
-    require(!active()?, CLOSED)?;
+    with_mount(target, write, ROOT, task)
+}
+
+fn with_mount<T>(
+    target: &Selected,
+    write: bool,
+    at: &'static str,
+    task: impl FnOnce(&Path) -> Result<T>,
+) -> Result<T> {
+    require(!active(at)?, CLOSED)?;
     let mut lease = Lease {
+        at,
         selected: target,
         writing: write,
         valid: true,
@@ -405,9 +425,9 @@ fn with_volume<T>(
                 STALE,
             )?;
         }
-        do_mount(target, write)?;
+        do_mount(target, write, at)?;
         target.current()?;
-        task(Path::new(ROOT))
+        task(Path::new(at))
     })();
     lease.finish()?;
     result
@@ -802,6 +822,8 @@ fn file_kind(action: &Action) -> Option<Kind> {
         Action::Plan | Action::Recovery | Action::Apply(_) | Action::Undo(_) => Some(Kind::Hosts),
         Action::Inspect
         | Action::Integrity
+        | Action::Export(_, _)
+        | Action::Quarantine(_, _)
         | Action::Inventory(_)
         | Action::Update
         | Action::Quick
@@ -992,6 +1014,8 @@ pub(super) fn run(disks: Vec<Device>, index: usize, action: Action, tx: Progress
             .map_err(|_| "Un controllo è già in corso.")?;
         #[cfg(feature = "rescue-windows-offline-lab")]
         let approval = TICKET.lock().map_err(|_| STALE)?.take();
+        #[cfg(feature = "rescue-windows-offline-lab")]
+        let transfer = transfer::take()?;
         notify(&tx, "Verifico il volume e la chiavetta…")?;
         let target = Selected::new(&disks, index)?;
         if super::is_esp(target.part)
@@ -1050,6 +1074,31 @@ pub(super) fn run(disks: Vec<Device>, index: usize, action: Action, tx: Progress
             }
         }
         match action {
+            Action::Export(_, _) | Action::Quarantine(_, _) => {
+                #[cfg(feature = "rescue-windows-offline-lab")]
+                return transfer::execute(&disks, &target, action, transfer, &tx);
+                #[cfg(not(feature = "rescue-windows-offline-lab"))]
+                {
+                    let operation = match action {
+                        Action::Export(scope, token) => {
+                            if scope.protect && token.is_none() {
+                                "Piano di copia"
+                            } else {
+                                "Copia selettiva"
+                            }
+                        }
+                        Action::Quarantine(undo, token) => match (undo, token) {
+                            (true, _) => "Ripristino dalla quarantena",
+                            (false, None) => "Piano di isolamento",
+                            _ => "Isolamento",
+                        },
+                        _ => return Err(STALE.into()),
+                    };
+                    Err(format!(
+                        "{operation} disponibile solo nel laboratorio privato."
+                    ))
+                }
+            }
             Action::Inventory(scope) => with_volume(&target, false, |root| {
                 let inventory = user_files::count(root, scope, &tx)?;
                 Ok(Report {

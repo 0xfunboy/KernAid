@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const TYPES: [(&str, &[&str], &[&str]); 7] = [
+pub(super) const TYPES: [(&str, &[&str], &[&str]); 7] = [
     ("PDF", &["pdf"], &["pdf"]),
     (
         "Foto",
@@ -46,7 +46,7 @@ const TYPES: [(&str, &[&str], &[&str]); 7] = [
         &["pst", "mbox", "eml", "msg"],
     ),
 ];
-const FOLDERS: &[&str] = &[
+pub(super) const FOLDERS: &[&str] = &[
     "desktop",
     "documents",
     "downloads",
@@ -54,8 +54,8 @@ const FOLDERS: &[&str] = &[
     "music",
     "videos",
 ];
-const MAX_ENTRIES: u32 = 150_000;
-const MAX_DEPTH: usize = 24;
+pub(super) const MAX_ENTRIES: u32 = 150_000;
+pub(super) const MAX_DEPTH: usize = 24;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DataScope {
@@ -124,7 +124,24 @@ impl DataScope {
                 )
                 && !(words.get(i + 1) == Some(&"si") && words.get(i + 2) == Some(&"avvia"))
         });
+        // A copy may include all profiles, so accept only explicit whole
+        // categories. Unknown names, paths, dates and narrower formats
+        // must never turn into an export of the broader group.
+        let broad_copy = copy && words.iter().any(|w| !matches!(*w,
+            "salva" | "salvare" | "salvami" | "salvate" | "salvatemi" | "salvataggio"
+            | "copia" | "copiami" | "copiate" | "copiatemi" | "copiare" | "esporta"
+            | "proteggi" | "conserva" | "metti" | "al" | "sicuro"
+            | "backup" | "fai" | "esegui" | "crea" | "effettua"
+            | "pdf" | "foto" | "fotografie" | "immagini" | "video" | "filmati"
+            | "documenti" | "audio" | "archivi" | "posta" | "locale" | "mail" | "email"
+            | "un" | "una" | "i" | "le" | "la" | "gli" | "il" | "l" | "dei"
+            | "delle" | "degli" | "della" | "e" | "tutti" | "tutte" | "solo"
+            | "su" | "sulla" | "chiavetta" | "usb" | "kernaiddata" | "prima"
+            | "poi" | "ripristina" | "ripara" | "windows" | "non" | "parte"
+            | "funziona" | "va" | "risponde" | "si" | "avvia" | "rete" | "update"
+        ));
         if excluded
+            || broad_copy
             || any(&[
                 "escludi",
                 "tranne",
@@ -145,7 +162,7 @@ impl DataScope {
         })
     }
 
-    fn includes(self, index: usize) -> bool {
+    pub(super) fn includes(self, index: usize) -> bool {
         self.mask & (1 << index) != 0
     }
 
@@ -174,6 +191,12 @@ pub(crate) struct Inventory {
 }
 
 impl Inventory {
+    pub(crate) fn ready_for_export(&self, scope: DataScope) -> bool {
+        self.scope == scope
+            && scope.protect
+            && !self.incomplete()
+            && self.groups.iter().any(|(count, _)| *count > 0)
+    }
     pub(crate) fn incomplete(&self) -> bool {
         self.limited || self.errors > 0 || self.folders == 0
     }
@@ -181,6 +204,9 @@ impl Inventory {
     pub(crate) fn lines(&self) -> Vec<String> {
         let mut out = vec!["Solo inventario. Nessun file copiato o verificato.".into()];
         if self.scope.mask == 0 {
+            if self.scope.protect {
+                out.push("Copia bloccata. Non posso applicare filtri per nome, percorso, periodo o formato specifico. Per tutti i profili chiedi, ad esempio, «Salva PDF e foto».".into());
+            }
             out.push("Richiedi una stima per PDF, foto, video, documenti, audio, archivi o posta locale.".into());
             out.push(
                 "Le applicazioni richiedono un’esportazione specifica e una prova di ripristino."
@@ -388,6 +414,12 @@ mod tests {
             &["salva", "tutto", "tranne", "foto"],
             &["non", "salvare", "le", "foto"],
             &["backup", "gestionale"],
+            &["salva", "i", "pdf", "senza", "le", "foto"],
+            &["salva", "solo", "i", "jpg", "di", "mario"],
+            &["salva", "solo", "i", "pdf", "del", "desktop"],
+            &["annulla", "backup", "pdf"],
+            &["salva", "jpg"],
+            &["esporta", "i", "pdf", "2024"],
         ] {
             let scope = DataScope::request(request).unwrap();
             assert!(scope.protect && scope.mask == 0);

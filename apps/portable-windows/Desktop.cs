@@ -19,7 +19,7 @@ using Microsoft.Win32;
 [assembly:System.Reflection.AssemblyProduct("KernAid")]
 [assembly:System.Reflection.AssemblyCompany("0xfunboy")]
 [assembly:System.Reflection.AssemblyVersion("0.3.0.0")]
-[assembly:System.Reflection.AssemblyFileVersion("0.3.0.93")]
+[assembly:System.Reflection.AssemblyFileVersion("0.3.0.94")]
 
 namespace KernAid.Portable
 {
@@ -68,6 +68,9 @@ namespace KernAid.Portable
                 if(args.Length==0) MessageBox.Show("Apri KernAid con un account standard o senza elevazione. Soltanto la manutenzione richiede privilegi amministrativi.","KernAid");
                 return 2;
             }
+#if KERNAID_INTEGRITY_PRIVATE
+            if(args.Length==1 && args[0]=="--controlled-integrity")return ControllerChat.Run();
+#endif
             if(args.Length==1 && args[0]=="--image-code")return OcrReader.Child();
             bool portable=args.Length==1 && args[0]=="--portable-profile";
             if(args.Length>0 && !portable) return Workers.Child(args);
