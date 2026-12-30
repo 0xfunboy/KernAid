@@ -9,6 +9,59 @@ using System.Windows.Controls;
 
 namespace KernAid.Portable
 {
+    // The local request chooses the scope. The remote service can only rank
+    // relevant checks. No path, command, diagnosis or permission comes back.
+    internal static class IntegrityConsult
+    {
+        internal static bool Eligible(WorkOrder order)
+        {
+            return order!=null && !order.Backup && !order.Limited && order.Proposal==null &&
+                order.Topics.Length==1 && order.Topics[0]=="generic" &&
+                BenchPolicy.IntegrityView(order).StartsWith("integrity_",StringComparison.Ordinal);
+        }
+
+        internal static string Input(WorkOrder order,CaseFile sample)
+        {
+            if(!Eligible(order) || sample==null || !sample.SystemIntegrity || sample.Question!=order.Question ||
+                !WorkOrder.Fresh(sample,DateTime.UtcNow) || sample.MediaWarning || Agent.Sensitive(order.Question) ||
+                sample.ExecutionLog!="" || sample.Receipt!="" || sample.Verified)return "";
+            string scope=BenchPolicy.IntegrityView(order);
+            string disks="physical.checks_clear="+(Execution.HealthyMedia(sample)?"1":"0");
+            string request="integrity.scope="+scope;
+            var checks=new[] {
+                new {id="check_disk",fact=disks,check="Verificare lo stato del disco prima di sollecitarlo."},
+                new {id="image",fact=request,check="Verificare copia, chiave di recupero e disponibilità di WinRE."},
+                new {id="local_source",fact=request,check="Confrontare edizione, lingua e build della sorgente DISM."},
+                new {id="verify",fact=request,check="Confermare il danno con una verifica nativa prima di intervenire."},
+                new {id="reboot",fact=request,check="Verificare di nuovo Windows dopo il riavvio."}
+            };
+            return Wire.Json().Serialize(new {
+                topic="generic",question=order.Question,available=new string[0],
+                observations=new[]{new {id="physical",facts=new[]{disks}},new {id="integrity",facts=new[]{request}}},
+                checks=checks.Where(x=>scope!="integrity_sfc" || x.id!="local_source").ToArray()
+            });
+        }
+
+        internal static string Interpret(string answer,WorkOrder order)
+        {
+            if(!Eligible(order) || String.IsNullOrEmpty(answer) || answer.Length>512)return "";
+            const string choice=@"(check_disk|image|local_source|verify|reboot)";
+            var m=Regex.Match(answer,@"\A\s*\{\s*""checks""\s*:\s*\[\s*"""+choice+@"""(?:\s*,\s*"""+choice+@""")?\s*\]\s*\}\s*\z");
+            if(!m.Success || m.Groups[1].Value==m.Groups[2].Value)return "";
+            var ids=new[]{m.Groups[1].Value,m.Groups[2].Value};
+            if(ids.Contains("local_source") && BenchPolicy.IntegrityView(order)=="integrity_sfc")return "";
+            return String.Join(" ",ids.Where(id=>id!="").Select(id=>{
+                switch(id){
+                    case "check_disk":return "Controlla prima lo stato del disco.";
+                    case "image":return "Tieni a portata di mano la chiave BitLocker e verifica che WinRE sia disponibile.";
+                    case "local_source":return "Per DISM usa una sorgente della stessa build, edizione e lingua.";
+                    case "verify":return "Il piano verifica il danno prima di correggerlo.";
+                    default:return "Dopo il riavvio riapri Integrità per verificare il risultato.";
+                }
+            }));
+        }
+    }
+
     // The local policy applies only to the operator's selected action.
     // AI cannot supply a path, select a scan scope or issue a search ticket.
     internal static class BenchPolicy

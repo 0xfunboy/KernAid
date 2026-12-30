@@ -21,7 +21,7 @@ import zlib
 
 import usb
 from usb import require, sha
-from usb_single import LAYOUT, LAUNCHER_SHA256, P93_SHA256, P94_SHA256, P95_SHA256
+from usb_single import LAYOUT, launcher_sha256
 from rc7_parent import BOOT_SHA
 
 
@@ -178,8 +178,9 @@ def icons(pe):
     return result
 
 
-def launcher(pe, private, defs, *, p93=False, p94=False, p95=False):
-    require(sha(pe) == (P95_SHA256 if p95 else P94_SHA256 if p94 else P93_SHA256 if p93 else LAUNCHER_SHA256)[private], "wrong signed launcher receipt")
+def launcher(pe, private, defs, *, p93=False, p94=False, p95=False, p96=False):
+    require(sha(pe) == launcher_sha256(private, p93=p93, p94=p94, p95=p95, p96=p96),
+            "wrong signed launcher receipt")
     sizes = icons(pe)
     # The pinned .NET launcher prefixes its embedded ZIP with its exact size.
     start = pe.find(b"PK\x03\x04")

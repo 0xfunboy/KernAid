@@ -53,15 +53,53 @@ namespace KernAid.Maintenance
             var ok=r(0,Finding.Healthy);
             var applied=r(0,Finding.Unknown);
             var restart=r(3010,Finding.Unknown);
-            Assert(IntegrityRepair.Disposition(applied,true,ok)=="AwaitingColdBoot");
-            Assert(IntegrityRepair.Disposition(applied,true,null)=="RecoveryRequired");
-            Assert(IntegrityRepair.Disposition(applied,true,r(0,Finding.Damaged))=="RecoveryRequired");
-            Assert(IntegrityRepair.Disposition(applied,true,new IntegrityCheck.Result(dism,Finding.Healthy,0,ok.Digest,1))=="RecoveryRequired");
-            Assert(IntegrityRepair.Disposition(restart,true,null)=="AwaitingColdBoot");
-            Assert(IntegrityRepair.Disposition(restart,false,null)=="RecoveryRequired");
-            Assert(IntegrityRepair.Disposition(r(-1,Finding.Interrupted),true,null)=="Interrupted");
-            Assert(IntegrityRepair.Disposition(applied,true,r(-1,Finding.Interrupted))=="Interrupted");
-            Assert(IntegrityRepair.Disposition(r(5,Finding.Unknown),true,ok)=="RecoveryRequired");
+            bool next;
+            Assert(IntegrityRepair.Disposition(applied,ok,out next)=="AwaitingColdBoot" && next);
+            Assert(IntegrityRepair.Disposition(applied,r(0,Finding.Damaged),out next)=="RecoveryRequired" && !next);
+            Assert(IntegrityRepair.Disposition(restart,null,out next)=="AwaitingColdBoot" && !next);
+            Assert(IntegrityRepair.Disposition(r(-1,Finding.Interrupted),null,out next)=="Interrupted" && !next);
+            Assert(IntegrityRepair.Disposition(r(5,Finding.Unknown),ok,out next)=="RecoveryRequired" && !next);
+            foreach(var inconclusive in new[]{null,r(-1,Finding.Interrupted),r(0,Finding.Unknown),r(5,Finding.Healthy),
+                new IntegrityCheck.Result(dism,Finding.Healthy,0,ok.Digest,1),
+                new IntegrityCheck.Result(sfc,Finding.Healthy,0,"",1),restart})
+                Assert(IntegrityRepair.Disposition(applied,inconclusive,out next)=="AwaitingColdBoot" && !next);
+            var dismNeedsRestart=new IntegrityCheck.Result(dism,Finding.Unknown,3010,ok.Digest,1);
+            Assert(IntegrityRepair.Disposition(dismNeedsRestart,null,out next)=="AwaitingColdBoot" && !next);
+        }
+        static void ReadOnlyResume()
+        {
+            string id=Guid.NewGuid().ToString("N"),host=Check.Join("host"),boot=Check.Join("boot"),cold=Check.Join("cold");
+            string text=IntegrityRecords.Pending(id,host,boot,Scope.Both,Check.Join("image"),Check.Join("receipt"),"03/06/2026-07:30","Both");
+            var record=new IntegrityRecords(id,host,text);
+            Func<Probe,Finding,int,IntegrityCheck.Result> probe=(target,finding,code)=>
+                new IntegrityCheck.Result(target,finding,code,Check.Join("transcript"),1);
+            var dism=probe(Probe.ComponentStore,Finding.Healthy,0);
+            var sfc=probe(Probe.ProtectedFiles,Finding.Healthy,0);
+            var clean=new[]{dism,sfc};
+            Deny(()=>record.PostBootDecision(cold,clean));
+            record.Advance("dism",record.Last+"\nPending\nDISM evidence");
+            Deny(()=>record.PostBootDecision(cold,clean));
+            record.Advance("result",record.Last+"\nAwaitingColdBoot\nDISM 3010");
+            string previous=record.Last;
+            Assert(!record.CanVerify(boot) && !record.CanVerify("") && record.CanVerify(cold));
+            Deny(()=>record.PostBootDecision(boot,clean));
+            Deny(()=>record.Advance("sfc",record.Last+"\nPending\nreplay"));
+            foreach(var check in new[]{null,probe(Probe.ProtectedFiles,Finding.Interrupted,-1),
+                probe(Probe.ProtectedFiles,Finding.Unknown,0),probe(Probe.ProtectedFiles,Finding.Healthy,1),
+                new IntegrityCheck.Result(Probe.ProtectedFiles,Finding.Healthy,0,"",1),
+                new IntegrityCheck.Result(Probe.ProtectedFiles,Finding.Damaged,0,new string('X',64),1),dism})
+                Assert(record.PostBootDecision(cold,new[]{dism,check})=="Interrupted");
+            Assert(record.PostBootDecision(cold,new[]{sfc,dism})=="Interrupted");
+            Assert(record.PostBootDecision(cold,new[]{dism})=="Interrupted");
+            Assert(record.PostBootDecision(cold,new[]{dism,sfc,sfc})=="Interrupted");
+            Assert(record.PostBootDecision(cold,new[]{probe(Probe.ComponentStore,Finding.Restart,3010)})=="AwaitingColdBoot");
+            Assert(record.PostBootDecision(cold,new[]{probe(Probe.ComponentStore,Finding.Unrepairable,0)})=="RecoveryRequired");
+            Assert(record.PostBootDecision(cold,new[]{dism,probe(Probe.ProtectedFiles,Finding.Damaged,2)})=="RecoveryRequired");
+            Assert(record.Last==previous && record.State=="AwaitingColdBoot");
+            Assert(record.PostBootDecision(cold,clean)=="Verified");
+            record.Advance("verified",record.Last+"\nVerified\n"+cold+"\nprobes");
+            Deny(()=>record.PostBootDecision(cold,clean));
+            Deny(()=>record.Advance("sfc",record.Last+"\nPending\nreplay"));
         }
         static void Journal()
         {
@@ -182,7 +220,8 @@ namespace KernAid.Maintenance
         }
         internal static void Run()
         {
-            Decisions();Journal();Media();Gui();
+            Decisions();Journal();ReadOnlyResume();Media();Gui();
+            Console.WriteLine("PASS 3010 stops combined repair, inconclusive controls remain retryable without minting another write");
             Console.WriteLine("PASS USB servicing scopes, WIM match, journal checkpoints, non-replay, repair verdicts and manual review");
         }
     }

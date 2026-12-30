@@ -79,6 +79,22 @@ namespace KernAid.Maintenance
                 stream.SetLength(bytes.Length-1);
                 Denied(()=>IntegrityBackup.ImageDigest(stream,path,"id"));
             }
+            // Cover the last partial buffer as well as an exact MiB boundary.
+            string scratch=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N")+".vhdx");
+            using(var disk=new FileStream(scratch,FileMode.CreateNew,FileAccess.ReadWrite,
+                    FileShare.None,1024*1024,FileOptions.SequentialScan|FileOptions.DeleteOnClose)) {
+                disk.Write(bytes,0,bytes.Length);
+                disk.WriteByte(42);
+                var before=IntegrityBackup.ImageDigest(disk,path,"id");
+                using(var expected=new MemoryStream()) {
+                    expected.Write(bytes,0,bytes.Length);
+                    expected.WriteByte(42);
+                    Require(before==IntegrityBackup.ImageDigest(expected,path,"id"));
+                }
+                disk.Position=bytes.Length;
+                disk.WriteByte(43);
+                Require(before!=IntegrityBackup.ImageDigest(disk,path,"id"));
+            }
         }
         internal static void Run()
         {

@@ -147,6 +147,7 @@ namespace KernAid.Portable
         {
             InitialAnalysis first;
             if(c.Archived)return "Pratica salvata · dati storici";
+            if(c.SystemIntegrity && c.IntegrityGuidance!="")return "GemRouter · indicazioni per il piano locale";
             if(c.Consulted && c.Citations.Length>0)return (c.Superseded?"GemRouter · dati precedenti":"GemRouter")+
                 " · "+ReferencesText(c.Citations.Length);
             if(c.Requests.Count>0)return "Analisi locale · senza parere AI convalidato";
@@ -491,6 +492,12 @@ namespace KernAid.Portable
                     content.Children.Add(note);
                 }
                 AppendScanFindings(content,c);
+                if(c.SystemIntegrity && !c.Archived && !c.Superseded && c.IntegrityGuidance!="" &&
+                    c.Requests.Count>0 && c.Requests.Last().Status==200) {
+                    var hint=Label("GemRouter · "+c.IntegrityGuidance,14,"#086F67",true);
+                    System.Windows.Automation.AutomationProperties.SetAutomationId(hint,"IntegrityAdviceVerified");
+                    content.Children.Add(hint);
+                }
                 if(!String.IsNullOrEmpty(c.Notice))content.Children.Add(Label(c.Notice,13,"#91451A"));
                 if(c.CopiedFiles>0)content.Children.Add(Label("Copia verificata con SHA-256 · "+c.CopiedFiles+" file nella selezione. Originali conservati."));
                 if(c.ApplicationExport)content.Children.Add(Label(c.RestoreConfirmed ?
@@ -525,6 +532,8 @@ namespace KernAid.Portable
                     var review=new WorkOrder(c.Question,c.Mode,"",false);
                     action(BenchPolicy.IntegrityCaption(BenchPolicy.IntegrityView(review))+" (admin)",
                         async ()=>await ReviewIntegrity(c,review,false),true);
+                    if(BenchPolicy.IntegrityView(review)=="integrity_both")
+                        System.Windows.Automation.AutomationProperties.SetAutomationId(buttons.Children[buttons.Children.Count-1],"IntegrityReviewBoth");
                     buttons.ToolTip="Apre solo il piano. Prima di correggere un danno serve una nuova immagine su un disco dedicato.";
                 }
                 if(!blocked && CanMaintain && view!="" && !(LocalOnly && view=="online")) {
@@ -783,6 +792,7 @@ namespace KernAid.Portable
                 bool useAI=permitNetwork && Find<CheckBox>("AI").IsChecked==true && Ready &&
                     (origin==null || (origin.Consulted && !origin.Archived));
                 bool imageRequired=BenchPolicy.NeedsImage(order.Question);
+                bool consultIntegrity=imageRequired && useAI && freshRequest && IntegrityConsult.Eligible(order);
                 if(imageRequired){incomplete=true;orderNotice=BenchPolicy.IntegrityBarrier(order);useAI=false;}
                 bool localFirst=false;
                 if(!shortcut && !recheck && origin==null && order.Automatic && !order.Backup &&
@@ -889,6 +899,27 @@ namespace KernAid.Portable
                     token.ThrowIfCancellationRequested();
                     if(Last!=null)result.CaseId=Last.CaseId;
                     result.Mode=order.Mode;
+                    if(consultIntegrity && !closing && result.SystemIntegrity) {
+                        string input=IntegrityConsult.Input(order,result);
+                        if(input!="" && order.Review(input,x=>Consent(x,order),policy)) {
+                            Text("State").Text="GemRouter verifica le precauzioni per questo intervento…";
+                            try {
+                                using(var limit=CancellationTokenSource.CreateLinkedTokenSource(token)){
+                                    limit.CancelAfter(TimeSpan.FromSeconds(60));
+                                    string raw=await Task.Run(()=>Model.Complete(input,manual,limit.Token,
+                                        t=>{lock(requests)requests.Add(t);}),limit.Token);
+                                    limit.Token.ThrowIfCancellationRequested();
+                                    if(requests.Count>0 && requests.Last().Status==200)
+                                        result.IntegrityGuidance=IntegrityConsult.Interpret(raw,order);
+                                }
+                            } catch(ModelException) {result.IntegrityGuidance="";}
+                              catch(OperationCanceledException) {token.ThrowIfCancellationRequested();}
+                            if(closing)return;
+                            token.ThrowIfCancellationRequested();
+                            if(result.IntegrityGuidance=="")result.Notice="Consulto non convalidato. Restano disponibili le verifiche locali.";
+                            else result.Activity.Add("GemRouter · "+result.IntegrityGuidance);
+                        }
+                    }
                     if(planning.Length>0)result.Activity.Add(planning);
                     result.Requests.AddRange(requests);
                     result.Activity.Add("Modalità · "+Text("StatusBadge").Text);

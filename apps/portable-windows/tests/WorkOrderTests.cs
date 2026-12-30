@@ -31,6 +31,19 @@ namespace KernAid.Portable
                 var disk=new Evidence("physical","info","","","disks=1 health_warning=0 unhealthy=0 health_unknown=0 complete=0");
                 if(BenchPolicy.MayOpenIntegrity(order,sample,time))throw new Exception("Missing physical status.");
                 sample.Items.Add(disk);
+                var input=IntegrityConsult.Input(order,sample);
+                if(input=="" || !order.Review(input,null,Sharing.Automatic) ||
+                    !input.Contains("physical.checks_clear=1") || !input.Contains("integrity.scope="+pair[1]) ||
+                    input.Contains("complete=") || sample.Receipt!="" ||
+                    IntegrityConsult.Interpret("{\"checks\":[\"image\",\"verify\"]}",order)=="" ||
+                    IntegrityConsult.Interpret("{\"checks\":[\"verify\",\"verify\"]}",order)!="" ||
+                    IntegrityConsult.Interpret("{\"checks\":[\"verify\"],\"script\":\"execute\"}",order)!="" ||
+                    IntegrityConsult.Interpret("{\"checks\":[\"run\"]}",order)!="" ||
+                    (pair[1]=="integrity_sfc" && IntegrityConsult.Interpret("{\"checks\":[\"local_source\"]}",order)!=""))
+                    throw new Exception("Integrity consultation boundary.");
+                sample.Archived=true;
+                if(IntegrityConsult.Input(order,sample)!="")throw new Exception("Archived integrity request.");
+                sample.Archived=false;
                 if(BenchPolicy.IntegrityView(order)!=pair[1] || !BenchPolicy.MayOpenIntegrity(order,sample,time) ||
                     WorkOrder.View(sample,time)!="" || BenchPolicy.MayOpenIntegrity(order,sample,time.AddMinutes(16)) ||
                     (pair[1]=="integrity_both" && BenchPolicy.IntegrityScope(order)!=BenchPolicy.IntegritySubject.Unspecified))

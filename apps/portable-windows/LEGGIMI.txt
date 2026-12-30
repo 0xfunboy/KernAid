@@ -1,4 +1,4 @@
-KernAid Agent per Windows x64    |    Anteprima tecnica 0.3.0 · P95
+KernAid Agent per Windows x64    |    Anteprima tecnica 0.3.0 · P96
 
 AVVIO
 Se hai il singolo KernAid.exe, aprilo direttamente dalla chiavetta.

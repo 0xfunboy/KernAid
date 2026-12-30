@@ -19,7 +19,7 @@ using Microsoft.Win32;
 [assembly:System.Reflection.AssemblyProduct("KernAid")]
 [assembly:System.Reflection.AssemblyCompany("0xfunboy")]
 [assembly:System.Reflection.AssemblyVersion("0.3.0.0")]
-[assembly:System.Reflection.AssemblyFileVersion("0.3.0.95")]
+[assembly:System.Reflection.AssemblyFileVersion("0.3.0.96")]
 
 namespace KernAid.Portable
 {
@@ -92,6 +92,8 @@ namespace KernAid.Portable
         {
             using (var stream=typeof(Desktop).Assembly.GetManifestResourceStream("Window.xaml"))
                 MainWindow=(Window)XamlReader.Load(stream);
+            int revision=FileVersionInfo.GetVersionInfo(typeof(Desktop).Assembly.Location).FilePrivatePart;
+            Find<TextBlock>("BuildLabel").Text="Windows  x64    /    P"+revision+" preview";
             Theme.Attach(MainWindow,appearance);
             Find<RadioButton>(MaintenanceLink.Included?"Auto":"Diagnose").IsChecked=true;
             MainWindow.Width=Math.Min(MainWindow.Width,SystemParameters.WorkArea.Width-8);

@@ -82,7 +82,8 @@ namespace KernAid.Maintenance
             Check.Require(device.DriveType==DriveType.CDRom && device.IsReady && device.DriveFormat=="UDF",Invalid);
             var file=Path.Combine(root,@"sources\install.wim");
             Store.Plain(root);Store.Plain(Path.GetDirectoryName(file));Store.Plain(file);
-            return new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read);
+            return new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read,
+                1024*1024,FileOptions.SequentialScan);
         }
         internal IntegrityMedia(char drive)
         {

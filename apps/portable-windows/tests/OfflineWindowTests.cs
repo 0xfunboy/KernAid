@@ -104,6 +104,9 @@ namespace KernAid.Portable
         }
         static void CheckSearchPresentation(Desktop view)
         {
+            var file=System.Diagnostics.FileVersionInfo.GetVersionInfo(typeof(Desktop).Assembly.Location);
+            if(file.FilePrivatePart<=0 || !view.Find<TextBlock>("BuildLabel").Text.Contains("P"+file.FilePrivatePart+" preview"))
+                throw new InvalidOperationException("The visible preview number must match the application's file version.");
             var prompt=view.Find<TextBox>("Prompt");
             var preview=view.Find<TextBlock>("ScopePreview");
             foreach(var pair in new[]{

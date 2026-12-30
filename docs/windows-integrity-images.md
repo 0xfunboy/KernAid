@@ -6,7 +6,7 @@ Se Windows non parte, passa alla [procedura di recupero](#ripristino-in-winre)
 solo se hai già un’immagine di quel PC. La sessione Linux della chiavetta
 e il ripristino di un Windows offline seguono percorsi separati.
 
-> **Versione candidata.** Prima di usarla sui dati di un cliente, collauda
+> **P96 · versione candidata.** Prima di usarla sui dati di un cliente, collauda
 > creazione, ripristino e avvio su un disco di prova separato. La verifica
 > del catalogo e dei file dimostra che la copia è leggibile. Per sapere
 > se Windows riparte serve la prova di ripristino.
@@ -27,6 +27,13 @@ lo stesso account amministrativo per le verifiche successive.
 La sola verifica usa [SFC `/verifyonly`](https://learn.microsoft.com/it-it/windows-server/administration/windows-commands/sfc)
 o [DISM `/ScanHealth`](https://learn.microsoft.com/it-it/windows-hardware/manufacture/desktop/repair-a-windows-image?view=windows-11).
 Windows può aggiornare i registri diagnostici.
+
+**GemRouter ha solo funzione consultiva.** Se la richiesta è idonea e
+le impostazioni di privacy lo consentono, P96 invia la domanda, il tipo
+di intervento e l’esito sintetico dei controlli sul disco. GemRouter può
+indicare fino a due precauzioni predefinite. La scelta dei dischi e
+l’approvazione restano locali. Se il consulto manca o non è valido,
+puoi proseguire con i controlli locali.
 
 ## Prima della riparazione
 
@@ -75,14 +82,16 @@ Windows può aggiornare i registri diagnostici.
    procedura, che può durare ore.
 3. KernAid crea una [copia VSS di Windows e dei volumi critici](https://learn.microsoft.com/it-it/windows-server/administration/windows-commands/wbadmin-start-backup).
    Verifica che ci sia [una sola versione](https://learn.microsoft.com/it-it/windows-server/administration/windows-commands/wbadmin-get-versions),
-   cerca il volume Windows nel [catalogo](https://learn.microsoft.com/it-it/windows-server/administration/windows-commands/wbadmin-get-items)
-   e legge i VHDX per registrarne le impronte SHA-256. Mantiene aperti
+   verifica le voci EFI e Windows nel [catalogo](https://learn.microsoft.com/it-it/windows-server/administration/windows-commands/wbadmin-get-items),
+   confronta il numero dei volumi con quello dei VHDX e calcola le
+   impronte SHA-256 dei file. Mantiene aperti
    i file durante l’intervento. Se la verifica fallisce, la riparazione
    resta bloccata.
 4. Prima di ogni modifica KernAid ricontrolla immagine e danno, registra
    l’intervento e avvia solo lo strumento previsto dal piano se il danno
    persiste. Nel piano combinato DISM `/RestoreHealth` precede SFC
-   `/scannow`. Un esito incerto interrompe la sequenza. Annota nella
+   `/scannow`. Se DISM richiede un riavvio (codice 3010) o la sua
+   verifica è inconcludente, la sequenza si ferma prima di SFC. Annota nella
    pratica il PC, il disco di origine, il volume del backup, la versione
    dell’immagine e l’esito. Conserva questi riferimenti fuori dal PC.
 5. Se l’app chiede la verifica finale, scegli **Start → Riavvia**.
@@ -90,7 +99,8 @@ Windows può aggiornare i registri diagnostici.
    **Riprendi o ripristina**. Inserisci la lettera attuale del disco,
    anche se è cambiata, e premi **Verifica e mostra il ripristino**.
    KernAid rilegge l’immagine e ripete i controlli previsti dopo il
-   riavvio. Alla conferma, riproduci il problema segnalato dal cliente
+   riavvio. La ripresa esegue solo verifiche, anche se SFC era rimasto
+   in sospeso. Alla conferma, riproduci il problema segnalato dal cliente
    e verifica file e applicazioni prima di chiudere la pratica.
 
 ### Quando fermarsi
@@ -98,6 +108,8 @@ Windows può aggiornare i registri diagnostici.
 | Cosa osservi | Come procedere |
 | --- | --- |
 | Disco ambiguo, supporto già occupato, chiave irreperibile o WinRE privo del recupero da immagine | Annulla prima di avviare. Non inizializzare il disco e non disattivare BitLocker. |
+| Errore di Backup di Windows | Annota la fase e il codice Windows se disponibile. Conserva la copia parziale e il registro. |
+| Verifica dopo il riavvio inconcludente | Attendi che Windows termini le attività in corso. Riapri **Riprendi o ripristina** per ripetere soltanto i controlli. |
 | Timeout, blocco dell’app o mancanza di alimentazione | Windows potrebbe essere ancora al lavoro. Non terminare i processi, non scollegare il disco e non rilanciare il comando. Appena possibile verifica lo stato del backup e riapri la pratica in sospeso. |
 | Copia parziale, catalogo assente o impronte diverse | Conserva supporto e registrazioni locali. Sospendi ogni scrittura. Fai verificare la copia prima di decidere come recuperare il sistema. |
 | Intervento interrotto o risultato non convalidato | Consulta `%windir%\Logs\CBS\CBS.log` e `%windir%\Logs\DISM\dism.log`. Usa **Riprendi o ripristina** per rileggere il backup. Un intervento incerto richiede valutazione tecnica. |
@@ -118,11 +130,16 @@ riporta il PC allo stato precedente, compreso l’eventuale guasto originale.
    si avvia, avvia il PC da un supporto Microsoft affidabile e scegli
    **Ripristina il mio PC** nella schermata di installazione.
 3. In **Risoluzione dei problemi → Opzioni avanzate** cerca **Ripristino
-   dell’immagine di sistema**. Sblocca i volumi richiesti da BitLocker.
+   immagine del sistema**. Su alcune versioni compare solo dopo **Vedi altre
+   opzioni di ripristino**. Se Windows chiede la chiave BitLocker confronta
+   prima l’ID di ripristino e l’etichetta del volume. Sblocca solo il
+   volume atteso.
    Se manca la voce o l’immagine non è visibile, fermati. Evita
    **Reimposta il PC**, la reinstallazione e la formattazione.
 4. Confronta computer, data e ora della versione, disco di destinazione
-   e volumi interessati. Le lettere in WinRE possono cambiare. Se la
+   e volumi interessati. Verifica anche il fuso orario. Nel collaudo J2
+   la versione delle 14:51 UTC corrispondeva alle 15:51 locali e la
+   lettera del backup è passata da `G:` a `D:`. Se la
    procedura coinvolge un disco estraneo o richiede di ripartizionare
    dati ancora da salvare, annulla. Conferma solo dopo aver verificato
    il perimetro del ripristino e le copie dei dati da mantenere.
@@ -145,12 +162,24 @@ copia verificata. La prenotazione rimane anche a lavoro concluso.
 registri e la cartella `WindowsImageBackup` sul disco dedicato. Se
 l’account o le ricevute locali diventano indisponibili, KernAid può
 perdere la possibilità di confrontare la copia.
+Il ripristino dell’immagine può riportare Windows a un momento
+precedente alla registrazione della ricevuta.
 
 Vedi [gestione dell’immagine](../apps/portable-windows/maintenance/IntegrityBackup.cs),
 [piano di riparazione](../apps/portable-windows/maintenance/IntegrityRepair.cs)
 e [selezione dell’origine DISM](../apps/portable-windows/maintenance/IntegrityMedia.cs).
 
 ## Laboratorio Hyper-V
+
+**Collaudo P95 e P96.** Sulla VM Windows 11 italiana, build 26300.9457,
+la chat P96 in modalità Assistita ha completato la riparazione combinata
+e le due verifiche dopo il riavvio. In tre prove distinte, il ripristino
+nativo da WinRE ha recuperato EFI e `C:` dalle immagini cifrate P95,
+della prima coppia firmata P96 e della J2, senza ripartizionare il disco. A ogni
+nuovo avvio il confronto con le copie di riferimento ha confermato il
+ritorno di entrambi i guasti iniziali. Tutte e tre le immagini VHDX del
+backup P96 hanno conservato la stessa impronta. Resta da qualificare il
+ripristino su hardware fisico.
 
 Nel guest Hyper-V il piano può usare due dischi virtuali Microsoft
 distinti identificati come `Msft Virtual Disk`, entrambi SCSI o entrambi

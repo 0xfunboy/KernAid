@@ -72,6 +72,29 @@ namespace KernAid.Maintenance
             return active;
         }
         int order;
+        internal bool CanVerify(string boot)
+        {
+            return order==3 && State=="AwaitingColdBoot" && boot!=null && Hash(boot) && boot!=Boot;
+        }
+        // Only conclusive, correctly ordered evidence can close a journal.
+        // Incomplete probes leave the published result intact for another
+        // read-only resume. They never mint a second servicing capability.
+        internal string PostBootDecision(string boot,IList<IntegrityCheck.Result> results)
+        {
+            Check.Require(CanVerify(boot),Damaged);
+            var steps=IntegrityRepair.Steps(Scope);
+            if(results==null || results.Count>steps.Length)return "Interrupted";
+            for(int i=0;i<results.Count;i++){
+                switch(IntegrityRepair.Readback(steps[i],results[i])){
+                    case IntegrityCheck.Finding.Healthy:break;
+                    case IntegrityCheck.Finding.Damaged:
+                    case IntegrityCheck.Finding.Unrepairable:return "RecoveryRequired";
+                    case IntegrityCheck.Finding.Restart:return "AwaitingColdBoot";
+                    default:return "Interrupted";
+                }
+            }
+            return results.Count==steps.Length?"Verified":"Interrupted";
+        }
         internal void Advance(string stage,string body)
         {
             var parts=body.Split(new[]{'\n'},3);
@@ -91,8 +114,8 @@ namespace KernAid.Maintenance
                     break;
                 case "failed":
                 case "verified":
-                    Check.Require(State=="AwaitingColdBoot" && parts[1]==(stage=="verified"?"Verified":"RecoveryRequired") && order==3 &&
-                        Hash(parts[2].Split('\n')[0]) && parts[2].Split('\n')[0]!=Boot,Damaged);
+                    Check.Require(parts[1]==(stage=="verified"?"Verified":"RecoveryRequired") &&
+                        CanVerify(parts[2].Split('\n')[0]),Damaged);
                     State=parts[1];Details+="\r\n"+parts[2];
                     break;
                 default:throw new Refusal(Damaged);

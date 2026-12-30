@@ -46,6 +46,19 @@ P95_SHA256 = {
 }
 
 
+P96_SHA256 = {
+    False: "d248511e3a26d7b9710dc1b854e8f50a1ff3da55041a007ac276156e6d7e756f",
+    True: "e2fc38ef59cef27099e60fbd913c9ec66a2f4c9554cc91fea79739504d49ad78",
+}
+
+
+def launcher_sha256(private, *, p93=False, p94=False, p95=False, p96=False):
+    choices = [pins for selected, pins in ((p93, P93_SHA256), (p94, P94_SHA256),
+                                          (p95, P95_SHA256), (p96, P96_SHA256)) if selected]
+    require(len(choices) <= 1, "ambiguous launcher version")
+    return (choices[0] if choices else LAUNCHER_SHA256)[private]
+
+
 def boot_area(original, private):
     require(len(original) == usb.SIZE and usb.sha(original) == BASE_SHA256[private],
             "expected the pinned RC5-P25 image for this edition")
@@ -55,10 +68,10 @@ def boot_area(original, private):
     return prefix
 
 
-def signed_launcher(exe, private, *, p93=False, p94=False, p95=False):
+def signed_launcher(exe, private, *, p93=False, p94=False, p95=False, p96=False):
     require(os.name == "nt" and exe.name == "KernAid.exe", "expected KernAid.exe on the Windows build host")
     data = usb.read_file(exe, usb.EFI_OFFSET * LAYOUT.cluster)
-    require(usb.sha(data) == (P95_SHA256 if p95 else P94_SHA256 if p94 else P93_SHA256 if p93 else LAUNCHER_SHA256)[private],
+    require(usb.sha(data) == launcher_sha256(private, p93=p93, p94=p94, p95=p95, p96=p96),
             "signed launcher does not match the release receipt for this edition")
     files = {exe.name: data}
     usb.verify_publisher(exe.parent, files, single=True)

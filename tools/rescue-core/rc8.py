@@ -9,25 +9,33 @@ from usb_single import LAYOUT,signed_launcher
 from rc7 import library
 
 
+RELEASES = {f"0.1.0-rc.{version}": version for version in range(8, 16)}
+
+
 def verify_release(app, private, release):
-    for version in (10, 11, 12, 13, 14):
+    require(release in RELEASES, "unknown image version")
+    rc = RELEASES[release]
+    for version in range(10, 16):
         badge = f"RESCUE   /   RC{version}".encode("ascii")
-        require((badge in app) == (release == f"0.1.0-rc.{version}"), "wrong UI release")
-    if release in ("0.1.0-rc.13", "0.1.0-rc.14"):
+        require((badge in app) == (rc == version), "wrong UI release")
+    if rc == 15:
+        require(b"KernAid P96" in app and b"0.1.0-rc.15" in app, "wrong Windows handoff or console")
+    if rc >= 13:
         for marker in (b"KERNAID_EXPORT_VERIFIED", b"KERNAID_QUARANTINE_VERIFIED", b"KERNAID_QUARANTINE_RESTORED"):
             require((marker in app) == private, "wrong data/AV capability for edition")
-    if release in ("0.1.0-rc.12", "0.1.0-rc.13", "0.1.0-rc.14"):
+    if rc >= 12:
         require(all(marker in app for marker in (b"KERNAID_SPECIALISTS_OK", b"KERNAID_REVIEW_DONE",
                     b"KERNAID_LEARN_RESULTS")), "incomplete RC12 assistant")
     for operation in ("ETHERNET", "PROXY"):
         for verb in ("APPLY", "UNDO"):
             marker = f"KERNAID_{operation}_{verb}_OK".encode("ascii")
-            require((marker in app) == (private and release in ("0.1.0-rc.11", "0.1.0-rc.12", "0.1.0-rc.13", "0.1.0-rc.14")),
+            require((marker in app) == (private and rc >= 11),
                     "wrong network capability for edition")
 
 
 def main(release="0.1.0-rc.8"):
-    require(release in ("0.1.0-rc.8", "0.1.0-rc.9", "0.1.0-rc.10", "0.1.0-rc.11", "0.1.0-rc.12", "0.1.0-rc.13", "0.1.0-rc.14"), "unknown image version")
+    require(release in RELEASES, "unknown image version")
+    rc = RELEASES[release]
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("source", "cache", "launcher", "definitions", "binary", "out"):
         parser.add_argument("--"+name, type=Path, required=True)
@@ -45,10 +53,11 @@ def main(release="0.1.0-rc.8"):
     require(not args.win10_esd or (private and not args.win10_iso), "ESD is private and exclusive")
     files = rc6.baseline(args.source)
     rc7_fat.add(files)
-    if release in ("0.1.0-rc.10", "0.1.0-rc.11", "0.1.0-rc.12", "0.1.0-rc.13", "0.1.0-rc.14"):
+    if rc >= 10:
         import rc10_wof
         rc10_wof.add(files, args.cache)
-    windows = signed_launcher(usb.ordinary(args.launcher), private, p93=release == "0.1.0-rc.12", p94=release == "0.1.0-rc.13", p95=release == "0.1.0-rc.14")
+    windows = signed_launcher(usb.ordinary(args.launcher), private,
+                              p93=rc == 12, p94=rc == 13, p95=rc == 14, p96=rc == 15)
     pack, pins = rc6.payload(args.cache, args.definitions, len(windows["KernAid.exe"]), library(args) if private else None)
     windows[usb.RESCUE_TOOLS] = pack
     files["etc/kernaid-rescue6.json"] = pins

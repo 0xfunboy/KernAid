@@ -13,7 +13,7 @@ using System.Windows.Media;
 [assembly:System.Reflection.AssemblyProduct("KernAid")]
 [assembly:System.Reflection.AssemblyCompany("0xfunboy")]
 [assembly:System.Reflection.AssemblyVersion("0.3.0.0")]
-[assembly:System.Reflection.AssemblyFileVersion("0.3.0.95")]
+[assembly:System.Reflection.AssemblyFileVersion("0.3.0.96")]
 
 namespace KernAid.Maintenance
 {
@@ -289,8 +289,18 @@ namespace KernAid.Maintenance
         {
             if(busy)return;
             SetBusy(true,message);
+            IntegrityRepair.Activity=null;
+            var elapsed=System.Diagnostics.Stopwatch.StartNew();
+            var timer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromSeconds(1) };
+            timer.Tick+=delegate {
+                if(busy && timer.IsEnabled)
+                    status.Text=(IntegrityRepair.Activity ?? message)+"   ·   "+elapsed.Elapsed.ToString(@"hh\:mm\:ss");
+            };
+            timer.Start();
             try {
-                T value=await Task.Run(task);
+                T value;
+                try {value=await Task.Run(task);}
+                finally {timer.Stop();IntegrityRepair.Activity=null;}
                 SetBusy(false,"Operazione completata. Leggi i risultati prima di proseguire.");
                 done(value);
             } catch(Exception ex) {

@@ -1,16 +1,24 @@
 # Stato di KernAid
 
-**30 dicembre 2026 · Rescue RC14 H1 e Windows P95 · x64 · collaudo privato**
+**30 dicembre 2026 · Rescue RC15 J2 e Windows P96 · x64 · collaudo privato**
 
-Il [verbale RC14](RESCUE_AI_RC14.md) riporta i risultati, i limiti e le impronte. L’applicazione Windows è alla versione `0.3.0.95`. La firma BISP&D S.R.L. riguarda gli eseguibili Windows. L’immagine USB ha un’impronta indipendente per ogni edizione.
+Il [verbale RC15](RESCUE_AI_RC15.md) riporta i risultati, i limiti e le impronte. L’applicazione Windows è alla versione `0.3.0.96`. La firma BISP&D S.R.L. riguarda gli eseguibili Windows. L’immagine USB ha un’impronta indipendente per ogni edizione.
 
-## RC14 H1 e P95
+## RC15 J2 e P96
+
+Il [verbale di collaudo](RESCUE_AI_RC15.md) separa l’avvio Rescue in QEMU, il consulto GemRouter in Windows, la manutenzione locale e il ripristino completo in WinRE. La chat Windows mostra le priorità del consulto solo se la risposta è valida. Il piano locale verifica sorgente, danno, identità del disco e immagine di backup. Il tecnico vede la fase e il tempo trascorso. La lettura sequenziale continua a verificare tutti i byte.
+
+Su Windows 11 Enterprise Evaluation x64 it-IT 26300.9457, due prove dalla chat in modalità Assistita hanno completato il consulto GemRouter, il backup cifrato, DISM, SFC e la verifica al riavvio. La seconda è partita dall’eseguibile unico del master J2 su un disco virtuale. Mappa caratteri si è aperta in italiano. Le due sessioni del launcher sono state rimosse regolarmente. Il controllo finale comprende 316 test Windows e 143 e 156 test Rescue nelle due configurazioni.
+
+Il ripristino nativo da WinRE è riuscito con tre backup distinti. Ho provato la P95, la prima coppia firmata P96 e infine il backup della J2. Dopo il recupero di EFI e Windows sono ricomparsi entrambi i guasti precedenti alla riparazione. Per la J2 ho verificato le impronte delle tre immagini prima e dopo il ripristino. Le prove lasciano aperti il collaudo fisico, le altre versioni di Windows, i driver OEM e la qualificazione della distribuzione. La prova della chat non estende la qualifica a Full Auto.
+
+## Prove precedenti su [RC14 H1 e P95](RESCUE_AI_RC14.md)
 
 Da Windows avviato si può aprire il piano SFC, DISM o combinato dalla chat della chiavetta. La [guida al backup e al ripristino](windows-integrity-images.md) descrive il disco separato, l'eventuale sorgente Microsoft, il nuovo controllo dopo il riavvio e la decisione di recupero in WinRE. La versione avviata da Linux offre la diagnosi offline e spiega quando passare a Windows.
 
 Le due configurazioni Rust hanno superato 143 e 156 test in QEMU. La prova della chat in UEFI ha usato GemRouter e Microsoft Learn. L'audit delle due immagini da 1 GiB ha verificato l'eseguibile P95 sulla FAT, la firma BISP&D e la marca temporale.
 
-La P95 privata ha creato e verificato un'immagine Windows di tre volumi su un disco BitLocker, corretto due guasti indipendenti con DISM e SFC e confermato il risultato al riavvio (ricevuta 89506). Il recupero di due file dalla copia è riuscito. L'annullamento dell'intero sistema è stato provato tramite checkpoint Hyper-V. Rimane aperto il ripristino completo da WinRE su un altro disco.
+La P95 privata ha creato e verificato un'immagine Windows di tre volumi su un disco BitLocker, corretto due guasti indipendenti con DISM e SFC e confermato il risultato al riavvio (ricevuta 89506). Il recupero di due file dalla copia è riuscito. L'annullamento dell'intero sistema è stato provato tramite checkpoint Hyper-V. La successiva prova in WinRE ha usato il disco della VM di laboratorio. Il recupero su un secondo disco fisico resta da qualificare.
 
 ## Prove sulla [RC13 G4](RESCUE_AI_RC13.md)
 

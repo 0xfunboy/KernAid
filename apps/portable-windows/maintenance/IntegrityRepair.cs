@@ -14,6 +14,9 @@ namespace KernAid.Maintenance
     // Neither a chat suggestion nor a launch argument can mint a Permit.
     internal sealed class IntegrityRepair
     {
+        // The exclusive broker runs a single job. Only the UI polls this hint.
+        // Keep it independent of the approval, journal and evidence pipeline.
+        internal static volatile string Activity;
         internal enum Scope { Sfc=1, Dism=2, Both=3 }
         const string Drift="Piano scaduto o stato di Windows cambiato. Conserva l’eventuale copia. Non ripetere una riparazione in sospeso.";
         const string Recovery="Conserva il disco e la chiave BitLocker. Riapri Integrità e scegli «Riprendi o ripristina» con lo stesso account per verificare la copia e leggere i passaggi in WinRE.";
@@ -81,15 +84,20 @@ namespace KernAid.Maintenance
             return Label(r.Target)+" · "+r.State+" · 0x"+r.Exit.ToString("X8",CultureInfo.InvariantCulture)+
                 " · SHA-256 "+r.Digest;
         }
+        static bool RestartPending()
+        {
+            try {Hardware.CheckRestart();}
+            catch(Refusal){return true;}
+            var folder=Path.Combine(Path.GetDirectoryName(Environment.SystemDirectory),"WinSxS");
+            Store.Plain(folder);
+            return Directory.EnumerateFileSystemEntries(folder,"pending.xml").Any();
+        }
         static void Stable(string host,string boot)
         {
-            Hardware.CheckRestart();
             Check.Require(host==Store.Host() && boot==Hardware.Boot(),Drift);
-            var windows=Path.GetDirectoryName(Environment.SystemDirectory);
-            var folder=Path.Combine(windows,"WinSxS");
-            Store.Plain(folder);
-            Check.Require(!Directory.EnumerateFileSystemEntries(folder,"pending.xml").Any(),
+            Check.Require(!RestartPending(),
                 "Windows deve completare un’operazione precedente. Controlla Windows Update e riavvia prima di procedere.");
+            var windows=Path.GetDirectoryName(Environment.SystemDirectory);
             Check.Require(new DriveInfo(Path.GetPathRoot(windows)).AvailableFreeSpace>=8L*1024*1024*1024,
                 "Servono almeno 8 GiB liberi sul disco di sistema.");
         }
@@ -124,6 +132,7 @@ namespace KernAid.Maintenance
             bool unknown=false;
             foreach(var target in steps) {
                 using(var tool=new IntegrityCheck.ToolLease(target)) {
+                    Activity=Label(target)+" · controllo iniziale";
                     var r=tool.Verify();
                     evidence.AppendLine(Observation(r));
                     tools.Add(target,tool.Hash);
@@ -142,12 +151,14 @@ namespace KernAid.Maintenance
             }
             string description="";
             if(damaged.Contains(Probe.ComponentStore)){
+                if(media!='-')Activity="Verifica dell’ISO di Windows e calcolo SHA-256 di install.wim";
                 if(media!='-')using(var wim=new IntegrityMedia(media)){
                     mediaHash=wim.Hash;index=wim.Index;description=wim.Description;
                 }
                 else description="DISM con origine locale, senza contattare Windows Update. Se mancano i file può servire il DVD di Windows.";
             }
             Stable(host,boot);
+            Activity="Verifica del disco di backup e di WinRE";
             image=IntegrityBackup.Preview(drive);
             prepared=DateTime.UtcNow.Ticks;
             var text=new StringBuilder();
@@ -206,30 +217,74 @@ namespace KernAid.Maintenance
             Check.Require(approved && fresh==Finding.Damaged,Drift);
             return true;
         }
-        internal static string Disposition(IntegrityCheck.Result repair,bool final,IntegrityCheck.Result verify)
+        // A successful write and a conclusive readback are separate events.
+        // An unavailable check cannot authorize a further write. It can be
+        // repeated after reboot without ever replaying the repair.
+        internal static Finding Readback(Probe expected,IntegrityCheck.Result result)
         {
+            if(result==null || result.Target!=expected)return Finding.Unknown;
+            if(result.State==Finding.Interrupted)return Finding.Interrupted;
+            if(result.Exit==3010 || result.State==Finding.Restart)return Finding.Restart;
+            if(String.IsNullOrEmpty(result.Digest) || result.Digest.Length!=64 ||
+                result.Digest.Any(c=>!(c>='0' && c<='9') && !(c>='a' && c<='f')))return Finding.Unknown;
+            if(result.Exit==0)return result.State;
+            if(expected==Probe.ProtectedFiles && result.State==Finding.Damaged && (result.Exit==1 || result.Exit==2))
+                return Finding.Damaged;
+            return Finding.Unknown;
+        }
+        internal static string Disposition(IntegrityCheck.Result repair,IntegrityCheck.Result verify,out bool mayContinue)
+        {
+            mayContinue=false;
             if(repair.State==Finding.Interrupted)return "Interrupted";
-            if(repair.Exit==3010 && final)return "AwaitingColdBoot";
-            if(repair.Exit!=0 || verify==null || verify.Target!=repair.Target)return "RecoveryRequired";
-            if(verify.State==Finding.Interrupted)return "Interrupted";
-            return verify.State==Finding.Healthy && verify.Digest.Length==64 ? "AwaitingColdBoot" : "RecoveryRequired";
+            if(repair.Exit==3010)return "AwaitingColdBoot";
+            if(repair.Exit!=0)return "RecoveryRequired";
+            var verdict=Readback(repair.Target,verify);
+            if(verdict==Finding.Damaged || verdict==Finding.Unrepairable)return "RecoveryRequired";
+            mayContinue=verdict==Finding.Healthy;
+            return "AwaitingColdBoot";
+        }
+        static IntegrityCheck.Result ReadOnlyCheck(IntegrityCheck.ToolLease tool,StringBuilder log)
+        {
+            // Only the read-only subprocess is in this exception boundary.
+            // A failed command, invalid journal or missing image must never
+            // be converted into a retryable verification.
+            try {return tool.Verify();}
+            catch(Refusal e){log.AppendLine(Check.Display(e.Message,400));}
+            catch(System.ComponentModel.Win32Exception){log.AppendLine("Verifica di Windows non disponibile.");}
+            catch(IOException){log.AppendLine("Lettura della verifica incompleta.");}
+            catch(AggregateException){log.AppendLine("Esito del controllo non leggibile.");}
+            return null;
         }
         string Run(string readable,StringBuilder log)
         {
             var steps=Steps(scope);
             foreach(var target in steps) {
+                if(journal!=null && RestartPending()){
+                    log.AppendLine("Windows richiede un riavvio. SFC /scannow non è stato eseguito. La ripresa non lo avvierà.");
+                    return "AwaitingColdBoot";
+                }
                 Stable(host,boot);
                 using(var tool=new IntegrityCheck.ToolLease(target)){
                     Check.Require(tool.Hash==tools[target],Drift);
-                    var fresh=tool.Verify();
+                    Activity=Label(target)+" · nuova verifica del danno";
+                    var fresh=ReadOnlyCheck(tool,log);
+                    var finding=Readback(target,fresh);
+                    if(finding!=Finding.Healthy && finding!=Finding.Damaged){
+                        // Only reachable with a journal if the preceding
+                        // command completed and was successfully checked.
+                        if(journal==null)throw new Refusal(Drift);
+                        if(finding==Finding.Unrepairable)return "RecoveryRequired";
+                        log.AppendLine("Verifica di "+Label(target)+" incompleta. Nessun altro comando di riparazione avviato.");
+                        return "AwaitingColdBoot";
+                    }
                     string before=Observation(fresh);
                     log.AppendLine("Prima · "+before);
-                    Check.Require(fresh.Digest.Length==64,Drift);
-                    if(!NeedsWrite(damaged.Contains(target),fresh.State))continue;
+                    if(!NeedsWrite(damaged.Contains(target),finding))continue;
                     image.RecheckForRepair();
                     if(journal==null)journal=IntegrityRecords.Start(id,host,boot,scope,image.BackupId,
                         Hash(readable),readable.Split('\n')[2],Review);
                     journal.Append(target==Probe.ComponentStore?"dism":"sfc","Pending",log.ToString());
+                    Activity=Label(target)+" · riparazione in corso";
                     active=target;armed=1;
                     IntegrityCheck.Result applied;
                     try {applied=tool.Repair(new Permit(this));}
@@ -238,11 +293,20 @@ namespace KernAid.Maintenance
                         " · SHA-256 "+applied.Digest);
                     IntegrityCheck.Result after=null;
                     if(applied.Exit==0 && applied.State!=Finding.Interrupted){
-                        after=tool.Verify();
-                        log.AppendLine("Dopo · "+Observation(after));
+                        Activity=Label(target)+" · controllo dopo la riparazione";
+                        after=ReadOnlyCheck(tool,log);
+                        if(after!=null)log.AppendLine("Dopo · "+Observation(after));
                     }
-                    string state=Disposition(applied,target==steps.Last(),after);
-                    if(state!="AwaitingColdBoot" || applied.Exit==3010)return state;
+                    bool mayContinue;
+                    string state=Disposition(applied,after,out mayContinue);
+                    if(!mayContinue){
+                        if(state=="AwaitingColdBoot"){
+                            log.AppendLine(applied.Exit==3010 ? "Windows richiede un riavvio (3010)." :
+                                "Controllo immediato incompleto. Riprenderò solo le verifiche dopo il riavvio.");
+                        }
+                        if(target!=steps.Last())log.AppendLine("SFC /scannow non è stato eseguito. La ripresa non lo avvierà.");
+                        return state;
+                    }
                     image.RecheckForRepair();
                 }
             }
@@ -252,7 +316,7 @@ namespace KernAid.Maintenance
         {
             switch(state){
                 case "Healthy":return "I nuovi controlli non hanno rilevato danni. Nessuna riparazione eseguita.";
-                case "AwaitingColdBoot":return "Verifica finale in sospeso. Riavvia Windows dal menu Start e riapri Integrità → Riprendi o ripristina. Non ripetere l’intervento.";
+                case "AwaitingColdBoot":return "Verifica finale in sospeso. Attendi che Windows termini le attività in corso. Riavvia dal menu Start e riapri Integrità → Riprendi o ripristina. Ripeterò solo i controlli.";
                 case "Interrupted":return "Esito incerto. Windows potrebbe essere ancora al lavoro. Non interrompere il PC e non ripetere il comando.";
                 case "RecoveryRequired":return "Risultato non convalidato. Verifica i registri CBS e DISM e valuta il ripristino. Nessun altro intervento avviato.";
                 case "Verified":return "Il riavvio e i controlli richiesti sono riusciti. Verifica il sintomo iniziale e conserva il backup.";
@@ -269,6 +333,7 @@ namespace KernAid.Maintenance
             var log=new StringBuilder();
             string state=null;
             string description;
+            if(mediaHash!=null)Activity="Confronto di install.wim con la sorgente approvata";
             using(var wim=mediaHash==null?null:new IntegrityMedia(source)){
                 Check.Require(wim==null || (wim.Hash==mediaHash && wim.Index==index),Drift);
                 retained=wim;
@@ -276,6 +341,7 @@ namespace KernAid.Maintenance
                     description=image.CreateForRepair(readable=>{
                         try {
                             state=Run(readable,log);
+                            Activity="Controllo finale dell’immagine di backup";
                             image.RecheckForRepair();
                         } catch(Exception e){
                             if(journal==null)throw;
@@ -292,25 +358,35 @@ namespace KernAid.Maintenance
         {
             var record=IntegrityRecords.Open();
             Check.Require(record!=null,"Non c’è una verifica di riparazione in sospeso. Per una copia esistente scegli Verifica immagine.");
+            Activity="Rilettura del backup e confronto con la ricevuta";
             string guide=IntegrityBackup.VerifyForRecovery(Letter(drive),record.ImageId,record.ImageDigest);
             record.Recheck();
             string state=record.State;
             string boot=Hardware.Boot();
             var checks=new StringBuilder();
-            if(state=="AwaitingColdBoot" && boot!=record.Boot){
-                Hardware.CheckRestart();
-                bool healthy=true;
+            if(record.CanVerify(boot)){
+                var results=new List<IntegrityCheck.Result>();
+                if(RestartPending())return new Result(record.Scope,state,Explain(state)+"\r\n\r\n"+guide+"\r\n\r\n"+record.Details);
                 foreach(var target in Steps(record.Scope)){
                     using(var tool=new IntegrityCheck.ToolLease(target)){
-                        var result=tool.Verify();
-                        checks.AppendLine(Observation(result));
-                        if(result.State!=Finding.Healthy || result.Digest.Length!=64){healthy=false;break;}
+                        Activity=Label(target)+" · verifica dopo il riavvio";
+                        var result=ReadOnlyCheck(tool,checks);
+                        if(result!=null)checks.AppendLine(Observation(result));
+                        results.Add(result);
+                        if(Readback(target,result)!=Finding.Healthy)break;
                     }
                 }
-                Hardware.CheckRestart();
+                if(RestartPending())return new Result(record.Scope,state,Explain(state)+"\r\n\r\n"+guide+"\r\n\r\n"+record.Details);
                 Check.Require(Hardware.Boot()==boot,Drift);
-                state=healthy?"Verified":"RecoveryRequired";
-                record.Append(healthy?"verified":"failed",state,boot+"\n"+checks);
+                record.Recheck();
+                state=record.PostBootDecision(boot,results);
+                if(state=="Interrupted" || state=="AwaitingColdBoot"){
+                    string note=state=="Interrupted" ?
+                        "Verifica incompleta. Attendi la fine delle attività di Windows e scegli di nuovo «Riprendi o ripristina». Il registro resta aperto. Nessuna riparazione sarà ripetuta." :
+                        Explain(state);
+                    return new Result(record.Scope,state,note+"\r\n\r\n"+checks+"\r\n"+guide+"\r\n\r\n"+record.Details);
+                }
+                record.Append(state=="Verified"?"verified":"failed",state,boot+"\n"+checks);
             }
             return new Result(record.Scope,state,Explain(state)+"\r\n\r\n"+guide+"\r\n\r\n"+
                 "\r\n"+record.Details+"\r\n"+record.Review);

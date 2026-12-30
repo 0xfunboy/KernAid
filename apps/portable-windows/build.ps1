@@ -70,10 +70,10 @@ $src = @('Agent','BenchGuides','BootHistory','CaseArchive','Collectors','Desktop
 $src += @('BenchTools','ClamPins','ClamScanner','ClamSweep','ConnectionProbe','Theme','Preferences','PortablePreferences','NextAction','ReplyView','RescueHandoff') | ForEach-Object {Join-Path $PSScriptRoot "$_.cs"}
 if ($IntegrityController) {
     if (!$MaintenanceCandidate -or !$ArtifactSigningProfile -or $PrivateTesting -or
-       $root -cnotmatch '\AD:\\ailab\\KernAid-RC14-Lab\\Controlled\\Build-[0-9a-f]{32}\z'){
+       $root -cnotmatch '\AD:\\ailab\\KernAid-RC15-Lab\\Controlled\\Build-[0-9a-f]{32}\z'){
         throw 'Controller support requires explicit private staging with Artifact Signing.'
     }
-    $public='D:\ailab\KernAid-RC14-Lab\Controller\controller.mod'
+    $public='D:\ailab\KernAid-RC15-Lab\Controller\controller.mod'
     $key=Get-Item -LiteralPath $public
     if($key.Length -ne 384 -or $key.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Invalid controller public key.'}
     $code='namespace KernAid { internal static class ControllerPin { internal const string Modulus="'+[Convert]::ToBase64String([IO.File]::ReadAllBytes($public))+'"; } }'

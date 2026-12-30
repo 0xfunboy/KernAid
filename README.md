@@ -4,17 +4,17 @@ KernAid aiuta il tecnico a diagnosticare un guasto, controllare le prove e verif
 
 | Situazione | Come iniziare | Cosa puoi verificare |
 | --- | --- | --- |
-| Windows si avvia | Apri **KernAid.exe** dal volume USB come utente normale. Per P95 serve .NET Framework 4.8. | Stato dei servizi, rete, Windows Update, driver, salvataggi e scansioni ClamAV. |
-| Windows non si avvia | Avvia **Rescue RC14** dalla chiavetta. Premi **F3**, descrivi il problema e seleziona il volume. | File di avvio sulla EFI, installazione NTFS accessibile, stampa e ricerca, configurazione di rete, WinHTTP, blocchi in `hosts` e scansioni in lettura. L’edizione privata aggiunge copia selettiva e quarantena assistita. |
+| Windows si avvia | Apri **KernAid.exe** dal volume USB come utente normale. Per P96 serve .NET Framework 4.8. | Servizi, rete, Windows Update, driver, salvataggi, ClamAV e riparazioni DISM e SFC con immagine di sistema. |
+| Windows non si avvia | Avvia **Rescue RC15** dalla chiavetta. Premi **F3**, descrivi il problema e seleziona il volume. | File di avvio sulla EFI, installazione NTFS accessibile, stampa e ricerca, configurazione di rete, WinHTTP, blocchi in `hosts` e scansioni in lettura. L’edizione privata aggiunge copia selettiva e quarantena assistita. |
 
-**RC14 e Windows P95 sono versioni di laboratorio.** Usa macchine di prova ripristinabili e una copia indipendente del disco. La versione 1.0 richiede ancora [verifiche su hardware reale](docs/CURRENT_STATUS.md).
+**RC15 e Windows P96 sono versioni di laboratorio.** Usa macchine di prova ripristinabili e una copia indipendente del disco. La versione 1.0 richiede ancora [verifiche su hardware reale](docs/CURRENT_STATUS.md).
 
-[Guida del tecnico](tools/rescue-core/INIZIA-QUI-RC14.html) · [Risultati e impronte SHA-256](docs/RESCUE_AI_RC14.md) · [Indice della documentazione](docs/PROJECT_MAP.md)
+[Guida del tecnico](tools/rescue-core/INIZIA-QUI-RC15.html) · [Risultati e impronte SHA-256](docs/RESCUE_AI_RC15.md) · [Indice della documentazione](docs/PROJECT_MAP.md)
 
 ## Preparare la chiavetta
 
 1. Scegli l’immagine raw x64 da 1 GiB. La versione **Senza-chiave** permette la diagnosi in Rescue. **Laboratorio-PRIVATO** abilita i piani offline supportati e contiene un profilo GemRouter di test riutilizzabile da chi accede al supporto. Tienila in laboratorio.
-2. Confronta lo SHA-256 del file `.img` con quello della stessa edizione nel [verbale RC14](docs/RESCUE_AI_RC14.md). Usa una chiavetta dedicata e verifica con attenzione l’unità selezionata. **La scrittura cancella il contenuto della chiavetta.**
+2. Confronta lo SHA-256 del file `.img` con quello della stessa edizione nel [verbale RC15](docs/RESCUE_AI_RC15.md). Usa una chiavetta dedicata e verifica con attenzione l’unità selezionata. **La scrittura cancella il contenuto della chiavetta.**
 3. Seleziona l’immagine in Rufus, premi **Avvia** e, se compare la scelta, seleziona **Immagine DD**. L’eseguibile Windows è già incluso. Non occorre copiare altre cartelle.
 
 ## Rete e Windows Update dalla chat Linux

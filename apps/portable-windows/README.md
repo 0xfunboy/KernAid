@@ -1,13 +1,13 @@
 # KernAid Agent for Windows
 
-**P95 · 0.3.0.95 · Windows x64 · private lab evaluation**
+**P96 · 0.3.0.96 · Windows x64 · private lab evaluation**
 
-Open the P95 single-file `KernAid.exe` directly from trusted removable media
+Open the P96 single-file `KernAid.exe` directly from trusted removable media
 as a standard user on a disposable machine with .NET Framework 4.8.
 The [single-file launcher](../../tools/portable-single/Launcher.cs) checks
 the embedded package and prepares its components. The signed GUI and
 [maintenance process](maintenance/README.md) run separately. Windows
-controls elevation. See [P95 packaging and verification](../../tools/windows-lab/rc12-integrity/Build-P95.ps1)
+controls elevation. See [P96 packaging and verification](../../tools/windows-lab/rc12-integrity/Build-P96.ps1)
 and the [Italian operator guide](LEGGIMI.txt).
 
 The keyless edition requires an authorized profile for remote analysis.
@@ -257,7 +257,7 @@ separate application domain with its private profile, declining the AI preview.
 
 ### Private handling
 
-The [P95 release job](../../tools/windows-lab/rc12-integrity/Build-P95.ps1)
+The [P96 release job](../../tools/windows-lab/rc12-integrity/Build-P96.ps1)
 builds and signs two distinct pairs and their launchers. Both maintenance
 editions support technician review of a local integrity plan. Only the
 controlled private pair contains the pinned public key and guest controller
@@ -282,8 +282,10 @@ Open **Pratica → Da Rescue** to inspect local backup and journal evidence. Com
 
 Run the portable Windows app on a disposable PC that can start Windows.
 This path services the running installation. A PC that cannot start needs
-a separate rescue environment. The local chat flow does not send the
-question or measurements to GemRouter or web search.
+a separate rescue environment. For eligible requests, privacy settings
+may allow GemRouter to receive the question, selected scope and a disk
+check flag. Its only role is to prioritize up to two predefined precautions.
+Local review remains available if the consultation times out or fails validation.
 
 | Technician request | Local review |
 | --- | --- |
@@ -309,18 +311,21 @@ arguments, approve a replacement or trigger a restore.
    Unlock the disk and keep its recovery password separately. Allow free
    space equal to the Windows disk capacity plus the larger of 10% and
    8 GiB. Keep a separate copy of other data volumes. A lab Hyper-V guest
-   can use a dedicated second virtual SCSI disk labelled `KERNAIDIMAGE`
+   can use a dedicated second virtual SCSI or SAS disk labelled `KERNAIDIMAGE`
    under the same backup constraints.
 3. Enter only the backup drive letter. DISM can use local files or a
    matching original UDF Windows DVD with `sources\install.wim`. Edition,
    install language, build and revision must match. This flow excludes
    Windows Update. Review the measured damage before approving the plan.
-   KernAid creates and rereads the image of the critical volumes, checks
-   the evidence again and limits repairs to confirmed damage.
+   KernAid checks the EFI and Windows catalog entries, compares the volume
+   and VHDX counts and hashes each image before servicing confirmed damage.
+   Backup errors identify the failed phase and Windows exit code when available.
 4. Image validation, repair verification and boot testing are separate.
    When asked, restart Windows, reconnect and unlock the same
    backup disk, and use **Riprendi o ripristina** with the same account.
-   Verify the original intervention after boot and retest the symptom.
+   DISM exit 3010 stops the combined plan before SFC. Resume runs only
+   the requested checks. An inconclusive post-boot check can be repeated
+   without replaying either repair. Retest the original symptom.
    The technical report records the local notice. The case stays open
    pending the functional check.
 
@@ -329,6 +334,15 @@ the maintenance journal and verify the original image. **Rollback is manual
 in WinRE.** Save any subsequent changes separately before restoring. Full
 image recovery can overwrite newer files on restored volumes. See the
 [image and recovery guide](../../docs/windows-integrity-images.md).
+
+**P95 and P96 recovery trials.** On an Italian Windows 11 build 26300.9457
+VM, the signed P96 chat completed a combined assisted repair, including
+a new boot and both integrity checks. The final J2 single executable
+repeated this trial from a virtual copy of the USB image. Native WinRE
+recovered EFI and `C:` from the P95, first P96 and J2 encrypted backups,
+without repartitioning. After each boot, hash comparisons confirmed both
+original faults had returned. See the [RC15 report](../../docs/RESCUE_AI_RC15.md)
+for the portable build and outstanding physical tests.
 
 ### Isolated lab controller
 
@@ -349,7 +363,7 @@ interrupted cases, see [maintenance safeguards](maintenance/README.md#windows-in
 
 ## Release boundary
 
-Check the timestamped signatures on the P95 launcher, agent and maintenance
+Check the timestamped signatures on the P96 launcher, agent and maintenance
 executable before testing. The signatures identify the Windows build. Production release
 still requires [physical USB qualification](../../docs/windows-usb-qualification-it.md),
 [OEM driver and rollback trials](../../docs/windows-oem-signing-it.md),

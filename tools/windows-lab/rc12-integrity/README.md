@@ -1,5 +1,68 @@
 # Verifica dei file protetti su KernAid-LAB
 
+## Prova grafica P96
+
+`Build-P96.ps1 -Mode Check` compila e controlla la coppia locale. La modalità
+`Sign` crea nuovi artefatti firmati, distinti per uso privato e senza credenziali.
+Il laboratorio conserva le firme, le impronte e i segreti fuori dal repository.
+Le prove hanno effetto solo nel guest sacrificabile. Prima del test verificare
+il checkpoint, il disco di avvio, la sorgente Microsoft, il disco di backup,
+la chiave di recupero separata e le due risorse mancanti. Mantenere il blocco
+esclusivo Hyper-V durante ogni passaggio di controllo.
+
+1. Compilare i runner indicati nelle intestazioni con il compilatore x64 di .NET Framework.
+   `P96UiTrial.cs` prova la coppia originale. `PortableChatTrial.cs` verifica il
+   launcher, la sessione temporanea e la chat senza aprire Manutenzione.
+   `PortableRepairTrial.cs` riusa entrambi per il ciclo completo dal launcher.
+   I valori di nonce, hash e identificatori dischi provengono dal controllo locale.
+   Il runner richiede una cartella nuova con ACL protette e si rifiuta di
+   funzionare su un layout diverso. Non includere i runner nella chiavetta.
+2. Nella sessione AiAgent del guest avviare la chat senza elevazione. Usare
+   un osservatore UI Automation distinto. Collegare la rete per il consulto,
+   disconnetterla anche in caso di errore o timeout. Conservare `Request` e
+   `Consulted` e verificare nonce, PID, risposta valida e piano combinato.
+   Solo dopo la conferma dell'isolamento sia lato host sia lato guest, creare
+   il segnale monouso `Offline.ok`. L'elevazione avviene attraverso Windows.
+3. Rileggere `Plan` e il contesto della VM. Confermare solo il piano esatto
+   che include entrambi i danni, il WIM atteso e il backup verificato. Il
+   segnale `Approve.ok` contiene nonce e digest del piano. Le ricevute restano
+   indipendenti dall'autorizzazione. `Submitted` indica solo l'invio.
+4. Verificare che `Receipt` e `Done` attestino 89505, entrambi i comandi
+   nell'ordine stabilito e i due controlli immediati. Verificare le impronte
+   dei file rispetto alle risorse sane. Per il singolo EXE attendere anche
+   `PortableClosed` e la rimozione della sessione temporanea.
+5. Dopo un arresto regolare, avviare di nuovo Windows scollegato. Verificare
+   l'ora di avvio e i file, sbloccare il solo disco di prova, aprire di nuovo
+   l'app e usare il runner con `verify`. Conservare lo stesso nonce. Richiedere
+   `VerifyReceipt` con 89506, `VerifyDone` e per il singolo EXE
+   `VerifyPortableClosed`. Un'interruzione o un errore richiedono l'esame
+   dello stato corrente prima di un altro tentativo.
+6. La prova di ripristino è separata. Confrontare le impronte dei tre VHDX
+   prima e dopo, proteggere la sorgente con un disco differenziale e seguire
+   la [guida WinRE](../../../docs/windows-integrity-images.md) sul ramo
+   sacrificabile. Verificare l'avvio e il ritorno alle due assenze iniziali.
+   Un ritorno al checkpoint Hyper-V non vale come prova di WinRE.
+
+Per verificare le ricevute esportate nel banco RC15 esegui
+`Test-P96Receipts.ps1 -Trial $nonce`. Per il singolo EXE aggiungi `-Portable`
+e confronta le impronte del pacchetto con il manifesto di compilazione e
+gli ID dei dischi con quelli rilevati prima del lancio.
+
+```powershell
+& .\tools\windows-lab\rc12-integrity\Test-P96Receipts.ps1 -Trial $nonce -Portable `
+    -LauncherSha256 $launcher -AppSha256 $app -BrokerSha256 $broker -HId $hId -GId $gId
+```
+
+In alternativa passa `-ExpectedBundleSha256` calcolato in modo indipendente.
+Con il solo `-Portable`, `SessionConsistencyOnly` attesta solo la coerenza
+fra le due sessioni. Le ricevute da sole non autenticano l’origine.
+
+I valori 89505 e 89506 sono i codici di uscita di Manutenzione. La GUI
+mostra il messaggio di riavvio e, nella seconda sessione, il risultato
+delle due verifiche. `GemRouterMs` misura l’intervallo da `Request` a
+`Consulted` e include il lavoro locale. Verifica a parte le impronte e
+la prova funzionale del sintomo.
+
 ## Piano portatile P95
 
 `Build-P95.ps1 -Mode Check` prepara il candidato locale senza firma. La modalità

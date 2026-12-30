@@ -11,6 +11,7 @@ using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 
 namespace KernAid.Maintenance
@@ -25,10 +26,16 @@ namespace KernAid.Maintenance
         const string Encrypted="Il disco deve essere completamente cifrato con BitLocker, con protezione attiva e volume sbloccato.";
         const string RecoveryKey="Serve una password di ripristino BitLocker già configurata e custodita a parte. Non comunicarla a KernAid.";
         const string Occupied="Il disco contiene già dati. Per una nuova copia scegli un disco vuoto. Se hai già creato un’immagine, usa «Verifica immagine esistente».";
-        const string Missing="Manca una ricevuta completa su questo PC. Se la copia è stata interrotta, conserva il disco e controlla Backup di Windows.";
-        const string Mismatch="La copia non corrisponde alla ricevuta originale. Conserva il supporto e verifica il backup prima di intervenire.";
-        const string Drift="Computer, programma o disco cambiato. Nessun nuovo tentativo automatico.";
-        const string Unproved="Immagine non confermata. Conserva il supporto e controlla Backup di Windows. Non usare SFC o DISM.";
+        const string BackupFailed="[IMG-01] Backup di Windows non confermato. Controlla lo stato di wbadmin prima di scollegare il disco.";
+        const string VersionsFailed="[IMG-02] Impossibile identificare una sola versione del backup. Conserva il supporto e controlla il catalogo.";
+        const string ItemsFailed="[IMG-03] Inventario dei volumi di Windows incompleto o illeggibile. Controlla il catalogo della copia.";
+        const string CoverageFailed="[IMG-04] La copia non dimostra la presenza dei volumi critici di Windows. Conserva il disco e verifica l’immagine.";
+        const string Unproved="[IMG-05] Rilettura delle immagini VHDX non riuscita. Conserva il supporto e verifica il backup.";
+        const string WriteFailed="[IMG-06] Registrazione della copia sul PC non riuscita. Conserva il disco e controlla Backup di Windows.";
+        const string Missing="[IMG-07] Manca una ricevuta completa su questo PC. Se la copia è stata interrotta, conserva il disco e controlla Backup di Windows.";
+        const string Unreadable="[IMG-07] Ricevuta non leggibile. Usa lo stesso account Windows usato per creare l’immagine.";
+        const string Mismatch="[IMG-07] La copia non corrisponde alla ricevuta originale. Conserva il supporto e verifica il backup prima di intervenire.";
+        const string Drift="[IMG-08] Computer, programma o disco cambiato. Nessun nuovo tentativo automatico.";
         const string Storage=@"root\Microsoft\Windows\Storage";
         const string Basic="EBD0A0A2-B9E5-4433-87C0-68B6B72699C7";
         const string Reserved="E3C9E316-0B5C-4DB8-817D-F92DF00215AE";
@@ -335,8 +342,43 @@ namespace KernAid.Maintenance
         }
         // Only local, fixed wbadmin verbs. Never round-trip untrusted lines to
         // a shell, a log, the UI or the assistant. Inspect bounded metadata.
-        string Invoke(string args,bool writing)
+        internal enum BackupVerb { Start,Versions,Items }
+        static string Failure(BackupVerb verb)
         {
+            switch(verb) {
+                case BackupVerb.Start:return BackupFailed;
+                case BackupVerb.Versions:return VersionsFailed;
+                case BackupVerb.Items:return ItemsFailed;
+                default:throw new Refusal(Drift);
+            }
+        }
+        internal static void RequireSuccess(BackupVerb verb,bool completed,int exitCode,bool completeText)
+        {
+            string message=Failure(verb);
+            if(!completed)throw new Refusal(message+" Tempo scaduto. Windows potrebbe essere ancora al lavoro.");
+            if(exitCode!=0)throw new Refusal(message+" Esito Windows 0x"+exitCode.ToString("X8",CultureInfo.InvariantCulture)+".");
+            if(!completeText)throw new Refusal(message+" Risposta oltre il limite di lettura.");
+        }
+        // Consume both pipes even after the bound. Never buffer a whole
+        // untrusted line or expose a wbadmin path, label or diagnostic.
+        internal static string Drain(TextReader reader,bool capture)
+        {
+            const int limit=65536;
+            var result=capture?new StringBuilder():null;
+            var buffer=new char[4096];
+            int n;
+            while((n=reader.Read(buffer,0,buffer.Length))>0) {
+                if(result==null)continue;
+                if(result.Length+n>limit)result=null;
+                else result.Append(buffer,0,n);
+            }
+            if(!capture)return "";
+            // P95 used OutputDataReceived, which normalized line endings.
+            return result==null?null:result.ToString().Replace("\r\n","\n").Replace('\r','\n');
+        }
+        string Invoke(string args,BackupVerb verb)
+        {
+            bool writing=verb==BackupVerb.Start;
             var start=new ProcessStartInfo(Tool,args){UseShellExecute=false,WorkingDirectory=Environment.SystemDirectory,
                 CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
             start.EnvironmentVariables.Clear();
@@ -344,46 +386,88 @@ namespace KernAid.Maintenance
             start.EnvironmentVariables["windir"]=start.EnvironmentVariables["SystemRoot"];
             start.EnvironmentVariables["SystemDrive"]=source;
             start.EnvironmentVariables["Path"]=Environment.SystemDirectory;
-            var text=new StringBuilder();
-            bool full=false;
-            using(var p=new Process {StartInfo=start}) {
-                p.OutputDataReceived+=(s,e)=>{if(!writing && e.Data!=null && !full){
-                    if(e.Data.Length+text.Length>65536)full=true;else text.AppendLine(e.Data);
-                }};
-                p.ErrorDataReceived+=(s,e)=>{};
-                Check.Require(p.Start(),Unproved);
-                p.StandardInput.Close();
-                p.BeginOutputReadLine();p.BeginErrorReadLine();
-                // Windows may continue the operation after a client timeout.
-                // Never terminate a writer or delete a partial image.
-                Check.Require(p.WaitForExit(writing?12*60*60*1000:120000),Unproved);
-                p.WaitForExit();
-                Check.Require(p.ExitCode==0 && !full,Unproved);
-            }
-            return text.ToString();
+            try {
+                using(var p=new Process {StartInfo=start}) {
+                    Check.Require(p.Start(),Failure(verb));
+                    p.StandardInput.Close();
+                    var stdout=p.StandardOutput;
+                    var stderr=p.StandardError;
+                    var output=Task.Run(()=>Drain(stdout,!writing));
+                    var error=Task.Run(()=>Drain(stderr,false));
+                    // Windows may continue the operation after a client timeout.
+                    // Never terminate a writer or delete a partial image.
+                    bool done=p.WaitForExit(writing?12*60*60*1000:120000);
+                    bool read=done && Task.WaitAll(new Task[]{output,error},15000);
+                    RequireSuccess(verb,done,done?p.ExitCode:0,read && output.Result!=null);
+                    return output.Result;
+                }
+            } catch(Refusal){throw;}
+            catch {throw new Refusal(Failure(verb));}
         }
         internal static string Version(string result)
         {
             var values=Regex.Matches(result??"", @"(?<![0-9])([0-9]{2}/[0-9]{2}/[0-9]{4}-[0-9]{2}:[0-9]{2})(?![0-9])");
             DateTime d;
             Check.Require(values.Count==1 && DateTime.TryParseExact(values[0].Value,
-                new[]{"MM/dd/yyyy-HH:mm","dd/MM/yyyy-HH:mm"},CultureInfo.InvariantCulture,DateTimeStyles.None,out d),Unproved);
+                new[]{"MM/dd/yyyy-HH:mm","dd/MM/yyyy-HH:mm"},CultureInfo.InvariantCulture,DateTimeStyles.None,out d),VersionsFailed);
             return values[0].Value;
+        }
+        static bool HasVolume(string os,string text)
+        {
+            // A filename, e.g. C:\Logs, is not a volume entry.
+            return Regex.IsMatch(os??"",@"\A[A-Z]:\z") &&
+                Regex.IsMatch(text??"",@"(?:\A|[\s(,])"+Regex.Escape(os)+@"\\?(?=[\s),;]|\z)",
+                    RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
         }
         internal static string Catalog(string os,string text)
         {
-            // A filename, e.g. C:\Logs, is not a volume entry. Preserve a
-            // digest of the complete item list without retaining its contents.
-            Check.Require(Regex.IsMatch(os??"",@"\A[A-Z]:\z") &&
-                Regex.IsMatch(text??"",@"(?:\A|[\s(,])"+Regex.Escape(os)+@"\\?(?=[\s),;]|\z)",
-                    RegexOptions.IgnoreCase|RegexOptions.CultureInvariant),Unproved);
+            // Keep the P95 receipt digest independent of the structural checks.
+            Check.Require(HasVolume(os,text),ItemsFailed);
             return Check.Join(text.Replace("\r\n","\n").Trim());
         }
-        string Inventory(out string version)
+        internal static void RequireCoverage(string os,string text,int images)
+        {
+            Check.Require(images>=2 && images<=32,CoverageFailed);
+            Check.Require(!String.IsNullOrEmpty(text) && text.Length<=65536 && text.IndexOf('\0')<0,ItemsFailed);
+            // On GPT, wbadmin lists EFI separately without a Volume ID.
+            // Each remaining volume (including WinRE when present) has an
+            // assignment to a GUID and a following mount description. Avoid
+            // matching localized field labels, quoted volume names and the
+            // optional historical mount in parentheses.
+            var rows=text.Split(new[]{'\n','\r'},StringSplitOptions.RemoveEmptyEntries)
+                .Select(s=>s.Trim()).Where(s=>s.Length>0).ToArray();
+            int efi=0,windows=0;
+            var volumes=new HashSet<Guid>();
+            foreach(string row in rows) {
+                if(row.IndexOfAny(new[]{'=','\'','"','{','}',':','\\','/','«','»','“','”'})<0 &&
+                    Regex.IsMatch(row,@"(?<![A-Z0-9])EFI(?![A-Z0-9])",RegexOptions.CultureInvariant|RegexOptions.IgnoreCase))
+                    efi++;
+            }
+            Check.Require(efi==1,CoverageFailed);
+            for(int i=0;i<rows.Length;i++) {
+                int separator=rows[i].IndexOf('=');
+                if(separator<1)continue;
+                string value=rows[i].Substring(separator+1).Trim();
+                if(!value.StartsWith("{",StringComparison.Ordinal))continue;
+                Guid id;
+                Check.Require(Guid.TryParseExact(value,"B",out id) && id!=Guid.Empty &&
+                    volumes.Add(id) && volumes.Count<=31 && i+1<rows.Length,ItemsFailed);
+                string mount=Regex.Replace(rows[i+1],@"'[^']*'|""[^""]*""|«[^»]*»|“[^”]*”"," ");
+                int history=mount.IndexOf('(');
+                if(history>=0)mount=mount.Substring(0,history);
+                Check.Require(mount.Length>0 && mount.IndexOfAny(new[]{'=','{','}','\'','"'})<0,ItemsFailed);
+                if(HasVolume(os,mount))windows++;
+            }
+            Check.Require(windows==1 && images==volumes.Count+1,CoverageFailed);
+        }
+        string Inventory(int images,out string version)
         {
             string selector=" -backupTarget:"+targetId+" -machine:"+computer;
-            version=Version(Invoke("get versions"+selector,false));
-            return Catalog(source,Invoke("get items -version:"+version+selector,false));
+            version=Version(Invoke("get versions"+selector,BackupVerb.Versions));
+            string items=Invoke("get items -version:"+version+selector,BackupVerb.Items);
+            string digest=Catalog(source,items);
+            RequireCoverage(source,items,images);
+            return digest;
         }
         internal static string ImageDigest(Stream stream,string path,string identity)
         {
@@ -406,10 +490,10 @@ namespace KernAid.Maintenance
             folder=Path.Combine(folder,computer);
             Store.Plain(folder);
             string[] backups=Directory.EnumerateDirectories(folder,"Backup *").Take(2).ToArray();
-            Check.Require(backups.Length==1,Unproved);
+            Check.Require(backups.Length==1,CoverageFailed);
             Store.Plain(backups[0]);
             var paths=Directory.EnumerateFiles(backups[0],"*.vhdx").Take(33).OrderBy(s=>s,StringComparer.Ordinal).ToArray();
-            Check.Require(paths.Length>=1 && paths.Length<=32,Unproved);
+            Check.Require(paths.Length>=2 && paths.Length<=32,CoverageFailed);
             return paths;
         }
         string CheckFile(FileStream stream,string path)
@@ -429,7 +513,7 @@ namespace KernAid.Maintenance
         internal static void RequireBinding(string expected,string origin,string plan)
         {
             Check.Require((expected??"").StartsWith(Schema,StringComparison.Ordinal),
-                "Ricevuta di una versione precedente o illeggibile. Controlla la copia con Backup di Windows e conserva il supporto.");
+                "[IMG-07] Ricevuta di una versione precedente o illeggibile. Controlla la copia con Backup di Windows e conserva il supporto.");
             Check.Require(expected.StartsWith(Binding(origin,plan),StringComparison.Ordinal),Mismatch);
         }
         internal static string ReceiptHeader(string origin,string plan,string version,string catalog)
@@ -452,15 +536,18 @@ namespace KernAid.Maintenance
         {
             Check.Require(new IntegrityBackup(letter,false).key==key,Drift);
             string version;
-            string catalog=Inventory(out version);
-            string header=ReceiptHeader(origin,plan,version,catalog);
             var paths=Images();
+            string catalog=Inventory(paths.Length,out version);
+            string header=ReceiptHeader(origin,plan,version,catalog);
             var handles=new List<FileStream>();
             var identities=new List<string>();
             try {
                 foreach(string path in paths) {
                     Store.Plain(path);
-                    var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+                    // Hash the full VHDX on the retained handle. Buffer the small
+                    // ComputeHash reads so they don't become individual USB I/Os.
+                    var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,
+                        1024*1024,FileOptions.SequentialScan);
                     handles.Add(stream);
                     identities.Add(CheckFile(stream,path));
                 }
@@ -471,7 +558,7 @@ namespace KernAid.Maintenance
                 Action recheck=()=>{
                     Check.Require(new IntegrityBackup(letter,false).key==key && ReadRecord(pending)==plan,Drift);
                     string finalVersion;
-                    Check.Require(Inventory(out finalVersion)==catalog && finalVersion==version,Drift);
+                    Check.Require(Inventory(paths.Length,out finalVersion)==catalog && finalVersion==version,Drift);
                     Check.Require(Images().SequenceEqual(paths),Drift);
                     for(int i=0;i<paths.Length;i++) {
                         Store.Plain(paths[i]);
@@ -488,14 +575,18 @@ namespace KernAid.Maintenance
         }
         static string ReadRecord(string file)
         {
-            Store.Private(file);
-            return new UTF8Encoding(false,true).GetString(ProtectedData.Unprotect(Store.Read(file),null,DataProtectionScope.CurrentUser));
+            try {
+                Store.Private(file);
+                return new UTF8Encoding(false,true).GetString(ProtectedData.Unprotect(Store.Read(file),null,DataProtectionScope.CurrentUser));
+            } catch {throw new Refusal(Unreadable);}
         }
         static void Record(string file,string body)
         {
-            byte[] data=Encoding.UTF8.GetBytes(body);
-            Store.Durable(file,ProtectedData.Protect(data,null,DataProtectionScope.CurrentUser),true);
-            Check.Require(ReadRecord(file)==body,Unproved);
+            try {
+                byte[] data=Encoding.UTF8.GetBytes(body);
+                Store.Durable(file,ProtectedData.Protect(data,null,DataProtectionScope.CurrentUser),true);
+                Check.Require(ReadRecord(file)==body,WriteFailed);
+            } catch {throw new Refusal(WriteFailed);}
         }
         internal static string VerifyExisting(char drive)
         {
@@ -512,7 +603,7 @@ namespace KernAid.Maintenance
             RequireBinding(receipt,origin,plan);
             Check.Require(ContentHash(plan)==backupId && ContentHash(receipt)==receiptDigest,Mismatch);
             var parts=receipt.Split('\n');
-            Check.Require(parts.Length>=5 && parts.Length<=36 &&
+            Check.Require(parts.Length>=6 && parts.Length<=36 &&
                 Receipt(ReceiptHeader(origin,plan,parts[2],parts[3]),parts.Skip(4))==receipt,Mismatch);
         }
         // The caller already holds Store.Lock and has opened the specific
@@ -525,6 +616,7 @@ namespace KernAid.Maintenance
         }
         static string VerifyImage(char drive,string backupId,string receiptDigest)
         {
+            bool readingImages=false;
             try {
                 var image=new IntegrityBackup(drive,false);
                 string folder=Path.Combine(Store.Home,"SystemImages");
@@ -541,6 +633,7 @@ namespace KernAid.Maintenance
                 }
                 using(var executable=OpenTool()) {
                     Check.Require(Digest(executable)==image.toolDigest,Drift);
+                    readingImages=true;
                     string version=image.Examine(pending,plan,(actual,recheck)=>{
                         Check.Require(ReadRecord(readable)==expected,Drift);
                         Check.Require(expected==actual,Mismatch);
@@ -555,8 +648,7 @@ namespace KernAid.Maintenance
                         ". Catalogo e impronte VHDX corrispondono alla ricevuta. Verifica ripristino e avvio su un disco di prova. SFC e DISM restano sospesi.";
                 }
             } catch(Refusal){throw;}
-            catch(CryptographicException){throw new Refusal("Ricevuta non leggibile. Usa lo stesso account Windows usato per creare l’immagine.");}
-            catch {throw new Refusal(Unproved);}
+            catch {throw new Refusal(readingImages?Unproved:Unreadable);}
         }
         internal string Create()
         {
@@ -582,19 +674,22 @@ namespace KernAid.Maintenance
             Check.Require(age>=0 && age<TimeSpan.FromMinutes(10).Ticks,Drift);
             Operations.CheckOutstanding();
             string folder=Path.Combine(Store.Home,"SystemImages");
-            Store.Create(folder);
+            try {Store.Create(folder);}
+            catch {throw new Refusal(WriteFailed);}
             // A reboot or reassigned drive letter cannot reopen an image
             // destination reserved by a previous interrupted process.
             string pending=Path.Combine(folder,medium+".pending");
             string readable=Path.Combine(folder,medium+".readable");
-            Check.Require(!File.Exists(pending) && !File.Exists(readable),"Esiste già una richiesta per questa destinazione. Verifica Backup di Windows e conserva la copia precedente.");
+            Check.Require(!File.Exists(pending) && !File.Exists(readable),"[IMG-07] Esiste già una richiesta per questa destinazione. Verifica Backup di Windows e conserva la copia precedente.");
             using(var executable=OpenTool()) {
                 Check.Require(Digest(executable)==toolDigest && Preview(letter).key==key,Drift);
                 Record(pending,Review);
                 bool dispatched=false;
                 try {
                     Check.Require(Preview(letter).key==key && Volume(letter)==targetId,Drift);
-                    Invoke(arguments,true);
+                    IntegrityRepair.Activity="Creazione dell’immagine di sistema · mantieni collegati i dischi";
+                    Invoke(arguments,BackupVerb.Start);
+                    IntegrityRepair.Activity="Rilettura del catalogo e dei volumi di backup";
                     string version=Examine(pending,Review,(body,recheck)=>{
                         Record(readable,body);
                         if(withValidatedImage==null)return;
@@ -617,7 +712,8 @@ namespace KernAid.Maintenance
                         ". Conserva il supporto per il ripristino, con la chiave BitLocker custodita a parte.";
                     return "Immagine creata e riletta su "+letter+": · versione "+version+
                         ". Conserva separatamente la chiave BitLocker. Avvio e ripristino da verificare su un disco di prova. SFC e DISM restano sospesi.";
-                } catch {
+                } catch(Refusal){throw;}
+                catch {
                     // The repair journal owns its own failure/reconciliation
                     // state. Do not mask an operation that may already have run.
                     if(dispatched)throw;
