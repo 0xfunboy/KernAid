@@ -9,19 +9,22 @@ from usb_single import LAYOUT,signed_launcher
 from rc7 import library
 
 
-RELEASES = {f"0.1.0-rc.{version}": version for version in range(8, 19)}
+RELEASES = {f"0.1.0-rc.{version}": version for version in range(8, 20)}
 
 
 def verify_release(app, private, release):
     require(release in RELEASES, "unknown image version")
     rc = RELEASES[release]
-    for version in range(10, 19):
+    for version in range(10, 20):
         badge = f"RESCUE   /   RC{version}".encode("ascii")
         require((badge in app) == (rc == version), "wrong UI release")
-    if rc == 18:
-        require(all(marker in app for marker in (b"KernAid P97", b"0.1.0-rc.18", b"KERNAID_GUI_RAM_RESULT",
+    if rc >= 19:
+        require(all(marker in app for marker in (b"KERNAID_WORKLIST_READY", b"KERNAID_WORKLIST_SCOPE")),
+                "offline case navigation missing")
+    if rc >= 18:
+        require(all(marker in app for marker in (b"KernAid P97", release.encode("ascii"), b"KERNAID_GUI_RAM_RESULT",
                     b"KERNAID_GUI_GPU_RESULT", b"KERNAID_GPU_PACK_OK", b"KERNAID_WIFI_PACK_OK",
-                    b"KERNAID_GUI_WLAN_CONNECTED")), "RC18 features missing")
+                    b"KERNAID_GUI_WLAN_CONNECTED")), "Wi-Fi features missing")
     if rc == 17:
         require(all(marker in app for marker in (b"KernAid P97", b"0.1.0-rc.17", b"KERNAID_GUI_RAM_RESULT",
                     b"KERNAID_GUI_WIFI_RESULT", b"KERNAID_GUI_GPU_RESULT", b"KERNAID_GPU_PACK_OK")), "RC17 features missing")

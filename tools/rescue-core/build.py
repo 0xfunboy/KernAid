@@ -211,7 +211,7 @@ def remaster(template, initrd, lab=False):
     for entry, title, extra in [
         ("start", "KernAid grafico" if not lab else "Laboratorio in RAM", "kernaid.gui" if not lab else ""),
         *([("gpu", "Diagnostica GPU Intel / AMD", "kernaid.gui kernaid.gpu")]
-          if not lab and RELEASE in ("0.1.0-rc.17", "0.1.0-rc.18") else []),
+          if not lab and RELEASE in ("0.1.0-rc.17", "0.1.0-rc.18", "0.1.0-rc.19") else []),
         ("nonet", "Emergenza - testo senza rete", "kernaid.nonet"),
         ("text", "Console testuale con rete", ""),
         ("safe", "Testo - video compatibile e attesa USB", "nomodeset kernaid.wait"),

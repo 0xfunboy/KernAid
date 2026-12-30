@@ -109,7 +109,7 @@ impl Session {
         }
     }
 
-    pub(super) fn change(&mut self, task: Task, report: &Report, joint: bool) {
+    pub(super) fn change(&mut self, task: Task, report: &Report, joint: bool) -> bool {
         self.checked.clear();
         self.failed = true;
         if report.service_pending
@@ -117,7 +117,7 @@ impl Session {
             || report.undo.is_some()
             || report.summary.is_none()
         {
-            return;
+            return false;
         }
         let (component, description) = match task {
             Task::LinkApply(k) | Task::LinkUndo(k) if report.link_verified == Some(k) => match k {
@@ -138,7 +138,7 @@ impl Session {
                 ("BCD", "Ricostruzione delle informazioni di avvio")
             }
             Task::BootApply | Task::BootUndo => ("Avvio", "Ripristino del file di avvio"),
-            _ => return,
+            _ => return false,
         };
         let reference = report
             .journal_ref
@@ -146,7 +146,7 @@ impl Session {
             .filter(|s| s.len() == 12 && s.bytes().all(|c| c.is_ascii_hexdigit()))
             .map(|s| format!("KA-{}", s.to_ascii_uppercase()));
         if reference.is_none() && !matches!(task, Task::BootApply | Task::BootUndo) {
-            return;
+            return false;
         }
         self.failed = false;
         self.waiting = joint;
@@ -162,6 +162,7 @@ impl Session {
             undo,
             reference,
         });
+        true
     }
 
     pub(super) fn rows(&self) -> Vec<(bool, String)> {

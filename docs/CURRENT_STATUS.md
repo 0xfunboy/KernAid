@@ -1,8 +1,14 @@
 # Stato di KernAid
 
-**30 dicembre 2026 · Rescue RC18 M3 e Windows P97 · x64 · collaudo privato**
+**30 dicembre 2026 · Rescue RC19 N2 e Windows P97 · x64 · collaudo privato**
 
-Il [verbale RC18](RESCUE_AI_RC18.md) indica le impronte delle due immagini, il perimetro del collaudo, i risultati e i limiti. L’app Windows è alla versione `0.3.0.97`. Le firme e le marche temporali BISP&D S.R.L. riguardano gli eseguibili Windows.
+Il [verbale RC19](RESCUE_AI_RC19.md) indica le impronte delle due immagini, il perimetro del collaudo, i risultati e i limiti. L’app Windows è alla versione `0.3.0.97`. Le firme e le marche temporali BISP&D S.R.L. riguardano gli eseguibili Windows.
+
+## RC19 N2 e P97
+
+**F3** accetta richieste con più problemi sullo stesso volume NTFS. Per esempio, «Ripara la stampa, la ricerca di Windows, la rete e Windows Update». **1**, **2** e **3** avviano i controlli, **L** riapre la lista. Verifica prima i servizi e poi la rete. In Rescue privato ogni piano richiede una conferma locale. L’ordine di annullamento riguarda le modifiche della sessione corrente.
+
+Il collaudo con Windows 11 ha combinato i due servizi disabilitati con Ethernet disattivata e un proxy WinHTTP senza servizio in ascolto. Il banco ha eseguito consulti reali via Wi-Fi virtuale, disconnesso il punto di accesso prima della scrittura e verificato il ritorno di SYSTEM e SOFTWARE allo stato iniziale dopo il rollback. La build N2 ha ripetuto i quattro interventi. Dopo il riavvio Windows ha stampato una pagina PDF, ritrovato un documento nell’indice e riconosciuto lo stesso adattatore senza errore PnP. Il proxy WinHTTP è tornato alla configurazione originale. La VM Windows era scollegata, quindi resta da verificare Windows Update online.
 
 ## RC18 M3 e P97
 

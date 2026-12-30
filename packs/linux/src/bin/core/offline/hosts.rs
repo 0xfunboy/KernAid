@@ -425,10 +425,22 @@ impl Target {
             }
             etc = directory(&directory(&etc, "System32")?, "config")?;
             for peer in REGISTRY.into_iter().filter(|k| *k != kind) {
+                let phase = journal_phase(&etc, peer)?;
                 require(
-                    !matches!(journal_phase(&etc, peer)?, Some(b'A' | b'U')),
+                    !matches!(phase, Some(b'A' | b'U')),
                     "Intervento interrotto sul registro. Ripristinalo per primo.",
                 )?;
+                // Ethernet must remain the outermost SYSTEM transaction.
+                // Log coverage may omit its page, especially after a clean
+                // shutdown. Do not rely on a log mismatch to enforce order.
+                if matches!(kind, Kind::Spooler | Kind::Search)
+                    && peer == Kind::Link(Link::Ethernet)
+                {
+                    require(
+                        phase != Some(b'V'),
+                        "Annulla prima la modifica Ethernet. Intervieni sui servizi prima della rete.",
+                    )?;
+                }
             }
             let [legacy, one, two] = if kind == Kind::Link(Link::Proxy) {
                 ["SOFTWARE.LOG", "SOFTWARE.LOG1", "SOFTWARE.LOG2"]
@@ -542,13 +554,92 @@ impl Target {
         )
     }
 
+    // Ethernet shares SYSTEM with both services. Validate every active
+    // service receipt even if the changed bytes are outside all log pages.
+    // Never use a peer backup as a replacement for the Ethernet backup.
+    fn network_origin(&self, original: &[u8]) -> Result<Vec<ServiceStep>> {
+        let mut steps = Vec::new();
+        if self.kind == Kind::Link(Link::Ethernet) {
+            for kind in [Kind::Spooler, Kind::Search] {
+                match journal_phase(&self.etc, kind)? {
+                    None | Some(b'R') => continue,
+                    Some(b'V') => (),
+                    _ => return Err(STALE.into()),
+                }
+                let dir = directory(&self.etc, kind.dir())?;
+                let history = data(&dir, LOG, MAX_PHASES)?;
+                require(phase(&history)? == b'V', STALE)?;
+                let before = data(&dir, kind.backup(), kind.limit())?;
+                let (offset, start) =
+                    super::service_hive::inspect(&before, kind.service()?).ok_or(STALE)?;
+                require(
+                    start == 4 && before.get(offset..offset + 4) == Some(&4u32.to_le_bytes()[..]),
+                    STALE,
+                )?;
+                steps.push(ServiceStep {
+                    kind,
+                    offset,
+                    before,
+                    history,
+                    seal: data(&dir, SEAL, 1024)?,
+                });
+            }
+        }
+        // At most two predecessors. Discover order from exact bytes, not
+        // timestamps, filenames, user input, or the order of the requests.
+        if steps.len() == 2 && !steps[0].projects(original) {
+            steps.swap(0, 1);
+        }
+        let mut origin = original;
+        for step in &steps {
+            require(
+                step.projects(origin)
+                    && super::service_hive::inspect(origin, step.kind.service()?)
+                        == Some((step.offset, 2))
+                    && step.seal
+                        == self
+                            .service_seal(step.kind, &step.before, origin, step.offset)?
+                            .as_bytes(),
+                STALE,
+            )?;
+            origin = &step.before;
+        }
+        require(
+            (steps.is_empty()
+                || super::service_hive::logs_clean(origin, &self.logs[0], &self.logs[1]))
+                && super::service_hive::network_logs_clean(origin, &self.logs[0], &self.logs[1]),
+            "Registro o log incompleti. Usa il ripristino di Windows.",
+        )?;
+        Ok(steps)
+    }
+
     fn current(&self) -> Result<Vec<u8>> {
         check(&self.etc, self.kind.file(), &self.file)?;
         read(&self.file, self.kind.limit())
     }
 }
 
+struct ServiceStep {
+    kind: Kind,
+    offset: usize,
+    before: Vec<u8>,
+    history: Vec<u8>,
+    seal: Vec<u8>,
+}
+
+impl ServiceStep {
+    fn projects(&self, after: &[u8]) -> bool {
+        let at = self.offset;
+        self.before.len() == after.len()
+            && self.before.get(at) == Some(&4)
+            && after.get(at) == Some(&2)
+            && self.before[..at] == after[..at]
+            && self.before[at + 1..] == after[at + 1..]
+    }
+}
+
 struct State {
+    predecessors: Vec<ServiceStep>,
     kind: Kind,
     original: Vec<u8>,
     changes: Vec<Edit>,
@@ -667,13 +758,11 @@ impl State {
         } else {
             (now.clone(), Vec::new(), false)
         };
+        let mut predecessors = Vec::new();
         let changes = if kind == Kind::Hosts {
             edits(&original)?
         } else if let Kind::Link(link) = kind {
-            require(
-                super::service_hive::network_logs_clean(&original, &t.logs[0], &t.logs[1]),
-                "Registro o log incompleti. Usa il ripristino di Windows.",
-            )?;
+            predecessors = t.network_origin(&original)?;
             link_edits(link, &original)?
         } else {
             t.check_hive_logs(&original)?;
@@ -743,6 +832,7 @@ impl State {
             }
         }
         let state = Self {
+            predecessors,
             kind,
             original,
             changes,
@@ -796,13 +886,16 @@ impl State {
         }
         let last = phase(&self.journal)?;
         let undo = last != b'R';
-        let nonce = format!(
+        let mut nonce = format!(
             "{}:{}:{}:{}",
             self.manifest,
             self.ready,
             self.count,
             hash(&self.journal)
         );
+        for step in &self.predecessors {
+            nonce.push_str(&format!(":{}:{}", hash(&step.seal), hash(&step.history)));
+        }
         if undo {
             plan.undo = Some(hash(format!("undo:{nonce}").as_bytes()));
         } else {
@@ -1053,6 +1146,28 @@ impl<'a> Transaction<'a> {
         // Compare with the exact bytes approved at begin_kind. Never
         // reinterpret a changed hive, journal, backup or manifest as a new plan.
         let kind = self.target.kind;
+        if kind == Kind::Link(Link::Ethernet) {
+            for service in [Kind::Spooler, Kind::Search] {
+                let prior = self
+                    .state
+                    .predecessors
+                    .iter()
+                    .find(|step| step.kind == service);
+                require(
+                    (journal_phase(&fresh.etc, service)? == Some(b'V')) == prior.is_some(),
+                    STALE,
+                )?;
+                if let Some(step) = prior {
+                    let store = directory(&fresh.etc, service.dir())?;
+                    require(
+                        data(&store, LOG, MAX_PHASES)? == step.history
+                            && data(&store, SEAL, 1024)? == step.seal
+                            && data(&store, service.backup(), service.limit())? == step.before,
+                        STALE,
+                    )?;
+                }
+            }
+        }
         require(
             data(&dir, SEAL, 1024)? == self.state.manifest.as_bytes()
                 && data(&dir, LOG, MAX_PHASES)? == self.state.journal
@@ -1161,6 +1276,10 @@ pub(super) fn change(root: &Path, identity: &str, token: &str, undo: bool) -> Re
 }
 
 #[cfg(test)]
+#[path = "hosts_chain_test.rs"]
+mod chain_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::{fs as disk, os::unix::fs::symlink, path::PathBuf};
@@ -1189,6 +1308,7 @@ mod tests {
         let changes = sector_edits(&original, &after)?;
         assert_eq!(changes.len(), 5);
         let state = State {
+            predecessors: Vec::new(),
             kind: Kind::Link(Link::Proxy),
             original: original.clone(),
             changes,

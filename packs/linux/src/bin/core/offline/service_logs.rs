@@ -282,6 +282,39 @@ fn verify(hive: &[u8], log1: &[u8], log2: &[u8], rotated: bool) -> Option<()> {
     Some(())
 }
 
+// One closed log entry over the entire synthetic bin, so each projection
+// diverges from a page that must match the earliest committed image.
+#[cfg(test)]
+pub(in super::super) fn fixture_log(hive: &[u8]) -> Vec<u8> {
+    let put = |b: &mut [u8], at: usize, n: u32| b[at..at + 4].copy_from_slice(&n.to_le_bytes());
+    let bins = &hive[PAGE..];
+    let seq = u32_at(hive, 4).expect("fixture hive header") - 1;
+    let mut log = hive[..SECTOR].to_vec();
+    put(&mut log, 4, seq);
+    put(&mut log, 8, seq);
+    put(&mut log, 28, 6);
+    let sum = checksum(&log);
+    put(&mut log, 508, sum);
+    log.resize(SECTOR * 2 + bins.len(), 0);
+    let entry = &mut log[SECTOR..];
+    entry[..4].copy_from_slice(b"HvLE");
+    for (pos, value) in [
+        (4, entry.len() as u32),
+        (12, seq),
+        (16, bins.len() as u32),
+        (20, 1),
+        (44, bins.len() as u32),
+    ] {
+        put(entry, pos, value);
+    }
+    entry[48..48 + bins.len()].copy_from_slice(bins);
+    let payload = marvin(&entry[40..]);
+    entry[24..32].copy_from_slice(&payload.to_le_bytes());
+    let header = marvin(&entry[..32]);
+    entry[32..40].copy_from_slice(&header.to_le_bytes());
+    log
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

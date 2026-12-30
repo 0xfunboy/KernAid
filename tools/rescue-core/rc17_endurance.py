@@ -1,4 +1,4 @@
-"""Exercise the keyless RC17 USB, BIOS GPU boot and extended RAM under QEMU TCG.
+"""Exercise the keyless RC17–19 USB, BIOS GPU boot and extended RAM under QEMU TCG.
 
 python -B tools/rescue-core/rc17_endurance.py --sha256 KEYLESS_USB_SHA256 --attempt 1
 
@@ -18,6 +18,7 @@ from rc9_trial import (IMG, PINS, QEMU, check_regular, digest, guest, require,
 from rc17_review import check_drives, event, press
 import rc17_media
 import rc18_media
+import rc19_media
 
 RAM_MIB = 1280
 USB_BYTES = 128_000_000_000
@@ -93,10 +94,15 @@ def exercise(m):
                 serial_sha256=sha256(serial).hexdigest())
 
 
-def run(pin, attempt, *, rc18=False):
+def run(pin, attempt, *, rc18=False, rc19=False):
     require(re.fullmatch("[a-f0-9]{64}", pin) and 1 <= attempt <= 99, "invalid pin or attempt")
-    media = rc18_media if rc18 else rc17_media
-    release, tag = ("KernAid-RC18", "M2key") if rc18 else ("KernAid-RC17", "L3key")
+    require(not (rc18 and rc19), "ambiguous release")
+    if rc19:
+        media, release, tag = rc19_media, "KernAid-RC19", "N2key"
+    elif rc18:
+        media, release, tag = rc18_media, "KernAid-RC18", "M2key"
+    else:
+        media, release, tag = rc17_media, "KernAid-RC17", "L3key"
     lab = media.LAB
     require(lab == Path("D:/ailab") / (release + "-Lab"), "unexpected lab directory")
     check_regular(lab, folder=True)
@@ -159,8 +165,10 @@ if __name__ == "__main__":
     cli.add_argument("--sha256", required=True)
     cli.add_argument("--attempt", type=int, default=1)
     cli.add_argument("--large", action="store_true", help="6.25 GiB VM, require a sample larger than 4 GiB")
-    cli.add_argument("--rc18", action="store_true")
+    version = cli.add_mutually_exclusive_group()
+    version.add_argument("--rc18", action="store_true")
+    version.add_argument("--rc19", action="store_true")
     cfg = cli.parse_args()
     if cfg.large:
         RAM_MIB = 6400
-    run(cfg.sha256.lower(), cfg.attempt, rc18=cfg.rc18)
+    run(cfg.sha256.lower(), cfg.attempt, rc18=cfg.rc18, rc19=cfg.rc19)

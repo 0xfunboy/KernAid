@@ -33,6 +33,9 @@ pub(super) fn volumes(c: &mut Canvas, app: &mut App, r: Rect) {
             scope_text.as_str()
         }
         Intent::General => "NTFS per Windows e ClamAV. EFI per Boot Manager e BCD.",
+        Intent::Worklist(_) => {
+            "Scegli una sola volta il volume NTFS per tutti i problemi indicati."
+        }
         Intent::Quarantine(false) => {
             "Scansiono le cartelle Download. Ogni isolamento richiede un piano verificato."
         }
@@ -186,12 +189,21 @@ fn volume(c: &mut Canvas, app: &mut App, r: Rect) {
                 false,
             );
         }
+        let list = app.desk.scope(0).is_some();
         button(
             c,
             app,
             Rect(x + w - 179, y + (h - 34) / 2, 164, 34),
-            Action::Offline(app.desk.intent),
-            "Cambia volume",
+            if list {
+                Action::Scope(0)
+            } else {
+                Action::Offline(app.desk.intent)
+            },
+            if list {
+                "Altri problemi   L"
+            } else {
+                "Cambia volume"
+            },
             false,
         );
     }
@@ -337,6 +349,83 @@ fn running(c: &mut Canvas, app: &mut App, r: Rect, task: Task) {
     }
 }
 
+fn worklist(c: &mut Canvas, app: &mut App, r: Rect) {
+    let Some(list) = app.desk.worklist.clone() else {
+        return;
+    };
+    let Rect(x, y, w, h) = r;
+    let left = x + 20;
+    panel(c, r);
+    c.text(
+        left,
+        y + 20,
+        19,
+        true,
+        INK,
+        "Quale problema vuoi controllare?",
+    );
+    c.text(
+        left,
+        y + 51,
+        14,
+        false,
+        MUTED,
+        "Ogni scelta avvia una diagnosi. Torna qui con L dopo il controllo.",
+    );
+    let pitch = ((h - 162) / 3).clamp(43, 62);
+    let mut row = y + 80;
+    for (number, name) in [
+        (1, "1   Stampa"),
+        (2, "2   Ricerca Windows"),
+        (3, "3   Rete e Windows Update"),
+    ] {
+        if app.desk.scope(number).is_none() {
+            continue;
+        }
+        button(
+            c,
+            app,
+            Rect(left, row, 239, pitch - 7),
+            Action::Scope(number),
+            name,
+            false,
+        );
+        c.text(
+            left + 259,
+            row + (pitch - 21) / 2,
+            14,
+            true,
+            INK,
+            list.status(number),
+        );
+        row += pitch;
+    }
+    let reverse = list.reverse();
+    for (s, bold) in [
+        (reverse.as_str(), true),
+        (
+            "Prima del riavvio, scegli il numero, premi U e verifica il backup prima di confermare.",
+            false,
+        ),
+        (
+            "Ogni modifica richiede il suo piano. Verifica le funzioni in Windows dopo il riavvio.",
+            false,
+        ),
+    ] {
+        for line in c.wrap(s, 14, w - 48) {
+            c.text(
+                left,
+                row + 6,
+                14,
+                bold,
+                if bold { TEAL } else { MUTED },
+                &line,
+            );
+            row += 20;
+        }
+    }
+}
+
 pub(super) fn workbench(c: &mut Canvas, app: &mut App, r: Rect) {
     let Rect(x, y, w, h) = r;
     let compact = h < 520;
@@ -348,6 +437,10 @@ pub(super) fn workbench(c: &mut Canvas, app: &mut App, r: Rect) {
     }
     let bh = if compact { 37 } else { 45 };
     let top = y + bar + 11;
+    if matches!(app.desk.intent, Intent::Worklist(_)) {
+        worklist(c, app, Rect(x, top, w, y + h - top));
+        return;
+    }
     let efi = app.desk.efi;
     let columns = if efi
         || app.desk.intent.service()

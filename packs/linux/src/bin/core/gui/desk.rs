@@ -1,6 +1,7 @@
 //! Human-operated Windows workspace. Only local input can choose a target,
 //! prepare a plan or approve the exact one-shot operation returned for it.
 //! Neither chat messages nor report text are parsed as authorizations.
+use super::worklist::{Topics, Worklist};
 use super::{Action, App, Page, Update, mark, network_job::NetworkJob};
 use crate::offline::{Action as Operation, DataScope, Link, Report};
 use std::sync::Arc;
@@ -11,6 +12,7 @@ use std::time::{Duration, Instant};
 pub(super) enum Intent {
     #[default]
     General,
+    Worklist(Topics),
     Antivirus,
     Quarantine(bool),
     Inventory(DataScope),
@@ -148,6 +150,9 @@ impl Intent {
         let windows = has("windows") || has("win10") || has("win11");
         if let Some(scope) = DataScope::request(&words) {
             return Some(Self::Inventory(scope));
+        }
+        if let Some(topics) = Topics::parse(&lower) {
+            return Some(Self::Worklist(topics));
         }
         if has("quarantena") && !has("non") && !has("senza") && !has("evita") {
             if has("ripristina") || has("annulla") || has("recupera") {
@@ -506,6 +511,7 @@ impl Intent {
     pub(super) fn button(self) -> &'static str {
         match self {
             Self::General => "Windows offline",
+            Self::Worklist(_) => "Più problemi",
             Self::Antivirus => "Antivirus",
             Self::Quarantine(false) => "Quarantena",
             Self::Quarantine(true) => "Recupera file",
@@ -577,6 +583,9 @@ impl Intent {
     }
 
     fn permits(self, task: Task) -> bool {
+        if matches!(self, Self::Worklist(_)) {
+            return false;
+        }
         let lab = cfg!(feature = "rescue-windows-offline-lab");
         if let Self::Inventory(scope) = self {
             return task == Task::Inventory
@@ -827,6 +836,7 @@ struct Approval {
 // tickets or replies are used to choose the action. The Arcs must refer to
 // the same snapshot. The engine rechecks the physical disk on every access.
 pub(super) struct Followup {
+    worklist: Option<Worklist>,
     disks: Arc<Vec<super::Device>>,
     index: usize,
     intent: Intent,
@@ -849,6 +859,14 @@ impl Followup {
     }
 
     pub(super) fn invalidate(&mut self) {
+        self.worklist = None;
+        self.question_edited();
+    }
+
+    // Text edits revoke the suggested plan and its observations. The local
+    // rollback order belongs to the selected volume, independent of the draft.
+    // return_offline still requires the exact same inventory Arc.
+    pub(super) fn question_edited(&mut self) {
         self.next = None;
         self.job.clear();
         self.local_lines.clear();
@@ -903,6 +921,7 @@ enum EfiObservation {
 
 #[derive(Default)]
 pub(super) struct Desk {
+    pub(super) worklist: Option<Worklist>,
     pub(super) protected: bool,
     export_ready: bool,
     pub(super) labels: Vec<String>,
@@ -925,6 +944,27 @@ pub(super) struct Desk {
 }
 
 impl Desk {
+    pub(super) fn scope(&self, n: u8) -> Option<Intent> {
+        let list = self.worklist.as_ref()?;
+        if self.efi
+            || self.service_pending
+            || self.pending.is_some()
+            || self.busy()
+            || self.job.awaiting_recheck()
+            || self.index.is_none()
+        {
+            return None;
+        }
+        let menu = Intent::Worklist(list.topics);
+        if self.intent == menu {
+            list.topics.intent(n)
+        } else if n == 0 && (1..=3).any(|i| list.topics.intent(i) == Some(self.intent)) {
+            Some(menu)
+        } else {
+            None
+        }
+    }
+
     pub(super) fn route(&self, task: Task) -> Task {
         if self.intent.network() {
             self.job.route(self.intent, task)
@@ -934,6 +974,14 @@ impl Desk {
     }
 
     pub(super) fn permits(&self, task: Task) -> bool {
+        if !self.service_pending
+            && self
+                .worklist
+                .as_ref()
+                .is_some_and(|list| !list.permits(task))
+        {
+            return false;
+        }
         if matches!(task, Task::ExportPlan | Task::ExportApply) && !self.export_ready {
             return false;
         }
@@ -1045,6 +1093,7 @@ impl App {
             .and_then(|(index, scan)| {
                 let labels = crate::offline::targets(&scan.disks);
                 (labels == self.desk.labels && index < labels.len()).then(|| Followup {
+                    worklist: self.desk.worklist.clone(),
                     disks: scan.disks.clone(),
                     index,
                     intent,
@@ -1114,6 +1163,7 @@ impl App {
             return;
         }
         let (index, intent) = (link.index, link.intent);
+        let worklist = link.worklist.clone();
         let inspection = link.inspection;
         let bcd = link.bcd;
         let (job, next, local_lines) = (link.job, link.next, link.local_lines.clone());
@@ -1127,6 +1177,7 @@ impl App {
             return;
         }
         self.desk.index = Some(index);
+        self.desk.worklist = worklist;
         self.handoff.select(index);
         self.desk.efi = self.is_efi(index);
         if intent.network() && !self.desk.efi && inspection && !local_lines.is_empty() {
@@ -1159,6 +1210,30 @@ impl App {
             ..Desk::default()
         };
     }
+    pub(super) fn choose_scope(&mut self, number: u8) {
+        let Some((intent, index)) = self.desk.scope(number).zip(self.desk.index) else {
+            return;
+        };
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return;
+        };
+        if self.is_efi(index)
+            || self.desk.labels.get(index).is_none()
+            || crate::offline::targets(&snapshot.disks) != self.desk.labels
+        {
+            self.warn("Inventario cambiato. Controlla i volumi con R.");
+            return;
+        }
+        let list = self.desk.worklist.take();
+        let protected = self.desk.protected;
+        self.open_volumes(intent);
+        self.desk.protected |= protected;
+        self.desk.worklist = list;
+        if number != 0 {
+            mark(&format!("KERNAID_WORKLIST_SCOPE number={number}"));
+        }
+        self.choose_volume(index);
+    }
     pub(super) fn choose_volume(&mut self, i: usize) {
         if self.desk.labels.get(i).is_none() {
             self.warn("Scegli un volume nell’elenco.");
@@ -1173,6 +1248,7 @@ impl App {
             && matches!(
                 self.desk.intent,
                 Intent::Antivirus
+                    | Intent::Worklist(_)
                     | Intent::Integrity
                     | Intent::Inventory(_)
                     | Intent::Quarantine(_)
@@ -1205,6 +1281,12 @@ impl App {
         self.desk.cursor = None;
         self.open(Page::Windows);
         mark(&format!("KERNAID_OFFLINE_SELECTED index={i}"));
+        if let Intent::Worklist(topics) = self.desk.intent {
+            self.desk
+                .worklist
+                .get_or_insert_with(|| Worklist::new(topics));
+            mark(&format!("KERNAID_WORKLIST_READY index={i}"));
+        }
         if self.desk.intent.inspect_on_select() {
             self.read_offline(self.desk.route(Task::Inspect));
         }
@@ -1403,8 +1485,22 @@ impl App {
             return;
         }
         if task.writes() {
-            self.handoff
+            let verified = self
+                .handoff
                 .change(task, &report, self.desk.intent.network());
+            if let Some(list) = self.desk.worklist.as_mut() {
+                if !verified || self.desk.intent.service() && report.link_verified.is_some() {
+                    self.desk.job.clear();
+                    self.desk.lines = report.lines;
+                    self.warn("Intervento non verificato. Ripeti la diagnosi con D.");
+                    return;
+                }
+                // The network workflow requires a second, joint inspection
+                // before crediting an operation or enabling the next topic.
+                if !self.desk.intent.network() {
+                    list.verified(task);
+                }
+            }
         } else if report.service_pending
             || matches!(task, Task::Quick | Task::Full | Task::Inventory)
             || (task == Task::Inspect && !self.desk.intent.network())
@@ -1572,6 +1668,13 @@ impl App {
                 && !s.contains(['\\', '/'])
                 && super::assistant::validate_symptom(s).is_ok()
         });
+        if task == Task::Inspect
+            && self.desk.summary.is_some()
+            && self.desk.intent.service()
+            && let Some(list) = self.desk.worklist.as_mut()
+        {
+            list.observe(self.desk.intent);
+        }
         if self.desk.intent == Intent::Integrity
             && task == Task::Inspect
             && self.desk.summary.is_some()
@@ -1637,6 +1740,13 @@ impl App {
             }
         };
         let guidance = self.desk.job.guidance(intent);
+        if let Some(list) = self.desk.worklist.as_mut() {
+            list.observe(intent);
+            list.network_observation(self.desk.job.plan(intent));
+            if let Some(task) = checked {
+                list.verified(task);
+            }
+        }
         self.desk.lines.insert(0, guidance.into());
         if let Some(task) = checked {
             let outcome = match task {
@@ -2467,6 +2577,145 @@ mod tests {
         ui.open_volumes(Intent::General);
         ui.choose_volume(0);
         ui
+    }
+
+    #[test]
+    fn worklist_selects_only_named_diagnoses_on_one_ntfs_volume() {
+        let mut ui = synthetic_volume(false);
+        ui.open(Page::Assistant);
+        ui.draft = "Ripara la stampa, la ricerca di Windows, la rete e Windows Update".into();
+        let enter = ui.event(Event::Enter).expect("open volume picker");
+        assert!(matches!(enter, Action::Offline(Intent::Worklist(_))));
+        ui.act(enter);
+        assert!(ui.page == Page::Volumes && ui.work.is_none());
+        ui.act(Action::SelectVolume(0));
+        assert!(ui.page == Page::Windows && ui.work.is_none() && ui.desk.proposed().is_none());
+        for key in ['d', 'g', 'p', 'u', 't', 's', 'v', 'c', 'a', 'b', 'l', '4'] {
+            assert!(ui.event(Event::Key(key)).is_none());
+        }
+        for (number, topic) in [
+            (1, Intent::Service),
+            (2, Intent::Search),
+            (3, Intent::RepairNetwork),
+        ] {
+            assert!(ui.desk.scope(number) == Some(topic));
+            assert!(topic.inspect_on_select() && topic.route(Task::Inspect) == Task::Inspect);
+            assert!(ui.event(Event::Key(char::from(b'0' + number))) == Some(Action::Scope(number)));
+        }
+        ui.desk.labels[0].push('x');
+        ui.act(Action::Scope(2));
+        assert!(ui.error && ui.work.is_none() && matches!(ui.desk.intent, Intent::Worklist(_)));
+        let mut efi = synthetic_volume(true);
+        efi.act(enter);
+        efi.act(Action::SelectVolume(0));
+        assert!(efi.page == Page::Volumes && efi.desk.worklist.is_none() && efi.work.is_none());
+    }
+
+    #[test]
+    fn worklist_returns_from_advice_and_cannot_switch_while_a_plan_is_pending() {
+        let mut ui = joint_view(Intent::RepairNetwork, joint_report());
+        let topics =
+            Topics::parse("ripara stampa, rete e windows update").expect("print and network");
+        ui.desk.worklist = Some(Worklist::new(topics));
+        ui.act(Action::ConsultOffline);
+        assert!(ui.offline_context == joint_report().summary);
+        ui.open(Page::Reply);
+        assert!(ui.event(Event::Key('1')).is_none());
+        ui.act(Action::ReturnOffline);
+        assert!(ui.desk.scope(0) == Some(Intent::Worklist(topics)));
+        let plan = Task::LinkPlan(Link::Ethernet);
+        assert!(ui.event(Event::Key('p')) == Some(Action::StartOffline(plan)));
+        ui.desk.task = Some(plan);
+        ui.offline_result(
+            plan,
+            Report {
+                lines: vec!["Ethernet".into()],
+                apply: Some("plan".into()),
+                ..Report::default()
+            },
+        );
+        assert!(ui.page == Page::Confirm && ui.desk.scope(0).is_none());
+        ui.act(Action::Scope(0));
+        assert!(
+            ui.page == Page::Confirm && ui.desk.proposed() == Some(Task::LinkApply(Link::Ethernet))
+        );
+        ui.act(Action::CancelOffline);
+        ui.desk.service_pending = true;
+        assert!(ui.event(Event::Key('l')).is_none());
+        ui.desk.service_pending = false;
+        let back = ui.event(Event::Key('l')).expect("return to list");
+        ui.act(back);
+        assert!(ui.desk.index == Some(0) && ui.desk.intent == Intent::Worklist(topics));
+        assert!(ui.desk.scope(1) == Some(Intent::Service) && ui.desk.scope(2).is_none());
+        assert!(ui.desk.next.is_none() && ui.desk.pending.is_none() && ui.work.is_none());
+    }
+
+    fn worklist_consultation() -> App {
+        let mut ui = joint_view(Intent::RepairNetwork, joint_report());
+        let topics = Topics::parse("ripara stampa, ricerca, rete e windows update")
+            .expect("requested topics");
+        let mut list = Worklist::new(topics);
+        list.verified(Task::ServiceApply);
+        list.verified(Task::SearchApply);
+        ui.desk.worklist = Some(list);
+        ui.act(Action::ConsultOffline);
+        assert!(
+            ui.followup.as_ref().expect("live consultation").next
+                == Some(Task::LinkPlan(Link::Ethernet))
+        );
+        ui
+    }
+
+    #[test]
+    fn editing_advice_keeps_volume_and_undo_order_but_revokes_the_network_plan() {
+        for edit in [Event::Key('x'), Event::Backspace] {
+            let mut ui = worklist_consultation();
+            ui.event(edit);
+            ui.open(Page::Reply);
+            assert!(ui.event(Event::Key('p')).is_none());
+            ui.act(Action::StartOffline(Task::LinkPlan(Link::Ethernet)));
+            assert!(ui.page == Page::Reply && ui.work.is_none());
+            let back = ui.event(Event::Key('w')).expect("return to volume");
+            ui.act(back);
+            assert!(ui.page == Page::Windows && ui.desk.index == Some(0));
+            assert!(ui.desk.next.is_none() && ui.desk.pending.is_none());
+            assert!(ui.event(Event::Key('p')).is_none() && ui.desk.lines.is_empty());
+            let menu = ui.event(Event::Key('l')).expect("return to list");
+            ui.act(menu);
+            assert!(ui.desk.scope(1) == Some(Intent::Service));
+            assert!(ui.desk.scope(2) == Some(Intent::Search));
+            assert!(ui.desk.scope(3) == Some(Intent::RepairNetwork));
+            let list = ui.desk.worklist.as_ref().expect("same worklist");
+            assert!(list.permits(Task::SearchRecovery) && !list.permits(Task::ServiceRecovery));
+            assert!(!list.permits(Task::ServiceApply) && !list.permits(Task::SearchApply));
+            assert!(ui.work.is_none() && ui.desk.pending.is_none());
+        }
+    }
+
+    #[test]
+    fn worklist_is_discarded_on_storage_stop_new_chat_or_replaced_inventory() {
+        let mut ui = worklist_consultation();
+        ui.followup
+            .as_mut()
+            .expect("current consultation")
+            .invalidate();
+        ui.open(Page::Reply);
+        ui.act(Action::ReturnOffline);
+        assert!(ui.desk.worklist.is_none() && ui.desk.next.is_none());
+
+        let mut ui = worklist_consultation();
+        ui.open(Page::Reply);
+        ui.open(Page::Assistant);
+        assert!(ui.followup.is_none() && ui.desk.worklist.is_none());
+
+        let mut ui = worklist_consultation();
+        ui.event(Event::Backspace);
+        let scan = ui.snapshot.as_mut().expect("current device inventory");
+        scan.disks = Arc::new(scan.disks.as_ref().clone());
+        ui.open(Page::Reply);
+        ui.act(Action::ReturnOffline);
+        assert!(ui.page == Page::Volumes && ui.desk.index.is_none());
+        assert!(ui.desk.worklist.is_none() && ui.followup.is_none() && ui.work.is_none());
     }
 
     fn consultation_with_service(

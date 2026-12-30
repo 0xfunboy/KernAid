@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 
 #[path = "service_logs.rs"]
 mod logs;
+#[cfg(test)]
+pub(super) use logs::fixture_log;
 #[path = "service_network.rs"]
 mod network;
 

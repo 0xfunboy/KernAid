@@ -1,10 +1,11 @@
-"""RC18 GUI trial, diskless except for the exact read-only private USB.
+"""RC18 / RC19 GUI trial, diskless except for the exact read-only private USB.
 
 A temporary second initramfs adds two simulated radios, an AP and its
 uplink. Only the station is moved into Rescue's separate network namespace.
 The shipped kernel modules, GUI, boot script and DHCP manager run unchanged.
 """
 import argparse
+from contextlib import contextmanager
 import json
 import lzma
 import os
@@ -18,6 +19,7 @@ import build as builder
 import rc16_wifi
 import rc17_gpu_build
 import rc18_media
+import rc19_media
 import rc18_wifi
 import usb
 from rc12_trial import (QEMU, IMG, PINS, check_regular, digest, event,
@@ -27,7 +29,6 @@ from rc16_review import check_drives, consult
 from rc17_review import press
 from rc9_trial import compact_captures
 
-LAB = rc18_media.LAB
 SSID = "kernaidlab"
 INIT = b"""#!/usr/bin/busybox sh
 set -e
@@ -77,6 +78,8 @@ echo LAB_WLAN_ONLY
 (
     while [ ! -f /run/net-ready ]; do $bb sleep 0.2; done
     [ "$($bb cat /run/net-ready)" = wlan0 ]
+    $bb grep -qx 1 /sys/class/net/wlan0/carrier
+    echo LAB_CARRIER_OK
     $bb ip route | $bb grep -q '^default .* dev wlan0'
     echo LAB_ROUTE_OK
     while [ -e /run/wifi-selected ] || [ -e /run/net-ready ]; do $bb sleep 0.2; done
@@ -112,6 +115,28 @@ def overlay(password, sae):
         "\nhw_mode=g\nchannel=1\nwpa=2\nwpa_key_mgmt=" + auth + "\nrsn_pairwise=CCMP\n"
         "wpa_passphrase=" + password + "\n").encode("ascii")
     return builder.ramdisk(files)
+
+
+@contextmanager
+def radio_boot(master, scratch, password, sae):
+    """Keep the lab AP and the copy of the private initrd in temporary storage."""
+    check_regular(scratch, folder=True)
+    with tempfile.TemporaryDirectory(dir=scratch, prefix="air-") as temp:
+        kernel = Path(temp, "linux")
+        initrd = Path(temp, "guest.gz")
+        iso = builder.pycdlib.PyCdlib()
+        iso.open(str(rc16_wifi.cached("mini.iso")))
+        try:
+            iso.get_file_from_iso(local_path=str(kernel), rr_path="/linux")
+        finally:
+            iso.close()
+        with master.open("rb") as stream:
+            stream.seek(usb.INITRD[0])
+            data = stream.read(usb.INITRD[1])
+        require(len(data) == usb.INITRD[1], "incomplete Rescue archive")
+        initrd.write_bytes(data + b"\0\0" + overlay(password, sae))
+        yield ["-kernel", str(kernel), "-initrd", str(initrd), "-append",
+               "rdinit=/lab/start quiet loglevel=3 console=tty0 vga=0x318 kernaid.gui"]
 
 
 def submit(m, password, capture):
@@ -184,22 +209,25 @@ def exercise(m, password, sae, retry, loss):
 
 
 def run(build, usb_pin, attempt, sae, retry, loss):
-    require(re.fullmatch(r"M[1-9][0-9]?", build) and 1 <= attempt <= 99, "invalid RC18 review")
+    require(re.fullmatch(r"[MN][1-9][0-9]?", build) and 1 <= attempt <= 99, "invalid wireless review")
     require(not (loss and retry), "choose one fault at a time")
     require(re.fullmatch("[a-f0-9]{64}", usb_pin), "bad pins")
-    require(LAB == Path("D:/ailab/KernAid-RC18-Lab"), "unexpected lab directory")
-    check_regular(LAB, folder=True)
-    for folder in (LAB / "tmp", LAB / "Prove"):
+    media, release = ((rc19_media, "KernAid-RC19") if build.startswith("N") else
+                      (rc18_media, "KernAid-RC18"))
+    lab = media.LAB
+    require(lab == Path("D:/ailab") / (release + "-Lab"), "unexpected lab directory")
+    check_regular(lab, folder=True)
+    for folder in (lab / "tmp", lab / "Prove"):
         folder.mkdir(exist_ok=True)
         check_regular(folder, folder=True)
-    os.environ["TEMP"] = os.environ["TMP"] = str(LAB / "tmp")
-    master = LAB / build / rc18_media.PRIVATE
-    if not master.exists() and build == "M3":
-        master = LAB.parent / "KernAid-RC18" / "Laboratorio-PRIVATO" / master.name
+    os.environ["TEMP"] = os.environ["TMP"] = str(lab / "tmp")
+    master = lab / build / media.PRIVATE
+    if not master.exists() and build in ("M3", "N2"):
+        master = lab.parent / release / "Laboratorio-PRIVATO" / master.name
     check_regular(master)
     require(all(digest(x) == PINS[x] for x in (QEMU, IMG)), "bad lab tools")
     require(digest(master) == usb_pin, "invalid USB pin")
-    work = LAB / "Prove" / f"{build}-air-{attempt}"
+    work = lab / "Prove" / f"{build}-air-{attempt}"
     work.mkdir()
     check_regular(work, folder=True)
     tool([IMG, "create", "-q", "-f", "qcow2", "-F", "raw", "-b", master,
@@ -218,20 +246,8 @@ def run(build, usb_pin, attempt, sae, retry, loss):
     (work / "serial.log").touch(exist_ok=False)
     password = "".join(secrets.choice("abcdefghijkmnpqrstuvw23456789") for _ in range(16))
     try:
-        with tempfile.TemporaryDirectory(dir=LAB / "tmp", prefix="air-") as temp:
-            kernel = Path(temp, "linux")
-            initrd = Path(temp, "guest.gz")
-            iso = builder.pycdlib.PyCdlib()
-            iso.open(str(rc16_wifi.cached("mini.iso")))
-            try:
-                iso.get_file_from_iso(local_path=str(kernel), rr_path="/linux")
-            finally:
-                iso.close()
-            with master.open("rb") as stream:
-                stream.seek(usb.INITRD[0])
-                initrd.write_bytes(stream.read(usb.INITRD[1]) + b"\0\0" + overlay(password, sae))
-            args.extend(["-kernel", str(kernel), "-initrd", str(initrd), "-append",
-                         "rdinit=/lab/start quiet loglevel=3 console=tty0 vga=0x318 kernaid.gui"])
+        with radio_boot(master, lab / "tmp", password, sae) as boot:
+            args.extend(boot)
             with guest(work, args, 510) as monitor:
                 check_drives(monitor)
                 try:

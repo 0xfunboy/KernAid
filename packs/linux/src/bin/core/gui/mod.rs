@@ -9,6 +9,7 @@ mod network_job;
 mod ram;
 mod view;
 mod wlan;
+mod worklist;
 
 use super::{
     Device, Machine, Results, SCAN_LIMIT, Selection, assistant, check_volume, evidence, fs_name,
@@ -52,6 +53,7 @@ enum Action {
     Open(Page),
     Offline(desk::Intent),
     SelectVolume(usize),
+    Scope(u8),
     StartOffline(desk::Task),
     ConfirmOffline,
     CancelOffline,
@@ -602,6 +604,7 @@ impl App {
             Action::Open(page) => self.open(page),
             Action::Offline(intent) => self.open_volumes(intent),
             Action::SelectVolume(i) if self.page == Page::Volumes => self.choose_volume(i),
+            Action::Scope(n) if self.page == Page::Windows => self.choose_scope(n),
             Action::StartOffline(task) if self.page == Page::Windows => self.read_offline(task),
             Action::StartOffline(task) if self.page == Page::Reply => {
                 self.return_offline(Some(task))
@@ -774,7 +777,7 @@ impl App {
                     }
                 } else if !c.is_control() && self.draft.len() + c.len_utf8() <= 500 {
                     if let Some(followup) = self.followup.as_mut() {
-                        followup.invalidate();
+                        followup.question_edited();
                     }
                     self.draft.push(c);
                 }
@@ -785,7 +788,7 @@ impl App {
                     self.key.pop();
                 } else {
                     if let Some(followup) = self.followup.as_mut() {
-                        followup.invalidate();
+                        followup.question_edited();
                     }
                     self.draft.pop();
                 }
@@ -841,6 +844,10 @@ impl App {
             Event::Key('s' | 'S') if self.page == Confirm => Some(ConfirmOffline),
             Event::Key('g' | 'G') if self.page == Windows && self.desk.summary.is_some() => {
                 Some(ConsultOffline)
+            }
+            Event::Key(c @ ('1'..='3' | 'l' | 'L')) if self.page == Windows => {
+                let n = c.to_digit(10).unwrap_or_default() as u8;
+                self.desk.scope(n).map(|_| Scope(n))
             }
             Event::Key(c) if self.page == Windows => desk::Task::shortcut(c)
                 .map(|task| self.desk.route(task))

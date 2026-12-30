@@ -1,0 +1,359 @@
+//! A disposable, fully synthetic REGF image. The normal hive reader,
+//! projections, journal reader and restore transaction run unmodified.
+use super::*;
+use std::{collections::BTreeMap, fs as disk};
+
+const NIC: Kind = Kind::Link(Link::Ethernet);
+const ID: &str = "synthetic-volume";
+const PAGE: usize = 4096;
+const NIL: u32 = u32::MAX;
+
+#[derive(Default)]
+struct Key {
+    keys: BTreeMap<&'static str, Key>,
+    values: Vec<(&'static str, u32, Vec<u8>)>,
+}
+
+fn put(bytes: &mut [u8], at: usize, n: u32) {
+    bytes[at..at + 4].copy_from_slice(&n.to_le_bytes());
+}
+
+fn cell(hive: &mut Vec<u8>, body: &[u8]) -> u32 {
+    let start = hive.len();
+    let size = (4 + body.len()).next_multiple_of(8);
+    hive.extend((-(size as i32)).to_le_bytes());
+    hive.extend(body);
+    hive.resize(start + size, 0);
+    (start - PAGE) as u32
+}
+
+impl Key {
+    fn path(&mut self, names: &[&'static str]) -> &mut Self {
+        let mut key = self;
+        for &name in names {
+            key = key.keys.entry(name).or_default();
+        }
+        key
+    }
+
+    fn dword(&mut self, name: &'static str, value: u32) {
+        self.values.push((name, 4, value.to_le_bytes().to_vec()));
+    }
+
+    fn text(&mut self, name: &'static str, kind: u32, value: &str) {
+        let bytes = value
+            .encode_utf16()
+            .chain([0])
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        self.values.push((name, kind, bytes));
+    }
+
+    fn encode(self, hive: &mut Vec<u8>, name: &str, parent: u32, refs: &mut u32) -> u32 {
+        *refs += 1;
+        let mut nk = vec![0; 76];
+        nk[..2].copy_from_slice(b"nk");
+        nk[2] = if parent == NIL { 0x2c } else { 0x20 };
+        for (off, value) in [
+            (16, parent),
+            (20, self.keys.len() as u32),
+            (28, NIL),
+            (32, NIL),
+            (36, self.values.len() as u32),
+            (40, NIL),
+            (44, 32),
+            (48, NIL),
+            (72, name.len() as u32),
+        ] {
+            put(&mut nk, off, value);
+        }
+        nk.extend(name.as_bytes());
+        let id = cell(hive, &nk);
+        let base = PAGE + id as usize + 4;
+        if !self.keys.is_empty() {
+            let mut index = vec![b'l', b'h', self.keys.len() as u8, 0];
+            for (child, key) in self.keys {
+                index.extend(key.encode(hive, child, id, refs).to_le_bytes());
+                let tag = child.bytes().fold(0u32, |v, c| {
+                    v.wrapping_mul(37)
+                        .wrapping_add(c.to_ascii_uppercase() as u32)
+                });
+                index.extend(tag.to_le_bytes());
+            }
+            let ptr = cell(hive, &index);
+            put(hive, base + 28, ptr);
+        }
+        if !self.values.is_empty() {
+            let mut list = Vec::new();
+            for (name, kind, bytes) in self.values {
+                let mut vk = vec![0; 20];
+                vk[..2].copy_from_slice(b"vk");
+                vk[2] = name.len() as u8;
+                if kind == 4 {
+                    put(&mut vk, 4, 0x80000004);
+                    vk[8..12].copy_from_slice(&bytes);
+                } else {
+                    put(&mut vk, 4, bytes.len() as u32);
+                    put(&mut vk, 8, cell(hive, &bytes));
+                }
+                put(&mut vk, 12, kind);
+                vk[16] = 1;
+                vk.extend(name.as_bytes());
+                list.extend(cell(hive, &vk).to_le_bytes());
+            }
+            let ptr = cell(hive, &list);
+            put(hive, base + 40, ptr);
+        }
+        id
+    }
+
+    fn hive(self) -> Vec<u8> {
+        let mut h = vec![0; PAGE + 32];
+        let mut security = vec![0; 56];
+        security[..2].copy_from_slice(b"sk");
+        for (off, value) in [
+            (4, 32),
+            (8, 32),
+            (16, 36),
+            (20, 0x80040001),
+            (24, 20),
+            (28, 20),
+            (36, 28),
+            (40, 1),
+            (48, 0x80002),
+        ] {
+            put(&mut security, off, value);
+        }
+        let sk = cell(&mut h, &security);
+        let mut refs = 0;
+        let root = self.encode(&mut h, "SYSTEM", NIL, &mut refs);
+        put(&mut h, PAGE + sk as usize + 16, refs);
+        let start = h.len();
+        let size = (start + 8).next_multiple_of(PAGE);
+        h.resize(size, 0);
+        put(&mut h, start, (size - start) as u32);
+        h[..4].copy_from_slice(b"regf");
+        h[PAGE..PAGE + 4].copy_from_slice(b"hbin");
+        h[112..144].fill(1);
+        h[148..164].fill(2);
+        h[164..168].copy_from_slice(b"rmtm");
+        let bins = (size - PAGE) as u32;
+        for (off, n) in [
+            (4, 11),
+            (8, 11),
+            (20, 1),
+            (24, 5),
+            (32, 1),
+            (36, root),
+            (40, bins),
+            (44, 1),
+            (PAGE + 8, bins),
+        ] {
+            put(&mut h, off, n);
+        }
+        let checksum = h[..508].chunks_exact(4).fold(0u32, |v, bytes| {
+            v ^ u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+        });
+        put(&mut h, 508, checksum);
+        h
+    }
+}
+
+fn system() -> Vec<u8> {
+    let mut root = Key::default();
+    let select = root.path(&["select"]);
+    for (name, n) in [
+        ("current", 1),
+        ("default", 1),
+        ("lastknowngood", 1),
+        ("failed", 0),
+    ] {
+        select.dword(name, n);
+    }
+    let set = root.path(&["controlset001"]);
+    for (name, kind, image, deps, privileges) in [
+        (
+            "spooler",
+            0x110,
+            r"%SystemRoot%\System32\spoolsv.exe",
+            "RPCSS\0http\0",
+            "SeTcbPrivilege\0SeImpersonatePrivilege\0SeAuditPrivilege\0SeChangeNotifyPrivilege\0SeAssignPrimaryTokenPrivilege\0SeLoadDriverPrivilege\0",
+        ),
+        (
+            "wsearch",
+            0x10,
+            r"%SystemRoot%\System32\SearchIndexer.exe /Embedding",
+            "RPCSS\0BrokerInfrastructure\0",
+            "SeChangeNotifyPrivilege\0SeManageVolumePrivilege\0SeImpersonatePrivilege\0SeAssignPrimaryTokenPrivilege\0SeIncreaseQuotaPrivilege\0SeTcbPrivilege\0",
+        ),
+    ] {
+        let key = set.path(&["services", name]);
+        key.dword("start", 4);
+        key.dword("type", kind);
+        key.dword("errorcontrol", 1);
+        key.dword("servicesidtype", 1);
+        key.text("imagepath", 2, image);
+        key.text("dependonservice", 7, deps);
+        key.text("requiredprivileges", 7, privileges);
+        key.text("objectname", 1, "LocalSystem");
+        if name == "spooler" {
+            key.text("group", 1, "SpoolerGroup");
+        } else {
+            key.dword("delayedautostart", 1);
+        }
+    }
+    const CLASS: &str = "{4d36e972-e325-11ce-bfc1-08002be10318}";
+    const MODEL: &str = "{f8615163-df3e-46c5-913f-f2d2f965ed0e}";
+    const INSTANCE: &str = "{11111111-1111-1111-1111-111111111111}";
+    const IFACE: &str = "{22222222-2222-2222-2222-222222222222}";
+    let hardware = format!(r"vmbus\{MODEL}");
+    let full = format!(r"{hardware}\{INSTANCE}");
+    let dev = set.path(&["enum", "vmbus", MODEL, INSTANCE]);
+    dev.text("hardwareid", 7, &format!("{hardware}\0vmbus\\{INSTANCE}\0"));
+    dev.text("compatibleids", 7, &format!("{hardware}\0"));
+    dev.text("service", 1, "netvsc");
+    dev.text("classguid", 1, CLASS);
+    dev.text("driver", 1, &format!(r"{CLASS}\0000"));
+    dev.dword("capabilities", 16);
+    dev.dword("configflags", 1);
+    let props = set.path(&["control", "class", CLASS, "0000"]);
+    for (name, val) in [
+        ("providername", "Microsoft"),
+        ("infpath", "wnetvsc.inf"),
+        ("infsection", "netvsc_device"),
+        ("componentid", &hardware),
+        ("matchingdeviceid", &hardware),
+        ("deviceinstanceid", &full),
+        ("netcfginstanceid", IFACE),
+    ] {
+        props.text(name, 1, val);
+    }
+    props.dword("iftype", 6);
+    props.dword("*mediatype", 0);
+    props.dword("characteristics", 4);
+    set.path(&["control", "network", CLASS, IFACE, "connection"])
+        .text("pnpinstanceid", 1, &full);
+    set.path(&["services", "tcpip", "parameters", "interfaces", IFACE]);
+    let driver = set.path(&["services", "netvsc"]);
+    driver.text("imagepath", 2, r"\SystemRoot\System32\drivers\netvsc.sys");
+    driver.dword("type", 1);
+    driver.dword("start", 3);
+    driver.dword("errorcontrol", 1);
+    root.hive()
+}
+
+fn setup() -> Result<(tempfile::TempDir, std::path::PathBuf, Vec<u8>)> {
+    let temp = tempfile::tempdir().map_err(|_| IO)?;
+    let config = temp.path().join("Windows/System32/config");
+    disk::create_dir_all(&config).map_err(|_| IO)?;
+    let original = system();
+    let log = super::super::service_hive::fixture_log(&original);
+    disk::write(config.join("SYSTEM"), &original).map_err(|_| IO)?;
+    disk::write(config.join("SYSTEM.LOG1"), log).map_err(|_| IO)?;
+    Ok((temp, config, original))
+}
+
+// No executable fixtures or relaxation of the activation policy. Construct
+// a post-operation image directly from the production in-memory projection.
+fn stage(root: &Path, config: &Path, kind: Kind) -> Result<()> {
+    let state = State::load(&Target::open(root, ID, false, kind)?)?;
+    require(
+        state.changes.len() == 1 && state.plan()?.apply.is_some(),
+        STALE,
+    )?;
+    let dir = config.join(kind.dir());
+    disk::create_dir(&dir).map_err(|_| IO)?;
+    disk::write(dir.join(kind.backup()), &state.original).map_err(|_| IO)?;
+    disk::write(dir.join(SEAL), &state.manifest).map_err(|_| IO)?;
+    disk::write(dir.join(LOG), b"AV").map_err(|_| IO)?;
+    disk::write(config.join("SYSTEM"), state.at(1)).map_err(|_| IO)?;
+    Ok(())
+}
+
+#[test]
+fn committed_system_chain_allows_only_exact_reverse_recovery() -> Result<()> {
+    for [first, second] in [[Kind::Spooler, Kind::Search], [Kind::Search, Kind::Spooler]] {
+        let (temp, config, original) = setup()?;
+        let root = temp.path();
+        stage(root, &config, first)?;
+        stage(root, &config, second)?;
+        let modified = disk::read(config.join("SYSTEM")).map_err(|_| IO)?;
+        let log = disk::read(config.join("SYSTEM.LOG1")).map_err(|_| IO)?;
+        assert!(!super::super::service_hive::network_logs_clean(
+            &modified,
+            &log,
+            &[]
+        ));
+        stage(root, &config, NIC)?;
+        for earlier in [first, second] {
+            assert!(inspect_kind(root, ID, earlier).is_err());
+        }
+        for kind in [NIC, second, first] {
+            let undo = inspect_kind(root, ID, kind)?.undo.ok_or(STALE)?;
+            change_kind(root, ID, &undo, true, kind)?;
+            assert!(reopened(root, ID, kind, true)?.journal_ref.is_some());
+            assert!(change_kind(root, ID, &undo, true, kind).is_err());
+            let expected =
+                disk::read(config.join(kind.dir()).join(kind.backup())).map_err(|_| IO)?;
+            assert_eq!(disk::read(config.join("SYSTEM")).map_err(|_| IO)?, expected);
+        }
+        assert_eq!(disk::read(config.join("SYSTEM")).map_err(|_| IO)?, original);
+    }
+    Ok(())
+}
+
+#[test]
+fn ethernet_cannot_be_buried_under_another_system_change_without_log_coverage() -> Result<()> {
+    let (temp, config, _) = setup()?;
+    let root = temp.path();
+    disk::remove_file(config.join("SYSTEM.LOG1")).map_err(|_| IO)?;
+    stage(root, &config, NIC)?;
+    for service in [Kind::Search, Kind::Spooler] {
+        assert!(Target::open(root, ID, false, service).is_err());
+        assert!(Target::open(root, ID, true, service).is_err());
+    }
+    let undo = inspect_kind(root, ID, NIC)?.undo.ok_or(STALE)?;
+    change_kind(root, ID, &undo, true, NIC)?;
+    stage(root, &config, Kind::Spooler)?;
+    Ok(())
+}
+
+#[test]
+fn a_changed_predecessor_cannot_be_substituted_before_or_during_undo() -> Result<()> {
+    let (temp, config, _) = setup()?;
+    let root = temp.path();
+    for kind in [Kind::Spooler, Kind::Search, NIC] {
+        stage(root, &config, kind)?;
+    }
+    let system = disk::read(config.join("SYSTEM")).map_err(|_| IO)?;
+    assert!(inspect_kind(root, "different-volume", NIC).is_err());
+    let undo = inspect_kind(root, ID, NIC)?.undo.ok_or(STALE)?;
+    for kind in [Kind::Search, Kind::Spooler] {
+        let dir = config.join(kind.dir());
+        for item in [
+            dir.join(kind.backup()),
+            dir.join(SEAL),
+            dir.join(LOG),
+            config.join("SYSTEM.LOG1"),
+        ] {
+            let valid = disk::read(&item).map_err(|_| IO)?;
+            let mut changed = valid.clone();
+            *changed.last_mut().ok_or(STALE)? ^= 1;
+            disk::write(&item, changed).map_err(|_| IO)?;
+            assert!(inspect_kind(root, ID, NIC).is_err());
+            disk::write(&item, valid).map_err(|_| IO)?;
+        }
+        disk::write(dir.join(LOG), b"AVURAV").map_err(|_| IO)?;
+        assert!(change_kind(root, ID, &undo, true, NIC).is_err());
+        disk::write(dir.join(LOG), b"AV").map_err(|_| IO)?;
+    }
+    let tx = Transaction::begin_kind(root, ID, &undo, true, NIC)?;
+    let earlier = config.join(Kind::Spooler.dir()).join(LOG);
+    disk::write(&earlier, b"AVURAV").map_err(|_| IO)?;
+    assert!(tx.finish(true).is_err());
+    assert_eq!(disk::read(config.join("SYSTEM")).map_err(|_| IO)?, system);
+    disk::write(&earlier, b"AV").map_err(|_| IO)?;
+    let recover = inspect_kind(root, ID, NIC)?.undo.ok_or(STALE)?;
+    change_kind(root, ID, &recover, true, NIC)?;
+    Ok(())
+}

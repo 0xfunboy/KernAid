@@ -206,11 +206,17 @@ def disconnected(serial, down):
             "remote work after network isolation")
 
 
-def local_step(m, kind, undo, down, written, index, samples):
+def local_step(m, kind, undo, down, written, index, samples, *, radio=None):
+    def isolated():
+        if radio is not None:
+            radio.proof(m)
+        else:
+            disconnected(serial, down)
+
     serial = m.work / "serial.log"
     plan = kind + ("-recovery" if undo else "-plan")
     action = kind + ("-undo" if undo else "-apply")
-    disconnected(serial, down)
+    isolated()
     require(base.writes(m) == written, "write before local plan")
     start = serial.stat().st_size
     m.key("u" if undo else "p")
@@ -224,7 +230,7 @@ def local_step(m, kind, undo, down, written, index, samples):
     for _ in range(12):
         m.key("down")
     screenshot(m, plan + "-end")
-    disconnected(serial, down)
+    isolated()
     before = serial.read_bytes()
     require(health(m, action + "-before", samples) == written
             and before.count(b"KERNAID_NTFS_MOUNT write=1") == index
@@ -236,14 +242,15 @@ def local_step(m, kind, undo, down, written, index, samples):
     result, end = event(m, "KERNAID_OFFLINE_REPORT action=" + action + " ", len(before), 360)
     marker = ("KERNAID_" + action.replace("-", "_").upper() + "_OK").encode()
     require(result.count(marker) == 1 and result.count(WRITE) == 1
-            and result.find(READ) < result.index(WRITE) < result.rfind(READ) < result.index(marker)
+            and 0 <= result.find(READ) < result.index(WRITE) < result.rfind(READ) < result.index(marker)
             and f"action={action} apply=0 undo=0".encode() in result, "unverified disk change")
-    # The first transition in both directions leaves only the proxy fault.
-    remaining = {"proxy"} if index == 0 else (set(ISSUES) if undo else set())
-    inspect(m, end, remaining, previous=action,
-            next_plan="proxy-plan" if not undo and index == 0 else None)
+    if kind in ("ethernet", "proxy"):
+        # The first transition in both directions leaves only the proxy fault.
+        remaining = {"proxy"} if index == 0 else (set(ISSUES) if undo else set())
+        inspect(m, end, remaining, previous=action,
+                next_plan="proxy-plan" if not undo and index == 0 else None)
     screenshot(m, action + "-result")
-    disconnected(serial, down)
+    isolated()
     total = health(m, action + "-after", samples)
     require(total > written, "no persisted target write")
     return total, plan, action

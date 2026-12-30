@@ -25,21 +25,21 @@ PRIVATE = "KernAid-USB-PRIVATE-RC14-P95-x64.img"
 KEYLESS = "KernAid-USB-RC14-P95-x64.img"
 
 
-def initrd(image, private, *, rc15=False, rc16=False, rc17=False, rc18=False):
+def initrd(image, private, *, rc15=False, rc16=False, rc17=False, rc18=False, rc19=False):
     start, size = usb.INITRD
     gz = zlib.decompressobj(31)
     archive = gz.decompress(image[start:start+size], 192 << 20)
     require(gz.eof and not any(gz.unused_data), "bad archive compression")
     wanted = {SO, TAG, INDEX, CORE, "init", "lib/libntfs-3g.so.89",
               *(DOC + f for f in ("BUILD.txt", "README.md", "COPYING", "config.h", "sources.json"))}
-    if rc18:
+    if rc18 or rc19:
         import rc18_payload
         wanted.update({rc18_payload.INDEX, "dhcp", "net-up"})
-    if rc17 or rc18:
+    if rc17 or rc18 or rc19:
         import rc17_wifi
         wanted.update(rc17_wifi.AUDIT_FILES)
         wanted.add("etc/kernaid-gpu17.json")
-    if rc16 or rc17 or rc18:
+    if rc16 or rc17 or rc18 or rc19:
         wanted.update({"modules/" + group for group in ("input", "storage", "net", "wifi")})
         wanted.update({"usr/sbin/iw", "lib/firmware/regulatory.db", "lib/firmware/regulatory.db.p7s",
                        "modules/cfg80211.ko", "modules/mac80211.ko", "usr/share/doc/kernaid/wifi.json"})
@@ -60,7 +60,7 @@ def initrd(image, private, *, rc15=False, rc16=False, rc17=False, rc18=False):
             require(length == 0 and pos == len(archive), "bad newc trailer")
             break
         names.add(name)
-        if rc18:
+        if rc18 or rc19:
             require(not name.startswith("run/kernaid-wifi/") and
                     name.split("/")[-1] not in ("wpa_supplicant", "hostapd", "wpa_supplicant.conf"),
                     "unexpected wireless files in initrd")
@@ -76,13 +76,14 @@ def initrd(image, private, *, rc15=False, rc16=False, rc17=False, rc18=False):
     require(set(files) == wanted and (usb.PROFILE_MEMBER.decode("ascii") in names) == private, "wrong initrd")
     app = files[CORE]
     expected = b"RESCUE   /   RC15" if rc15 else b"RESCUE   /   RC14"
-    if rc17 or rc18:
+    if rc17 or rc18 or rc19:
         from rc8 import verify_release
-        require(not rc15 and not rc16 and not (rc17 and rc18), "ambiguous release")
-        expected = b"RESCUE   /   RC18" if rc18 else b"RESCUE   /   RC17"
-        verify_release(app, private, "0.1.0-rc.18" if rc18 else "0.1.0-rc.17")
+        require(not rc15 and not rc16 and sum((rc17, rc18, rc19)) == 1, "ambiguous release")
+        version = 19 if rc19 else 18 if rc18 else 17
+        expected = f"RESCUE   /   RC{version}".encode("ascii")
+        verify_release(app, private, f"0.1.0-rc.{version}")
         rc17_wifi.audit(files)
-    if rc18:
+    if rc18 or rc19:
         for script in ("net-up", "dhcp"):
             source = usb.read_file(Path(__file__).with_name(script), 64 << 10)
             require(files[script] == source.replace(b"\r\n", b"\n"), "outdated DHCP hook or network manager")
@@ -114,7 +115,7 @@ def initrd(image, private, *, rc15=False, rc16=False, rc17=False, rc18=False):
     return files
 
 
-def scan(image, digest, private, proofs=None, *, rc15=False, rc16=False, rc17=False, rc18=False):
+def scan(image, digest, private, proofs=None, *, rc15=False, rc16=False, rc17=False, rc18=False, rc19=False):
     require(len(image) == 1 << 30 and sha(image) == digest, "wrong USB SHA256 or length")
     fixed, previous = hashlib.sha256(), 0
     for offset, length in usb.MUTABLE:
@@ -128,9 +129,9 @@ def scan(image, digest, private, proofs=None, *, rc15=False, rc16=False, rc17=Fa
     root = volume[LAYOUT.root*512:LAYOUT.data*512]
     files, offsets = {}, {}
     roots = [(64, "KernAid.exe"), (128, usb.RESCUE_TOOLS)]
-    if rc17 or rc18:
+    if rc17 or rc18 or rc19:
         roots.append((192, usb.GPU_TOOLS))
-    if rc18:
+    if rc18 or rc19:
         roots.append((256, usb.WIFI_TOOLS))
     for i, name in roots:
         require(root[i:i+11] == usb.ALIASES[name], "unexpected FAT16 layout")
@@ -142,33 +143,33 @@ def scan(image, digest, private, proofs=None, *, rc15=False, rc16=False, rc17=Fa
     # Walk both FATs and every root and EFI cluster chain, checking against
     # the contiguous extents the boot agent actually consumes.
     usb.verify_fat16(volume, files, LAYOUT)
-    staged = initrd(image, private, rc15=rc15, rc16=rc16, rc17=rc17, rc18=rc18)
+    staged = initrd(image, private, rc15=rc15, rc16=rc16, rc17=rc17, rc18=rc18, rc19=rc19)
     offset, entries = json.loads(staged[INDEX])
     require(offset == offsets[usb.RESCUE_TOOLS], "wrong initramfs rescue tools offset")
     defs = definitions()
     report = dict(private=private, sha256=digest, linux_core_sha256=sha(staged[CORE]),
                   ethernet_proxy_write_markers=private, export_quarantine_write_markers=private,
                   wof=verify_wof(staged))
-    p97 = rc16 or rc17 or rc18
+    p97 = rc16 or rc17 or rc18 or rc19
     report["p97" if p97 else "p96" if rc15 else "p95"] = launcher(bytes(files["KernAid.exe"]), private, defs,
                                                  p95=not (rc15 or p97), p96=rc15, p97=p97)
-    if rc17 or rc18:
+    if rc17 or rc18 or rc19:
         import rc17_payload
         report["gpu"] = rc17_payload.audit(staged[rc17_payload.INDEX], files[usb.GPU_TOOLS], offsets[usb.GPU_TOOLS])
         report["wifi_sha256"] = sha(staged["modules/wifi"])
-    if rc18:
+    if rc18 or rc19:
         import rc18_payload
         report["wifi"] = rc18_payload.audit(staged[rc18_payload.INDEX], files[usb.WIFI_TOOLS], offsets[usb.WIFI_TOOLS])
     report["linux"] = rescue(files[usb.RESCUE_TOOLS], entries, private, defs, proofs)
     return report
 
 
-def audit(path, digest, private, proofs=None, *, rc15=False, rc16=False, rc17=False, rc18=False):
+def audit(path, digest, private, proofs=None, *, rc15=False, rc16=False, rc17=False, rc18=False, rc19=False):
     require(re.fullmatch("[0-9a-fA-F]{64}", digest), "missing trusted SHA256")
     with usb.ordinary(path).open("rb") as stream:
         require(stream.seek(0, 2) == 1 << 30, "unexpected image size")
         image = mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ)
-        report = scan(memoryview(image), digest.lower(), private, proofs, rc15=rc15, rc16=rc16, rc17=rc17, rc18=rc18)
+        report = scan(memoryview(image), digest.lower(), private, proofs, rc15=rc15, rc16=rc16, rc17=rc17, rc18=rc18, rc19=rc19)
         image.close()
         return report
 

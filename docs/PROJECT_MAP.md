@@ -6,10 +6,11 @@
 
 | Attività | Guida |
 | --- | --- |
-| Preparare la chiavetta e intervenire su un PC che non si avvia | [Guida RC18](../tools/rescue-core/INIZIA-QUI-RC18.html) e [prove della build](RESCUE_AI_RC18.md) |
+| Preparare la chiavetta e intervenire su un PC che non si avvia | [Guida RC19](../tools/rescue-core/INIZIA-QUI-RC19.html) e [prove della build](RESCUE_AI_RC19.md) |
+| Consultare le prime prove Wi-Fi su radio virtuali | [RC18 e Windows P97](RESCUE_AI_RC18.md) |
 | Verificare le prove di avvio precedenti | [RC8 B3, BCD e WinRE](RESCUE_AI_RC8.md) |
 | Provare CPU, RAM, GPU, memoria video, SSD, Wi-Fi e schermo da Linux | [Diagnostica hardware con F6](DIAGNOSTICA_HARDWARE_RC17.md) |
-| Aprire l’app portatile da Windows | [KernAid.exe P97](RESCUE_AI_RC18.md) e [modalità di lavoro](../apps/portable-windows/README.md) |
+| Aprire l’app portatile da Windows | [KernAid.exe P97](RESCUE_AI_RC19.md) e [modalità di lavoro](../apps/portable-windows/README.md) |
 | Diagnosi, rete, servizi e Windows Update | [Strumenti Windows](windows-bench-tools.md) e [casi ricorrenti](windows-lab-knowledge.md) |
 | Cercare minacce e gestire la quarantena Windows | [ClamAV](windows-clamav.md) |
 | Verificare backup, riparazioni e annullamento | [Manutenzione](../apps/portable-windows/maintenance/README.md), [protezione dei file](windows-file-protection.md) e [immagini di sistema](windows-integrity-images.md) |
@@ -27,7 +28,7 @@
 
 ## Sviluppo e altre edizioni
 
-Le specifiche progettuali descrivono anche funzionalità proposte. Per decidere cosa è stato realmente verificato su RC18 consulta il [verbale di collaudo](RESCUE_AI_RC18.md).
+Le specifiche progettuali descrivono anche funzionalità proposte. Per decidere cosa è stato realmente verificato su RC19 consulta il [verbale di collaudo](RESCUE_AI_RC19.md).
 
 - [Architettura di riferimento](MASTERPLAN.md), [ricerca di prodotto](ricerca-banco-p31.md) e [proposta di integrazione Birdesk](windows-birdesk-proposal-it.md)
 - [Desk e profilo diagnostico](architecture/phase-0.md), [guida operativa](operator-guide.md) e [matrice desktop](support-matrix/desktop.md)

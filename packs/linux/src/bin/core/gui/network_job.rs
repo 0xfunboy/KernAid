@@ -102,6 +102,10 @@ pub(super) struct NetworkJob {
 }
 
 impl NetworkJob {
+    pub(super) fn awaiting_recheck(self) -> bool {
+        self.expected.is_some()
+    }
+
     pub(super) fn clear(&mut self) {
         self.current = None;
     }
