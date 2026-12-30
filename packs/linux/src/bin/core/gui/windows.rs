@@ -169,7 +169,7 @@ fn volume(c: &mut Canvas, app: &mut App, r: Rect) {
         );
         let len = c.measure(&clock, 15, true);
         c.text(x + w - 20 - len, y + h / 2 - 7, 15, true, MINT, &clock);
-    } else if app.page == Page::Confirm {
+    } else if app.page == Page::Confirm || app.showing_batch() {
         c.text(
             x + w - 154,
             y + h / 2 - 6,
@@ -372,7 +372,7 @@ fn worklist(c: &mut Canvas, app: &mut App, r: Rect) {
         MUTED,
         "Ogni scelta avvia una diagnosi. Torna qui con L dopo il controllo.",
     );
-    let pitch = ((h - 162) / 3).clamp(43, 62);
+    let pitch = ((h - 187) / 3).clamp(39, 62);
     let mut row = y + 80;
     for (number, name) in [
         (1, "1   Stampa"),
@@ -401,6 +401,39 @@ fn worklist(c: &mut Canvas, app: &mut App, r: Rect) {
         row += pitch;
     }
     let reverse = list.reverse();
+    #[cfg(feature = "rescue-windows-offline-lab")]
+    if app.desk.batch_mask().is_some() {
+        let summary = c.fit(&reverse, 14, true, w - 48);
+        c.text(left, row + 4, 14, true, TEAL, &summary);
+        let yb = y + h - 55;
+        if row + 48 < yb {
+            c.text(
+                left,
+                row + 27,
+                14,
+                false,
+                MUTED,
+                "Full Auto prepara un solo piano per tutte le voci richieste.",
+            );
+        }
+        button(
+            c,
+            app,
+            Rect(left, yb, 200, 40),
+            Action::Batch(crate::gui::full::Command::Prepare(false)),
+            "Full Auto   A",
+            true,
+        );
+        button(
+            c,
+            app,
+            Rect(left + 213, yb, 211, 40),
+            Action::Batch(crate::gui::full::Command::Prepare(true)),
+            "Ripristina tutto   U",
+            false,
+        );
+        return;
+    }
     for (s, bold) in [
         (reverse.as_str(), true),
         (
@@ -426,11 +459,121 @@ fn worklist(c: &mut Canvas, app: &mut App, r: Rect) {
     }
 }
 
+#[cfg(feature = "rescue-windows-offline-lab")]
+fn batch_panel(c: &mut Canvas, app: &mut App, r: Rect) {
+    use crate::gui::full::{Command, Phase};
+    let Rect(x, y, w, h) = r;
+    let Some(s) = app.full.as_ref() else {
+        return;
+    };
+    let (phase, undo, direct) = (s.phase, s.undo, !s.undo && s.mask & 8 != 0);
+    let title = match phase {
+        Phase::Reading => "Controllo dei componenti",
+        Phase::Ready => "Full Auto   /   Piano proposto",
+        Phase::Confirm if undo => "Conferma il ripristino dai backup",
+        Phase::Confirm => "Conferma il piano completo",
+        Phase::Writing => "Operazione in corso   ·   Mantieni il PC acceso",
+        Phase::Complete if undo => "Ripristino verificato",
+        Phase::Complete => "Interventi verificati sul disco",
+        Phase::Failed => "Piano interrotto",
+        Phase::Discussing => return,
+    };
+    let running = matches!(phase, Phase::Reading | Phase::Writing);
+    let content = if running {
+        if app.desk.progress.is_empty() {
+            "Attendo la verifica del volume…".to_string()
+        } else {
+            app.desk.progress.clone()
+        }
+    } else {
+        s.text.clone()
+    };
+    lines(
+        c,
+        app,
+        Rect(x, y, w, h - 54),
+        title,
+        &content,
+        phase == Phase::Confirm,
+    );
+    if running {
+        return;
+    }
+    let top = y + h - 42;
+    button(
+        c,
+        app,
+        Rect(x, top, 133, 40),
+        Action::Batch(Command::Back),
+        "Elenco   L",
+        false,
+    );
+    if phase == Phase::Ready {
+        button(
+            c,
+            app,
+            Rect(x + w - 368, top, 168, 40),
+            Action::Batch(Command::Discuss),
+            "Chiedi all’AI   G",
+            false,
+        );
+        button(
+            c,
+            app,
+            Rect(x + w - 190, top, 190, 40),
+            Action::Batch(Command::Review),
+            "Esamina piano   P",
+            true,
+        );
+    } else if phase == Phase::Confirm {
+        if app.offset < app.limit {
+            button(
+                c,
+                app,
+                Rect(x + w - 218, top, 218, 40),
+                Action::Scroll(1),
+                "Leggi il resto del piano",
+                true,
+            );
+        } else {
+            let label = if undo {
+                "Ripristina tutto   S"
+            } else if direct {
+                "Confermo piano e accesso diretto   S"
+            } else {
+                "Confermo il piano   S"
+            };
+            button(
+                c,
+                app,
+                Rect(x + w - 330, top, 330, 40),
+                Action::Batch(Command::Confirm),
+                label,
+                true,
+            );
+        }
+    } else if app.handoff.available() {
+        button(
+            c,
+            app,
+            Rect(x + w - 206, top, 206, 40),
+            Action::ShowHandoff(false),
+            "Rapporto   H",
+            true,
+        );
+    }
+}
+
 pub(super) fn workbench(c: &mut Canvas, app: &mut App, r: Rect) {
     let Rect(x, y, w, h) = r;
     let compact = h < 520;
     let bar = if compact { 57 } else { 70 };
     volume(c, app, Rect(x, y, w, bar));
+    #[cfg(feature = "rescue-windows-offline-lab")]
+    if app.full.is_some() {
+        batch_panel(c, app, Rect(x, y + bar + 11, w, h - bar - 11));
+        return;
+    }
     if let Some(task) = app.desk.task.filter(|_| app.desk.busy()) {
         running(c, app, Rect(x, y + bar + 14, w, h - bar - 14), task);
         return;

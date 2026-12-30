@@ -1,4 +1,4 @@
-"""Exercise the keyless RC17–19 USB, BIOS GPU boot and extended RAM under QEMU TCG.
+"""Exercise the keyless RC17–20 USB, BIOS GPU boot and extended RAM under QEMU TCG.
 
 python -B tools/rescue-core/rc17_endurance.py --sha256 KEYLESS_USB_SHA256 --attempt 1
 
@@ -19,6 +19,7 @@ from rc17_review import check_drives, event, press
 import rc17_media
 import rc18_media
 import rc19_media
+import rc20_media
 
 RAM_MIB = 1280
 USB_BYTES = 128_000_000_000
@@ -94,10 +95,12 @@ def exercise(m):
                 serial_sha256=sha256(serial).hexdigest())
 
 
-def run(pin, attempt, *, rc18=False, rc19=False):
+def run(pin, attempt, *, rc18=False, rc19=False, rc20=False):
     require(re.fullmatch("[a-f0-9]{64}", pin) and 1 <= attempt <= 99, "invalid pin or attempt")
-    require(not (rc18 and rc19), "ambiguous release")
-    if rc19:
+    require(sum((rc18, rc19, rc20)) <= 1, "ambiguous release")
+    if rc20:
+        media, release, tag = rc20_media, "KernAid-RC20", "O3key"
+    elif rc19:
         media, release, tag = rc19_media, "KernAid-RC19", "N2key"
     elif rc18:
         media, release, tag = rc18_media, "KernAid-RC18", "M2key"
@@ -168,7 +171,8 @@ if __name__ == "__main__":
     version = cli.add_mutually_exclusive_group()
     version.add_argument("--rc18", action="store_true")
     version.add_argument("--rc19", action="store_true")
+    version.add_argument("--rc20", action="store_true")
     cfg = cli.parse_args()
     if cfg.large:
         RAM_MIB = 6400
-    run(cfg.sha256.lower(), cfg.attempt, rc18=cfg.rc18, rc19=cfg.rc19)
+    run(cfg.sha256.lower(), cfg.attempt, rc18=cfg.rc18, rc19=cfg.rc19, rc20=cfg.rc20)

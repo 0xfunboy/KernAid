@@ -2,6 +2,8 @@
 mod canvas;
 mod desk;
 mod extended;
+#[cfg(feature = "rescue-windows-offline-lab")]
+mod full;
 pub(crate) mod gpu;
 mod handoff;
 mod input;
@@ -50,6 +52,8 @@ enum Page {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
+    #[cfg(feature = "rescue-windows-offline-lab")]
+    Batch(full::Command),
     Open(Page),
     Offline(desk::Intent),
     SelectVolume(usize),
@@ -114,6 +118,8 @@ impl Question {
 }
 
 enum Update {
+    #[cfg(feature = "rescue-windows-offline-lab")]
+    Batch(Box<full::ResultPage>),
     Scan(Option<Snapshot>),
     Wifi(bool, Result<(), String>),
     Hardware(Vec<String>),
@@ -133,6 +139,8 @@ struct Work {
 }
 
 struct App {
+    #[cfg(feature = "rescue-windows-offline-lab")]
+    full: Option<full::Session>,
     machine: Machine,
     hardware: Vec<String>,
     extended: extended::State,
@@ -187,6 +195,8 @@ impl App {
             protect_data: false,
             handoff: handoff::Session::default(),
             offline_context: None,
+            #[cfg(feature = "rescue-windows-offline-lab")]
+            full: None,
             followup: None,
             net: network::current(),
             net_kind: network::kind(),
@@ -228,7 +238,32 @@ impl App {
         self.notice = message.to_owned();
     }
 
+    fn showing_batch(&self) -> bool {
+        #[cfg(feature = "rescue-windows-offline-lab")]
+        {
+            self.page == Page::Windows && self.full.is_some()
+        }
+        #[cfg(not(feature = "rescue-windows-offline-lab"))]
+        {
+            false
+        }
+    }
+
     fn open(&mut self, page: Page) {
+        #[cfg(feature = "rescue-windows-offline-lab")]
+        if !self.discussing()
+            || !matches!(
+                (self.page, page),
+                (
+                    Page::Assistant,
+                    Page::Review | Page::Assistant | Page::Reply
+                ) | (Page::Review, Page::Assistant | Page::Credential)
+                    | (Page::Credential, Page::Assistant)
+            )
+        {
+            self.full = None;
+        }
+
         if self.page == Page::Wlan || page == Page::Wlan {
             self.wlan = wlan::State::default();
             if page == Page::Wlan {
@@ -269,6 +304,10 @@ impl App {
     }
 
     fn clear_scan(&mut self) {
+        #[cfg(feature = "rescue-windows-offline-lab")]
+        {
+            self.full = None;
+        }
         self.hardware.clear();
         self.ssd = None;
         self.handoff = handoff::Session::default();
@@ -398,6 +437,10 @@ impl App {
             summary
         };
         if summary.lines().any(|s| s == crate::triage::STOP) {
+            #[cfg(feature = "rescue-windows-offline-lab")]
+            {
+                self.full = None;
+            }
             if let Some(followup) = self.followup.as_mut() {
                 followup.invalidate();
             }
@@ -523,6 +566,8 @@ impl App {
                     self.open_volumes(self.desk.intent);
                 }
             }
+            #[cfg(feature = "rescue-windows-offline-lab")]
+            Ok(Update::Batch(update)) => self.finish_batch(*update),
             Ok(Update::Offline(task, report)) => self.offline_result(task, report),
             Err(_) if self.desk.busy() => {
                 self.clear_scan();
@@ -561,6 +606,10 @@ impl App {
                 } else if remote {
                     self.prior = std::mem::take(&mut self.draft);
                     mark("KERNAID_AI_ANSWER_OK");
+                    #[cfg(feature = "rescue-windows-offline-lab")]
+                    if self.discussing() {
+                        mark("KERNAID_OFFLINE_CHAT_PLAN action=batch-plan");
+                    }
                 } else {
                     mark("KERNAID_LOCAL_GUIDE");
                 }
@@ -596,6 +645,25 @@ impl App {
         }
         if self.work.is_some() {
             return None;
+        }
+        #[cfg(feature = "rescue-windows-offline-lab")]
+        {
+            if let Action::Batch(cmd) = a {
+                self.batch_command(cmd);
+                return None;
+            }
+            if self.page == Page::Windows
+                && self.full.is_some()
+                && !matches!(
+                    a,
+                    Action::Open(_) | Action::Scroll(_) | Action::ShowHandoff(_)
+                )
+            {
+                return None;
+            }
+            if matches!(a, Action::Open(_)) {
+                self.full = None;
+            }
         }
         match a {
             Action::Open(Page::Wlan) if self.net.0 == "disabled" && !crate::wifi::active() => {
@@ -721,6 +789,20 @@ impl App {
             }
         }
         let typing = matches!(self.page, Assistant | Credential);
+        #[cfg(feature = "rescue-windows-offline-lab")]
+        {
+            if let Event::Key(c) = event {
+                if let Some(action) = self.batch_key(c) {
+                    return Some(action);
+                }
+                if self.page == Windows && self.full.is_some() && !matches!(c, 'h' | 'H') {
+                    return None;
+                }
+            }
+            if self.page == Windows && self.full.is_some() && matches!(event, Event::Escape) {
+                return Some(Batch(full::Command::Back));
+            }
+        }
         match event {
             Event::Click(x, y) => self.hit((x, y)).map(|i| self.targets[i].1).filter(|a| {
                 !matches!(
@@ -776,6 +858,10 @@ impl App {
                         self.key.push(c);
                     }
                 } else if !c.is_control() && self.draft.len() + c.len_utf8() <= 500 {
+                    #[cfg(feature = "rescue-windows-offline-lab")]
+                    {
+                        self.full = None;
+                    }
                     if let Some(followup) = self.followup.as_mut() {
                         followup.question_edited();
                     }
@@ -787,6 +873,10 @@ impl App {
                 if self.page == Credential {
                     self.key.pop();
                 } else {
+                    #[cfg(feature = "rescue-windows-offline-lab")]
+                    {
+                        self.full = None;
+                    }
                     if let Some(followup) = self.followup.as_mut() {
                         followup.question_edited();
                     }

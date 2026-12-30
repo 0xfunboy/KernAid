@@ -5,11 +5,11 @@ KernAid aiuta il tecnico a diagnosticare un guasto, controllare le prove e verif
 | Situazione | Come iniziare | Cosa puoi verificare |
 | --- | --- | --- |
 | Windows si avvia | Apri **KernAid.exe** dal volume USB come utente normale. Per P97 serve .NET Framework 4.8. | Servizi, rete, Windows Update, driver, salvataggi, ClamAV e riparazioni DISM e SFC con immagine di sistema. |
-| Windows non si avvia | Avvia **Rescue RC19** dalla chiavetta. Premi **F3**, descrivi il problema e seleziona il volume. | File di avvio sulla EFI, installazione NTFS accessibile, stampa e ricerca, configurazione di rete, WinHTTP, blocchi in `hosts` e scansioni in lettura. L’edizione privata aggiunge copia selettiva e quarantena assistita. |
+| Windows non si avvia | Avvia **Rescue RC20** dalla chiavetta. Premi **F3**, descrivi il problema e seleziona il volume. | File di avvio sulla EFI, installazione NTFS accessibile, stampa e ricerca, configurazione di rete, WinHTTP, blocchi in `hosts` e scansioni in lettura. L’edizione privata aggiunge copia selettiva e quarantena assistita. |
 
-**RC19 e Windows P97 sono versioni di laboratorio.** Usa macchine di prova ripristinabili e una copia indipendente del disco. La versione 1.0 richiede ancora [verifiche su hardware reale](docs/CURRENT_STATUS.md).
+**RC20 e Windows P97 sono versioni di laboratorio.** Usa macchine di prova ripristinabili e una copia indipendente del disco. La versione 1.0 richiede ancora [verifiche su hardware reale](docs/CURRENT_STATUS.md).
 
-[Guida del tecnico](tools/rescue-core/INIZIA-QUI-RC19.html) · [Risultati e impronte SHA-256](docs/RESCUE_AI_RC19.md) · [Indice della documentazione](docs/PROJECT_MAP.md)
+[Guida del tecnico](tools/rescue-core/INIZIA-QUI-RC20.html) · [Risultati e impronte SHA-256](docs/RESCUE_AI_RC20.md) · [Indice della documentazione](docs/PROJECT_MAP.md)
 
 ## Consultare GemRouter senza cavo
 
@@ -17,14 +17,18 @@ Nella sessione grafica di Rescue premi **F4 → W**, digita il nome esatto della
 
 ## Più guasti sulla stessa installazione
 
-In **F3** puoi scrivere «Ripara la stampa, la ricerca di Windows, la rete e Windows Update». Scegli il volume NTFS una volta. Con **1** controlli la stampa, con **2** la ricerca e con **3** Ethernet e WinHTTP. **L** riapre la lista dopo il controllo. Esegui i servizi prima di Ethernet perché condividono il registro di Windows.
+Entra nella chat con **F3** e scrivi «Ripara la stampa, la ricerca di Windows, la rete e Windows Update». Seleziona il volume NTFS e premi **A** per preparare in sola lettura il piano Full Auto dell’edizione privata.
 
-**G** apre il consulto sulle misure del ramo scelto. Nell’edizione privata **P** mostra il piano con il backup, **S** conferma quel singolo intervento e **U** apre il ripristino. Prima del riavvio annulla in ordine inverso. Il collaudo di Ethernet riguarda la scheda virtuale Hyper-V. La verifica del servizio sul disco va completata con una prova della funzione in Windows.
+1. Per un consulto facoltativo con GemRouter premi **G**, **Invio** e conferma i dati da inviare.
+2. Apri il piano con **P**. Leggi i rischi e i backup. Se il PC richiede un proxy o i servizi sono stati disabilitati intenzionalmente, annulla con **Esc**. Una sola conferma **S** avvia gli interventi in sequenza. Ogni modifica deve superare la rilettura prima di proseguire.
+3. Per annullare prima del riavvio premi **L** e **U**. Dopo un nuovo avvio di Rescue ripeti la domanda sullo stesso volume e scegli **U**. Il ripristino in ordine inverso riporta anche i guasti originari.
+
+Per intervenire separatamente usa **1** per la stampa, **2** per la ricerca e **3** per Ethernet e WinHTTP. Se il piano si interrompe, controlla il singolo componente e recupera prima l’ultima modifica. La prova Ethernet riguarda la scheda virtuale Hyper-V. La verifica su disco va completata provando le funzioni in Windows.
 
 ## Preparare la chiavetta
 
 1. Scegli l’immagine raw x64 da 1 GiB. La versione **Senza-chiave** permette la diagnosi in Rescue. **Laboratorio-PRIVATO** abilita i piani offline supportati e contiene un profilo GemRouter di test riutilizzabile da chi accede al supporto. Tienila in laboratorio.
-2. Confronta lo SHA-256 del file `.img` con quello della stessa edizione nel [verbale RC19](docs/RESCUE_AI_RC19.md). Usa una chiavetta dedicata e verifica con attenzione l’unità selezionata. **La scrittura cancella il contenuto della chiavetta.**
+2. Confronta lo SHA-256 del file `.img` con quello della stessa edizione nel [verbale RC20](docs/RESCUE_AI_RC20.md). Usa una chiavetta dedicata e verifica con attenzione l’unità selezionata. **La scrittura cancella il contenuto della chiavetta.**
 3. Seleziona l’immagine in Rufus, premi **Avvia** e, se compare la scelta, seleziona **Immagine DD**. L’eseguibile Windows è già incluso. Non occorre copiare altre cartelle.
 
 ## Diagnostica hardware in Rescue

@@ -63,6 +63,14 @@ impl Key {
             (40, NIL),
             (44, 32),
             (48, NIL),
+            (
+                64,
+                self.values
+                    .iter()
+                    .map(|(_, _, b)| b.len() as u32)
+                    .max()
+                    .unwrap_or_default(),
+            ),
             (72, name.len() as u32),
         ] {
             put(&mut nk, off, value);
@@ -242,7 +250,7 @@ fn system() -> Vec<u8> {
     root.hive()
 }
 
-fn setup() -> Result<(tempfile::TempDir, std::path::PathBuf, Vec<u8>)> {
+pub(super) fn setup() -> Result<(tempfile::TempDir, std::path::PathBuf, Vec<u8>)> {
     let temp = tempfile::tempdir().map_err(|_| IO)?;
     let config = temp.path().join("Windows/System32/config");
     disk::create_dir_all(&config).map_err(|_| IO)?;
@@ -253,20 +261,65 @@ fn setup() -> Result<(tempfile::TempDir, std::path::PathBuf, Vec<u8>)> {
     Ok((temp, config, original))
 }
 
+pub(super) fn add_proxy_fixture(config: &Path) -> Result<Vec<u8>> {
+    let mut root = Key::default();
+    root.path(&[
+        "policies",
+        "microsoft",
+        "windows",
+        "currentversion",
+        "internet settings",
+    ]);
+    for native in [true, false] {
+        let view = if native {
+            &mut root
+        } else {
+            root.path(&["wow6432node"])
+        };
+        let settings = view.path(&[
+            "microsoft",
+            "windows",
+            "currentversion",
+            "internet settings",
+        ]);
+        if native {
+            settings.path(&["winhttp"]);
+        }
+        let mut bytes = vec![0; 34];
+        put(&mut bytes, 0, 24);
+        put(&mut bytes, 8, 3);
+        put(&mut bytes, 12, 14);
+        bytes[16..30].copy_from_slice(b"127.0.0.1:8080");
+        settings
+            .path(&["connections"])
+            .values
+            .push(("winhttpsettings", 3, bytes));
+    }
+    let hive = root.hive();
+    let log = super::super::service_hive::fixture_log(&hive);
+    disk::write(config.join("SOFTWARE"), &hive).map_err(|_| IO)?;
+    disk::write(config.join("SOFTWARE.LOG1"), log).map_err(|_| IO)?;
+    Ok(hive)
+}
+
 // No executable fixtures or relaxation of the activation policy. Construct
 // a post-operation image directly from the production in-memory projection.
-fn stage(root: &Path, config: &Path, kind: Kind) -> Result<()> {
+pub(super) fn stage(root: &Path, config: &Path, kind: Kind) -> Result<()> {
     let state = State::load(&Target::open(root, ID, false, kind)?)?;
     require(
-        state.changes.len() == 1 && state.plan()?.apply.is_some(),
+        !state.changes.is_empty() && state.plan()?.apply.is_some(),
         STALE,
     )?;
     let dir = config.join(kind.dir());
-    disk::create_dir(&dir).map_err(|_| IO)?;
-    disk::write(dir.join(kind.backup()), &state.original).map_err(|_| IO)?;
-    disk::write(dir.join(SEAL), &state.manifest).map_err(|_| IO)?;
-    disk::write(dir.join(LOG), b"AV").map_err(|_| IO)?;
-    disk::write(config.join("SYSTEM"), state.at(1)).map_err(|_| IO)?;
+    if !state.ready {
+        disk::create_dir(&dir).map_err(|_| IO)?;
+        disk::write(dir.join(kind.backup()), &state.original).map_err(|_| IO)?;
+        disk::write(dir.join(SEAL), &state.manifest).map_err(|_| IO)?;
+    }
+    let mut history = state.journal.clone();
+    history.extend_from_slice(b"AV");
+    disk::write(dir.join(LOG), history).map_err(|_| IO)?;
+    disk::write(config.join(kind.file()), state.at(state.changes.len())).map_err(|_| IO)?;
     Ok(())
 }
 

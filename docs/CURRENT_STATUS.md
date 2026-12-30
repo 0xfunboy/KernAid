@@ -1,8 +1,14 @@
 # Stato di KernAid
 
-**30 dicembre 2026 · Rescue RC19 N2 e Windows P97 · x64 · collaudo privato**
+**30 dicembre 2026 · Rescue RC20 O3 e Windows P97 · x64 · collaudo privato**
 
-Il [verbale RC19](RESCUE_AI_RC19.md) indica le impronte delle due immagini, il perimetro del collaudo, i risultati e i limiti. L’app Windows è alla versione `0.3.0.97`. Le firme e le marche temporali BISP&D S.R.L. riguardano gli eseguibili Windows.
+Il [verbale RC20](RESCUE_AI_RC20.md) indica le impronte delle due immagini, il perimetro del collaudo, i risultati e i limiti. L’app Windows è alla versione `0.3.0.97`. Le firme e le marche temporali BISP&D S.R.L. riguardano gli eseguibili Windows.
+
+## RC20 O3 e P97
+
+**Full Auto da Rescue privato.** Dopo la richiesta in **F3** e la selezione del volume, **A** prepara un piano comune. **G** apre il consulto facoltativo e **P** mostra il piano da confermare in locale con **S**. L’invio all’AI resta separato. Ogni passo deve superare la rilettura su disco. **L → U** permette di esaminare il ripristino inverso dei componenti prima di avviare Windows. Una richiesta ambigua o un insieme non interamente idoneo richiede il controllo dei singoli componenti.
+
+Sul medesimo caso Windows 11 con Spooler, Windows Search, scheda Ethernet e WinHTTP danneggiati, la serie O2/O3 ha concluso tre riparazioni dalla chat e due ripristini UEFI senza rete. O3 ha ripetuto l’intero ciclo con GemRouter sulle reti simulate WPA2 e WPA3. Per ciascun piano è bastata una conferma locale e non sono serviti altri tasti. I due registri ripristinati coincidono byte per byte con le copie iniziali. Dopo due avvii di Windows 11 isolato le quattro impostazioni risultano confermate. Da ripetere le verifiche di stampa, ricerca nell’indice e accesso alla rete. Il collaudo non ha interrogato Windows Update online.
 
 ## RC19 N2 e P97
 

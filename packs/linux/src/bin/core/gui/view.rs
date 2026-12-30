@@ -236,7 +236,7 @@ fn sidebar(c: &mut Canvas, app: &mut App, w: i32) {
         WHITE,
         "KernAid",
     );
-    c.text(left + 45, 51, 11, true, 0x93afc3, "RESCUE   /   RC19");
+    c.text(left + 45, 51, 11, true, 0x93afc3, "RESCUE   /   RC20");
     let muted = 0xabc0d0;
     c.rect(Rect(left, 84, w - 2 * left, 1), 0, 0x293f52);
     let page = match app.page {
@@ -1158,6 +1158,25 @@ fn document(c: &mut Canvas, app: &mut App, r: Rect) {
         };
         button(c, app, Rect(x + w - 166, top, 144, 40), action, text, true);
     } else {
+        #[cfg(feature = "rescue-windows-offline-lab")]
+        if app.discussing() {
+            let label = c.fit(
+                "Il parere AI non modifica il piano locale.",
+                13,
+                true,
+                w - 272,
+            );
+            c.text(x + 22, top + 13, 13, true, MUTED, &label);
+            button(
+                c,
+                app,
+                Rect(x + w - 224, top, 202, 40),
+                Action::Batch(super::full::Command::Review),
+                "Piano Full Auto   P",
+                true,
+            );
+            return;
+        }
         let network = app.reply.as_ref().is_some_and(|a| a.network);
         button(
             c,
@@ -1352,6 +1371,9 @@ pub(super) fn draw(c: &mut Canvas, app: &mut App) {
                 Page::Volumes => {
                     "Scegli con il numero o con le frecce e Invio. R aggiorna l’elenco."
                 }
+                Page::Windows if app.showing_batch() => {
+                    "L o Esc   Torna all’elenco   ·   Frecce o rotella per leggere"
+                }
                 Page::Windows if app.desk.protected => {
                     "Originali in sola lettura · Riparazioni sospese per questa sessione."
                 }
@@ -1376,6 +1398,10 @@ pub(super) fn draw(c: &mut Canvas, app: &mut App) {
                 }
                 Page::Assistant => {
                     "Tastiera italiana    ·    Invio   Anteprima    ·    Esc   Panoramica"
+                }
+                #[cfg(feature = "rescue-windows-offline-lab")]
+                Page::Reply if app.discussing() => {
+                    "P   Esamina il piano locale   ·   La conferma è separata dall’invio all’AI."
                 }
                 Page::Reply if app.followup.is_some() => {
                     "W   Torna al volume   ·   Il piano locale richiede una conferma separata."

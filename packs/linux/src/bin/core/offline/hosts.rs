@@ -16,6 +16,12 @@ use std::net::IpAddr;
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::Path;
 
+#[cfg(any(test, feature = "rescue-windows-offline-lab"))]
+#[path = "hosts_batch.rs"]
+mod composite;
+#[cfg(any(test, feature = "rescue-windows-offline-lab"))]
+pub(super) use composite::{BatchPlan, batch, check_step, step_token};
+
 const DIR: &str = "KernAid-WU-v1";
 const BACKUP: &str = "hosts.before";
 const SEAL: &str = "plan.v1";
@@ -218,7 +224,7 @@ fn create(parent: &File, name: &str, bytes: &[u8]) -> Result<()> {
     require(data(parent, name, bytes.len())? == bytes, STALE)
 }
 
-#[derive(Copy, Clone, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
     Hosts,
     Spooler,
@@ -736,6 +742,104 @@ fn sector_edits(original: &[u8], after: &[u8]) -> Result<Vec<Edit>> {
     Ok(changes)
 }
 
+// One projection for the ordinary transaction and the in-memory sequencer.
+// The caller validates the logs against the original committed hive.
+struct Projection {
+    changes: Vec<Edit>,
+    after: Vec<u8>,
+    manifest: String,
+}
+
+impl Projection {
+    fn derive(t: &Target, kind: Kind, original: &[u8]) -> Result<Self> {
+        require(t.kind.file() == kind.file(), STALE)?;
+        let changes = if kind == Kind::Hosts {
+            edits(original)?
+        } else if let Kind::Link(link) = kind {
+            link_edits(link, original)?
+        } else {
+            let (offset, start) = super::service_hive::inspect(original, kind.service()?)
+                .ok_or("Configurazione SYSTEM non riconosciuta. Intervento bloccato.")?;
+            require(
+                original.get(offset..offset + 4) == Some(&start.to_le_bytes()[..]),
+                STALE,
+            )?;
+            match start {
+                4 => vec![Edit {
+                    offset,
+                    line: 0,
+                    bytes: vec![2],
+                }],
+                2 => Vec::new(),
+                _ => return Err(STALE.into()),
+            }
+        };
+        let mut after = original.to_vec();
+        for edit in &changes {
+            let range = edit.offset..edit.offset + edit.bytes.len();
+            after
+                .get_mut(range)
+                .ok_or(STALE)?
+                .copy_from_slice(&edit.bytes);
+        }
+        let manifest = if kind == Kind::Hosts {
+            format!(
+                "KernAid.windows.hosts.wu.v1\nfile={}\nbytes={}\nbefore={}\nafter={}\nlines={}\n",
+                t.id,
+                original.len(),
+                hash(original),
+                hash(&after),
+                changes.len(),
+            )
+        } else if let Kind::Link(link) = kind {
+            format!(
+                "KernAid.windows.link.v1\nfile={}\nbytes={}\nbefore={}\nafter={}\noperation={}\nedits={}\nlog1={}\nlog2={}\n",
+                t.id,
+                original.len(),
+                hash(original),
+                hash(&after),
+                match link {
+                    Link::Ethernet => "ethernet",
+                    Link::Proxy => "proxy",
+                },
+                changes.len(),
+                hash(&t.logs[0]),
+                hash(&t.logs[1])
+            )
+        } else {
+            t.service_seal(
+                kind,
+                original,
+                &after,
+                changes.first().map_or(0, |e| e.offset),
+            )?
+        };
+        Ok(Self {
+            changes,
+            after,
+            manifest,
+        })
+    }
+}
+
+// Keep the ordinary single-step binding identical for projected and live
+// states. A digest alone grants no permission to invoke a transaction.
+fn operation_token<'a>(
+    manifest: &str,
+    ready: bool,
+    count: usize,
+    journal: &[u8],
+    predecessors: impl Iterator<Item = (&'a [u8], &'a [u8])>,
+    undo: bool,
+) -> String {
+    let mut nonce = format!("{manifest}:{ready}:{count}:{}", hash(journal));
+    for (seal, history) in predecessors {
+        nonce.push_str(&format!(":{}:{}", hash(seal), hash(history)));
+    }
+    let direction = if undo { "undo" } else { "apply" };
+    hash(format!("{direction}:{nonce}").as_bytes())
+}
+
 impl State {
     fn load(t: &Target) -> Result<Self> {
         let kind = t.kind;
@@ -758,74 +862,25 @@ impl State {
         } else {
             (now.clone(), Vec::new(), false)
         };
-        let mut predecessors = Vec::new();
-        let changes = if kind == Kind::Hosts {
-            edits(&original)?
-        } else if let Kind::Link(link) = kind {
-            predecessors = t.network_origin(&original)?;
-            link_edits(link, &original)?
-        } else {
-            t.check_hive_logs(&original)?;
-            let (offset, start) = super::service_hive::inspect(&original, kind.service()?)
-                .ok_or("Configurazione SYSTEM non riconosciuta. Intervento bloccato.")?;
-            require(
-                original.get(offset..offset + 4) == Some(&start.to_le_bytes()[..]),
-                STALE,
-            )?;
-            match start {
-                4 => vec![Edit {
-                    offset,
-                    line: 0,
-                    bytes: vec![2],
-                }],
-                2 => Vec::new(),
-                _ => return Err(STALE.into()),
+        let predecessors = match kind {
+            Kind::Link(_) => t.network_origin(&original)?,
+            Kind::Spooler | Kind::Search => {
+                t.check_hive_logs(&original)?;
+                Vec::new()
             }
+            Kind::Hosts => Vec::new(),
         };
-        let mut after = original.clone();
-        let mut count = 0;
-        for edit in &changes {
-            let range = edit.offset..edit.offset + edit.bytes.len();
-            after
-                .get_mut(range.clone())
-                .ok_or(STALE)?
-                .copy_from_slice(&edit.bytes);
-            if now.get(range) == Some(edit.bytes.as_slice()) {
-                count += 1;
-            }
-        }
-        let manifest = if kind == Kind::Hosts {
-            format!(
-                "KernAid.windows.hosts.wu.v1\nfile={}\nbytes={}\nbefore={}\nafter={}\nlines={}\n",
-                t.id,
-                original.len(),
-                hash(&original),
-                hash(&after),
-                changes.len(),
-            )
-        } else if let Kind::Link(link) = kind {
-            format!(
-                "KernAid.windows.link.v1\nfile={}\nbytes={}\nbefore={}\nafter={}\noperation={}\nedits={}\nlog1={}\nlog2={}\n",
-                t.id,
-                original.len(),
-                hash(&original),
-                hash(&after),
-                match link {
-                    Link::Ethernet => "ethernet",
-                    Link::Proxy => "proxy",
-                },
-                changes.len(),
-                hash(&t.logs[0]),
-                hash(&t.logs[1])
-            )
-        } else {
-            t.service_seal(
-                kind,
-                &original,
-                &after,
-                changes.first().map_or(0, |e| e.offset),
-            )?
-        };
+        let Projection {
+            changes,
+            manifest,
+            after,
+        } = Projection::derive(t, kind, &original)?;
+        let count = changes
+            .iter()
+            .filter(|edit| {
+                now.get(edit.offset..edit.offset + edit.bytes.len()) == Some(edit.bytes.as_slice())
+            })
+            .count();
         if let Some(ref dir) = store {
             if ready {
                 require(data(dir, SEAL, 1024)? == manifest.as_bytes(), STALE)?;
@@ -841,7 +896,12 @@ impl State {
             manifest,
             ready,
         };
-        require(now == state.at(count), STALE)?;
+        if count == state.changes.len() {
+            require(now == after, STALE)?;
+        } else {
+            drop(after);
+            require(now == state.at(count), STALE)?;
+        }
         if matches!(kind, Kind::Spooler | Kind::Search) && count == 1 {
             require(
                 super::service_hive::inspect(&now, kind.service()?)
@@ -886,18 +946,18 @@ impl State {
         }
         let last = phase(&self.journal)?;
         let undo = last != b'R';
-        let mut nonce = format!(
-            "{}:{}:{}:{}",
-            self.manifest,
+        let token = operation_token(
+            &self.manifest,
             self.ready,
             self.count,
-            hash(&self.journal)
+            &self.journal,
+            self.predecessors
+                .iter()
+                .map(|step| (step.seal.as_slice(), step.history.as_slice())),
+            undo,
         );
-        for step in &self.predecessors {
-            nonce.push_str(&format!(":{}:{}", hash(&step.seal), hash(&step.history)));
-        }
         if undo {
-            plan.undo = Some(hash(format!("undo:{nonce}").as_bytes()));
+            plan.undo = Some(token);
         } else {
             if self.journal.len() > MAX_PHASES - 4 {
                 if self.kind != Kind::Hosts {
@@ -907,7 +967,7 @@ impl State {
                     .push("Registro operazioni pieno. Conserva il backup.".into());
                 return Ok(plan);
             }
-            plan.apply = Some(hash(format!("apply:{nonce}").as_bytes()));
+            plan.apply = Some(token);
         }
         if let Kind::Link(link) = self.kind {
             let interrupted = matches!(last, b'A' | b'U');

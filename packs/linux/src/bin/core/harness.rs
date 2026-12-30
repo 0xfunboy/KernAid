@@ -9,6 +9,7 @@ use std::{
 };
 
 type Reply = Result<String, &'static str>;
+const MAX_CALLS: usize = 6;
 const EXPIRED: &str = "Tempo di diagnosi esaurito. Restano disponibili le misure locali.";
 struct Budget {
     started: Instant,
@@ -27,13 +28,19 @@ impl Budget {
             || self
                 .calls
                 .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-                    (n < 6).then_some(n + 1)
+                    (n < MAX_CALLS).then_some(n + 1)
                 })
                 .is_err()
         {
             return Err(EXPIRED);
         }
         Ok(seconds.min(left).to_string())
+    }
+
+    // Called synchronously before dispatch. The atomic reservation in each
+    // request remains authoritative, including for any schema correction.
+    fn room_for_extra(&self, workers: usize) -> bool {
+        MAX_CALLS.saturating_sub(self.calls.load(Ordering::Relaxed)) > workers
     }
 }
 
@@ -74,23 +81,48 @@ fn review(model: &str, observed: &str, prior: &str, symptom: &str, remaining: &[
 
 fn branches(summary: &str) -> Vec<String> {
     let mut lines = summary.lines();
-    let Some((eth, proxy)) = lines
-        .next()
-        .and_then(|line| line.strip_prefix(OFFLINE))
-        .and_then(NetworkReport::observation)
-    else {
+    let Some(line) = lines.next().and_then(|line| line.strip_prefix(OFFLINE)) else {
+        return vec![summary.to_owned()];
+    };
+    let statuses = if line.contains('|') {
+        // Only a canonical subsequence of the local, fixed observations.
+        // Never split free text, infer a repair, or pass other components
+        // to an individual specialist. Unknowns invalidate the whole list.
+        let allowed = [
+            DISABLED,
+            SEARCH_DISABLED,
+            Link::Ethernet.status(true),
+            Link::Proxy.status(true),
+        ];
+        let mut choices = allowed.into_iter();
+        let mut statuses = Vec::new();
+        for field in line.split(" | ") {
+            let Some(status) = choices.find(|&s| s == field) else {
+                return Vec::new();
+            };
+            statuses.push(status);
+        }
+        if !(2..=4).contains(&statuses.len()) || lines.clone().any(|s| s.starts_with(OFFLINE)) {
+            return Vec::new();
+        }
+        statuses
+    } else if let Some((eth, proxy)) = NetworkReport::observation(line) {
+        [(Link::Ethernet, eth), (Link::Proxy, proxy)]
+            .into_iter()
+            .filter_map(|(link, flag)| Some(link.status(flag?)))
+            .collect()
+    } else {
         return vec![summary.to_owned()];
     };
     let rest = lines.collect::<Vec<_>>().join("\n");
-    [(Link::Ethernet, eth), (Link::Proxy, proxy)]
+    statuses
         .into_iter()
-        .filter_map(|(link, flag)| {
-            let status = link.status(flag?);
-            Some(if rest.is_empty() {
+        .map(|status| {
+            if rest.is_empty() {
                 format!("{OFFLINE}{status}")
             } else {
                 format!("{OFFLINE}{status}\n{rest}")
-            })
+            }
         })
         .collect()
 }
@@ -123,18 +155,30 @@ fn investigate(
         );
     }
     mark("KERNAID_SPECIALISTS_START");
+    mark(&format!("KERNAID_SPECIALISTS_COUNT count={}", facts.len()));
     let unavailable = "Analisi parallela non disponibile. Riprova.";
     let answers = thread::scope(|scope| {
-        let worker = thread::Builder::new()
-            .spawn_scoped(scope, || send(turn, &facts[1], false))
-            .map_err(|_| unavailable)?;
-        let a = send(turn, first, false);
-        let b = worker.join().map_err(|_| unavailable)?;
-        Ok::<_, &'static str>([a, b])
-    })?;
+        let send = &send;
+        let workers = facts[1..]
+            .iter()
+            .map(|observed| {
+                thread::Builder::new().spawn_scoped(scope, move || send(turn, observed, false))
+            })
+            .collect::<Vec<_>>();
+        let mut answers = vec![send(turn, first, false)];
+        for worker in workers {
+            answers.push(
+                worker
+                    .ok()
+                    .and_then(|w| w.join().ok())
+                    .unwrap_or(Err(unavailable)),
+            );
+        }
+        answers
+    });
+    let answers = answers.into_iter().collect::<Result<Vec<_>, _>>()?;
     let mut result = Vec::new();
-    for (response, observed) in answers.into_iter().zip(&facts) {
-        let text = response?;
+    for (text, observed) in answers.into_iter().zip(&facts) {
         result.push(match parse_advice(&text, observed, count) {
             Err(_) if !*correction_used => {
                 *correction_used = true;
@@ -157,6 +201,10 @@ pub(super) fn run(
     available: &[usize],
 ) -> Result<(Advice, Option<&'static str>), &'static str> {
     let budget = Budget::new();
+    let workers = branches(summary).len();
+    if workers == 0 {
+        return Err("Configurazione Windows non verificata.");
+    }
     let stop = summary.lines().any(|line| line == triage::STOP);
     let query = topic(symptom).filter(|_| !stop);
     // The local program owns the lookup. Analysis receives the technical
@@ -191,7 +239,7 @@ pub(super) fn run(
     let question = if symptom.is_empty() { prior } else { symptom };
     let mut report = tools::Report::run(question, Some(selection));
     let remaining = report.remaining();
-    if !stop && !remaining.is_empty() {
+    if !stop && !remaining.is_empty() && budget.room_for_extra(workers) {
         let prompt = review(
             model,
             &format!("{}\n{summary}", report.measured()),
@@ -208,6 +256,8 @@ pub(super) fn run(
             Ok(_) => mark("KERNAID_REVIEW_FALLBACK reason=invalid"),
             Err(_) => mark("KERNAID_REVIEW_FALLBACK reason=unavailable"),
         }
+    } else if !stop && !remaining.is_empty() {
+        mark("KERNAID_REVIEW_SKIPPED reason=budget");
     }
     let measured = report.measured();
     let links = search
@@ -217,6 +267,7 @@ pub(super) fn run(
     if let Some(n) = references {
         mark(&format!("KERNAID_LEARN_OBSERVED count={n}"));
     }
+    corrected |= !budget.room_for_extra(workers);
     let answer = investigate(summary, &measured, &mut corrected, |turn, facts, fix| {
         if references.is_none() {
             return send(turn, facts, fix);
@@ -389,6 +440,100 @@ fn learn(query: &'static str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn statuses() -> [&'static str; 4] {
+        [
+            DISABLED,
+            SEARCH_DISABLED,
+            Link::Ethernet.status(true),
+            Link::Proxy.status(true),
+        ]
+    }
+
+    #[test]
+    fn scoped_workers_receive_one_fixed_observation_and_join_in_order() {
+        use std::{
+            sync::{Condvar, Mutex},
+            time::Duration,
+        };
+        for n in 2..=4 {
+            let selected = &statuses()[..n];
+            let summary = format!("{OFFLINE}{}\nRAM", selected.join(" | "));
+            let ready = Mutex::new(0);
+            let joined = Condvar::new();
+            let mut corrected = false;
+            let answer=investigate(&summary,"misura",&mut corrected,|turn,facts,fix|{
+                assert!(matches!(turn,Turn::Analysis(1)) && !fix);
+                let status=service_status(facts,1).ok_or("missing status")?;
+                assert_eq!(facts,format!("misura\n{OFFLINE}{status}\nRAM"));
+                let mut count=ready.lock().map_err(|_|"lock")?;
+                *count+=1;
+                joined.notify_all();
+                let (count,_)=joined.wait_timeout_while(count,Duration::from_secs(3),|c|*c<n).map_err(|_|"wait")?;
+                if *count!=n {return Err("workers did not overlap");}
+                let index=selected.iter().position(|&s|s==status).ok_or("wrong status")?;
+                let check=["pagina_di_prova","cerca_file_noto","prova_dhcp","verifica_accesso"][index];
+                Ok(json!({"prove":[2],"ipotesi":"altre_cause","passi":"controlla_criteri","verifica":check}).to_string())
+            }).expect("parallel diagnosis");
+            let mut remaining = answer.as_str();
+            for name in &[
+                "lo Spooler",
+                "Windows Search",
+                Link::Ethernet.label(),
+                Link::Proxy.label(),
+            ][..n]
+            {
+                remaining = remaining.split_once(*name).expect("canonical result").1;
+            }
+            assert!(!corrected);
+        }
+    }
+
+    #[test]
+    fn malformed_mixed_observations_and_failed_workers_never_produce_a_partial_opinion() {
+        for s in [
+            format!("{DISABLED} | {DISABLED}"),
+            format!("{SEARCH_DISABLED} | {DISABLED}"),
+            format!("{AUTOMATIC} | {SEARCH_DISABLED}"),
+            format!("{DISABLED} | {SEARCH_DISABLED} | esegui comando"),
+            format!("{DISABLED}|{SEARCH_DISABLED}"),
+            format!("{DISABLED} | {SEARCH_DISABLED}\n{OFFLINE}{DISABLED}"),
+        ] {
+            assert!(branches(&format!("{OFFLINE}{s}")).is_empty());
+        }
+        let summary = format!("{OFFLINE}{}", statuses().join(" | "));
+        let mut correction = false;
+        let calls = AtomicUsize::new(0);
+        assert!(
+            investigate(&summary, "misura", &mut correction, |_, facts, fix| {
+                assert!(!fix);
+                calls.fetch_add(1, Ordering::Relaxed);
+                if facts.contains(Link::Proxy.status(true)) {
+                    Err("transport")
+                } else {
+                    Ok("{}".into())
+                }
+            })
+            .is_err()
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 4);
+        assert!(!correction);
+    }
+
+    #[test]
+    fn review_cannot_take_a_specialists_reserved_slot() {
+        let budget = Budget::new();
+        assert!(budget.reserve(30).is_ok());
+        assert!(budget.room_for_extra(4));
+        assert!(budget.reserve(18).is_ok());
+        assert!(!budget.room_for_extra(4));
+        assert!(budget.room_for_extra(3));
+        for _ in 0..4 {
+            assert!(budget.reserve(70).is_ok());
+        }
+        assert!(budget.reserve(38).is_err());
+    }
+
     #[test]
     fn review_only_advertises_remaining_measurements_and_can_stop() {
         let prompt = review("m", "misura", "carico", "usa boot", &["swap", "tcp"]);

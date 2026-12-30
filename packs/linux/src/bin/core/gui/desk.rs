@@ -944,6 +944,31 @@ pub(super) struct Desk {
 }
 
 impl Desk {
+    #[cfg(feature = "rescue-windows-offline-lab")]
+    pub(super) fn batch_mask(&self) -> Option<u8> {
+        let Intent::Worklist(topics) = self.intent else {
+            return None;
+        };
+        (self.worklist.as_ref()?.topics == topics
+            && !self.protected
+            && !self.busy()
+            && self.index.is_some()
+            && !self.efi
+            && !self.service_pending
+            && self.pending.is_none())
+        .then_some(topics.mask())
+    }
+    #[cfg(feature = "rescue-windows-offline-lab")]
+    pub(super) fn batch_work(&mut self, rx: Option<Receiver<String>>) {
+        self.running = rx.is_some();
+        self.rx = rx;
+        self.task = None;
+        self.progress.clear();
+        self.summary = None;
+        self.pending = None;
+        self.next = None;
+    }
+
     pub(super) fn scope(&self, n: u8) -> Option<Intent> {
         let list = self.worklist.as_ref()?;
         if self.efi
@@ -1022,7 +1047,7 @@ impl Desk {
         self.running
     }
     pub(super) fn writing(&self) -> bool {
-        self.running && self.task.is_some_and(Task::writes)
+        self.running && self.task.is_none_or(Task::writes)
     }
     pub(super) fn can_stop(&self) -> bool {
         self.running
@@ -2590,7 +2615,30 @@ mod tests {
         assert!(ui.page == Page::Volumes && ui.work.is_none());
         ui.act(Action::SelectVolume(0));
         assert!(ui.page == Page::Windows && ui.work.is_none() && ui.desk.proposed().is_none());
-        for key in ['d', 'g', 'p', 'u', 't', 's', 'v', 'c', 'a', 'b', 'l', '4'] {
+        for key in ['a', 'u'] {
+            let candidate = ui.event(Event::Key(key));
+            #[cfg(feature = "rescue-windows-offline-lab")]
+            assert!(
+                candidate
+                    == Some(Action::Batch(super::super::full::Command::Prepare(
+                        key == 'u'
+                    )))
+            );
+            #[cfg(not(feature = "rescue-windows-offline-lab"))]
+            assert!(candidate.is_none());
+        }
+        #[cfg(feature = "rescue-windows-offline-lab")]
+        {
+            ui.act(Action::Batch(super::super::full::Command::Confirm));
+            assert!(ui.work.is_none() && ui.full.is_none());
+            ui.desk.protected = true;
+            assert!(ui.event(Event::Key('a')).is_none());
+            ui.desk.protected = false;
+            ui.desk.service_pending = true;
+            assert!(ui.event(Event::Key('u')).is_none());
+            ui.desk.service_pending = false;
+        }
+        for key in ['d', 'g', 'p', 't', 's', 'v', 'c', 'b', 'l', '4'] {
             assert!(ui.event(Event::Key(key)).is_none());
         }
         for (number, topic) in [

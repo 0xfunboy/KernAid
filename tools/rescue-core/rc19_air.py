@@ -16,6 +16,7 @@ from rc17_review import press
 from rc18_air import radio_boot, submit
 
 LAB = Path("D:/ailab/KernAid-RC19-Lab")
+RC20 = Path("D:/ailab/KernAid-RC20-Lab")
 REMOTE = re.compile(rb"KERNAID_(?:AI_CONFIRM|AI_ANSWER|TOOL_|REVIEW_|LEARN_|SPECIALISTS_)")
 STATE = re.compile(rb"KERNAID_NET state=(\S+)")
 DOWN = b"KERNAID_NET state=no-device"
@@ -114,12 +115,18 @@ class Station:
 
 
 @contextmanager
-def station(master, usb_pin, work, args, *, sae=False):
+def station(master, usb_pin, work, args, *, sae=False, lab=LAB):
     """Append direct-boot arguments for exactly one private lab trial."""
-    tmp = LAB / "tmp"
-    require(work.parent in (LAB / "Prove", LAB / "Trials") and ".." not in work.parts
-            and master.is_relative_to(LAB.parent) and ".." not in master.parts
-            and re.fullmatch(r"KernAid-USB-PRIVATE-RC1[89]-P97-x64\.img", master.name)
+    tmp = lab / "tmp"
+    if lab == RC20:
+        require(work.parent == lab / "Prove" and master.parent.parent == lab
+                and re.fullmatch(r"O[1-9][0-9]?", master.parent.name)
+                and master.name == "KernAid-USB-PRIVATE-RC20-P97-x64.img", "wrong RC20 radio media")
+    else:
+        require(lab == LAB and work.parent in (LAB / "Prove", LAB / "Trials")
+                and master.is_relative_to(LAB.parent)
+                and re.fullmatch(r"KernAid-USB-PRIVATE-RC1[89]-P97-x64\.img", master.name), "wrong RC19 radio media")
+    require(".." not in work.parts and ".." not in master.parts
             and re.fullmatch(r"[a-f0-9]{64}", usb_pin), "unexpected private Wi-Fi trial")
     check_regular(work, folder=True)
     check_regular(tmp, folder=True)

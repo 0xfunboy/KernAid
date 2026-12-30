@@ -13,6 +13,10 @@ const UPDATE: u8 = 8;
 const NETWORK: u8 = ETHERNET | UPDATE;
 
 impl Topics {
+    #[cfg(feature = "rescue-windows-offline-lab")]
+    pub(super) fn mask(self) -> u8 {
+        self.0
+    }
     // Match the entire question. Permit omitted commas between noun phrases
     // with an explicit article, e.g. "la stampa la ricerca la rete e ...".
     pub(super) fn parse(lower: &str) -> Option<Self> {

@@ -13,6 +13,8 @@ use std::sync::{Mutex, mpsc::Sender};
 use std::time::Instant;
 
 mod av;
+#[cfg(feature = "rescue-windows-offline-lab")]
+pub(crate) mod batch;
 mod bcd;
 mod bcd_gpt;
 mod bcd_hive;
