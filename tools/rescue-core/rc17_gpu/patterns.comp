@@ -1,0 +1,19 @@
+#version 450
+// A single descriptor, one work item per 32-bit word. Device-only writes.
+// Passes 2 and 3 first mix the word index and the block number, then invert.
+layout(local_size_x = 64) in;
+layout(binding = 0, std430) writeonly buffer Probe { uint word[]; } dst;
+layout(push_constant) uniform Settings { uint base; uint phase; } settings;
+void main() {
+    uint i = settings.base + gl_GlobalInvocationID.x;
+    uint p = settings.phase;
+    uint v = i ^ 0x9e3779b9u;
+    for (uint j = 0; j < 8; j++) {
+        v ^= v >> 16;
+        v *= 0x7feb352du;
+        v += j;
+        v ^= v << 11;
+    }
+    if (p < 2) v = 0xaaaaaaaau;
+    dst.word[i] = ((p & 1u) == 0u) ? v : ~v;
+}

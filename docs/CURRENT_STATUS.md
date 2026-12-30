@@ -1,10 +1,16 @@
 # Stato di KernAid
 
-**30 dicembre 2026 · Rescue RC16 K2 e Windows P97 · x64 · collaudo privato**
+**30 dicembre 2026 · Rescue RC17 L3 e Windows P97 · x64 · collaudo privato**
 
-Il [verbale RC16](RESCUE_AI_RC16.md) indica le impronte delle due immagini, il perimetro del collaudo, i risultati e i limiti. L’app Windows è alla versione `0.3.0.97`. Le firme e le marche temporali BISP&D S.R.L. riguardano gli eseguibili Windows.
+Il [verbale RC17](RESCUE_AI_RC17.md) indica le impronte delle due immagini, il perimetro del collaudo, i risultati e i limiti. L’app Windows è alla versione `0.3.0.97`. Le firme e le marche temporali BISP&D S.R.L. riguardano gli eseguibili Windows.
 
-## RC16 K2 e P97
+## RC17 L3 e P97
+
+Da **F6** scegli **M** per provare la RAM libera, **G** per il [calcolo GPU e la memoria video](RC17_GPU.md) e **W** per la [misura passiva Wi-Fi](RC17_WIFI.md). La seconda voce del menu di avvio abilita i driver grafici opzionali. L’avvio normale continua a usare il framebuffer. La [scheda di banco](DIAGNOSTICA_HARDWARE_RC17.md) indica i risultati da annotare. I risultati virtuali non qualificano i driver Intel, AMD o MediaTek su hardware fisico.
+
+Il [verbale RC17](RESCUE_AI_RC17.md) distingue la consulenza GemRouter dal lavoro sulla copia di Windows 11 a rete scollegata, i controlli del registro e la verifica dopo il riavvio. La 1.0 resta in attesa dei collaudi fisici e dei controlli di distribuzione.
+
+## Prove precedenti su RC16 K2 e P97
 
 Da Linux, **F6** avvia la [diagnostica hardware](DIAGNOSTICA_HARDWARE_RC16.md). **V** apre la prova visiva e **S** consente di scegliere il disco. In QEMU sono stati verificati i 64 intervalli di lettura su SATA, il rifiuto di due NVMe con SMART incerto o critico e l’assenza di scritture sulle unità di prova. Restano da verificare su hardware fisico sensori, NVMe sano, segnale Wi-Fi e compatibilità di avvio. Il firmware è in sola lettura.
 

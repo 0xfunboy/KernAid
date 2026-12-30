@@ -3,7 +3,7 @@
 use super::super::drivers::driver_status;
 use super::super::storage_health::StorageHealthState;
 use super::{
-    Action, App, Canvas, Page, Rect, assistant,
+    Action, App, Canvas, Page, Probe, Rect, assistant,
     canvas::{Color, mix},
     desk::{Intent, Task},
     fs_name,
@@ -171,9 +171,14 @@ fn panel(c: &mut Canvas, r: Rect) {
 }
 
 fn target(c: &Canvas, app: &mut App, r: Rect, a: Action) -> bool {
-    if app.work.is_some()
-        && (app.desk.busy() && a != Action::StopOffline || !app.desk.busy() && a != Action::Console)
-    {
+    let active_control = if app.desk.busy() {
+        Action::StopOffline
+    } else if app.testing() {
+        Action::CancelTest
+    } else {
+        Action::Console
+    };
+    if app.work.is_some() && a != active_control {
         return false;
     }
     let active = app.focus == Some(app.targets.len())
@@ -227,7 +232,7 @@ fn sidebar(c: &mut Canvas, app: &mut App, w: i32) {
         WHITE,
         "KernAid",
     );
-    c.text(left + 45, 51, 11, true, 0x93afc3, "RESCUE   /   RC16");
+    c.text(left + 45, 51, 11, true, 0x93afc3, "RESCUE   /   RC17");
     let muted = 0xabc0d0;
     c.rect(Rect(left, 84, w - 2 * left, 1), 0, 0x293f52);
     let page = match app.page {
@@ -272,7 +277,11 @@ fn sidebar(c: &mut Canvas, app: &mut App, w: i32) {
             || (a == Action::TestHardware
                 && matches!(
                     page,
-                    Page::Hardware | Page::Screen(_) | Page::SsdChoice | Page::SsdResult
+                    Page::Hardware
+                        | Page::Extended(_)
+                        | Page::Screen(_)
+                        | Page::SsdChoice
+                        | Page::SsdResult
                 ))
             || (matches!(a, Action::Offline(_))
                 && matches!(
@@ -336,6 +345,9 @@ fn header(c: &mut Canvas, app: &mut App, x: i32, w: i32) {
         Page::Confirm => "Conferma locale",
         Page::Drivers => "Rete e driver",
         Page::Hardware => "Diagnostica hardware",
+        Page::Extended(Probe::Ram) => "RAM · prova estesa",
+        Page::Extended(Probe::Gpu) => "GPU e memoria video",
+        Page::Extended(Probe::Wifi) => "Segnale Wi-Fi",
         Page::Screen(_) => "Prova schermo",
         Page::SsdChoice | Page::SsdResult => "Lettura SSD",
         Page::Assistant => "Assistente AI",
@@ -1189,6 +1201,7 @@ pub(super) fn draw(c: &mut Canvas, app: &mut App) {
         Page::Confirm => windows::confirmation(c, app, rect),
         Page::Drivers => drivers(c, app, rect),
         Page::Hardware | Page::SsdResult => bench::report(c, app, rect),
+        Page::Extended(kind) => bench::extended(c, app, rect, kind),
         Page::Screen(_) => bench::screen(c, app, rect),
         Page::SsdChoice => bench::choices(c, app, rect),
         Page::Assistant | Page::Credential => compose(c, app, rect),
@@ -1264,9 +1277,14 @@ pub(super) fn draw(c: &mut Canvas, app: &mut App) {
         }
     } else if let Some(work) = &app.work {
         progress = format!(
-            "{}   {} s    ·    F10   Console",
+            "{}   {} s    ·    {}",
             work.label,
-            work.started.elapsed().as_secs()
+            work.started.elapsed().as_secs(),
+            if app.testing() {
+                "Esc   Interrompi"
+            } else {
+                "F10   Console"
+            }
         );
         (&*progress, TEAL)
     } else if !app.notice.is_empty() {
@@ -1279,7 +1297,16 @@ pub(super) fn draw(c: &mut Canvas, app: &mut App) {
                 }
                 Page::Storage => "Verifica NTFS limitata. In caso di guasto, lavora su una copia.",
                 Page::Hardware => {
-                    "Frecce   Scorri   ·   V   Schermo   ·   S   Prova SSD   ·   Esc   Panoramica"
+                    "M  RAM   ·   G  GPU   ·   W  Wi-Fi   ·   V  Schermo   ·   S  SSD   ·   R  Ripeti   ·   Esc  Esci"
+                }
+                Page::Extended(_) if !app.extended.lines.is_empty() => {
+                    "R   Nuova prova   ·   Frecce   Scorri   ·   Esc   Hardware"
+                }
+                Page::Extended(Probe::Ram) => {
+                    "Invio   Prova standard   ·   1–3   Avvia una prova   ·   Esc   Hardware"
+                }
+                Page::Extended(Probe::Gpu | Probe::Wifi) => {
+                    "Invio   Avvia la prova   ·   Esc   Hardware"
                 }
                 Page::Screen(_) => {
                     "1–7   Scegli   ·   Invio   Avanti   ·   0   Istruzioni   ·   Esc   Hardware"

@@ -1,7 +1,7 @@
 //! Local report and explicit disk selection. No report text is a command.
 use super::{
-    Action, App, BG, Canvas, EDGE, INK, Icon, MUTED, Page, Rect, StorageHealthState, TEAL, WARN,
-    arrows, button, capacity, icon, mix, panel, target,
+    Action, App, BG, Canvas, EDGE, INK, Icon, MUTED, Page, Probe, Rect, StorageHealthState, TEAL,
+    WARN, arrows, button, capacity, icon, mix, panel, target,
 };
 
 // Shared by the clickable previews and the unobstructed full-screen display.
@@ -124,11 +124,124 @@ pub(super) fn screen(c: &mut Canvas, app: &mut App, area: Rect) {
     );
 }
 
+pub(super) fn extended(c: &mut Canvas, app: &mut App, area: Rect, kind: Probe) {
+    if !app.extended.lines.is_empty() {
+        report(c, app, area);
+        return;
+    }
+    let Rect(x, y, w, h) = area;
+    let ram = kind == Probe::Ram;
+    let (title, method, scope) = if ram {
+        (
+            "Verifica la memoria libera",
+            "12 cicli di scrittura e confronto. Durata massima 8 minuti. KernAid riserva almeno 384 MiB alla partenza e si ferma se la memoria scarseggia.",
+            "La prova esclude le pagine occupate da Linux. Un esito positivo riguarda solo il campione scelto.",
+        )
+    } else if kind == Probe::Wifi {
+        (
+            "Misura il segnale Wi-Fi senza collegarti",
+            "Serve una sola scheda Wi-Fi inattiva. KernAid attiva la radio per misurare il segnale più forte. L’ascolto può durare fino a 20 secondi.",
+            "La prova non richiede password. I nomi e gli indirizzi delle reti non vengono salvati. Al termine verifica lo stato della radio.",
+        )
+    } else {
+        (
+            "Verifica il calcolo e la memoria video (VRAM)",
+            "KernAid usa Vulkan per elaborare dati sulla GPU e controllare il risultato. Lascia collegata la chiavetta con gli strumenti.",
+            "La prova copre solo un campione. Una GPU integrata può usare la RAM del PC. Una prova dello schermo è disponibile a parte con F6 e V.",
+        )
+    };
+    panel(c, area);
+    c.text(x + 20, y + 20, 17, true, INK, title);
+    c.rect(Rect(x + 20, y + 54, w - 40, 1), 0, EDGE);
+    let mut top = y + 72;
+    for (text, color) in [(method, INK), (scope, MUTED)] {
+        for line in c.wrap(text, 14, w - 40) {
+            c.text(x + 20, top, 14, false, color, &line);
+            top += 21;
+        }
+        top += 10;
+    }
+    let footer = y + h - 64;
+    c.rect(Rect(x + 20, footer, w - 40, 1), 0, EDGE);
+    if app.testing() {
+        let (percent, phase) = app.extended.progress();
+        let top = (top + 20).max(y + h / 2);
+        c.text(x + 20, top, 16, true, TEAL, &format!("{percent}%"));
+        let label = c.fit(phase, 14, false, w - 100);
+        c.text(x + 78, top, 14, false, INK, &label);
+        c.rect(Rect(x + 20, top + 34, w - 40, 12), 6, EDGE);
+        if percent > 0 {
+            c.rect(
+                Rect(x + 20, top + 34, (w - 40) * i32::from(percent) / 100, 12),
+                6,
+                TEAL,
+            );
+        }
+        button(
+            c,
+            app,
+            Rect(x + w - 208, footer + 14, 190, 36),
+            Action::CancelTest,
+            "Interrompi   Esc",
+            true,
+        );
+        return;
+    }
+    if ram {
+        let top = ((y + h - 158 + top) / 2).max(top).min(footer - 150);
+        for (i, label) in [
+            "1     Ridotta   ·   64 MiB",
+            "2     Standard   ·   fino al 50% della RAM libera, massimo 4 GiB",
+            "3     Estesa   ·   fino al 75% della RAM libera, massimo 16 GiB",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let level = i as u8 + 1;
+            button(
+                c,
+                app,
+                Rect(x + 20, top + i as i32 * 50, w - 40, 40),
+                Action::BeginTest(level),
+                label,
+                level == kind.default_level(),
+            );
+        }
+    } else {
+        button(
+            c,
+            app,
+            Rect(x + w - 260, footer + 14, 242, 36),
+            Action::BeginTest(kind.default_level()),
+            if kind == Probe::Wifi {
+                "Misura segnale   Invio"
+            } else {
+                "Avvia prova GPU   Invio"
+            },
+            true,
+        );
+    }
+    button(
+        c,
+        app,
+        Rect(x + 18, footer + 14, 165, 36),
+        Action::Open(Page::Hardware),
+        "Hardware   Esc",
+        false,
+    );
+}
+
 pub(super) fn report(c: &mut Canvas, app: &mut App, area: Rect) {
     let Rect(x, y, w, h) = area;
     panel(c, area);
     let ssd = app.page == Page::SsdResult;
-    let (title, lines) = if let Some((index, data)) = app.ssd.as_ref().filter(|_| ssd) {
+    let tested = matches!(app.page, Page::Extended(_));
+    let (title, lines): (String, &[String]) = if tested {
+        let Some((title, data)) = app.extended.lines.split_first() else {
+            return;
+        };
+        (title.clone(), data)
+    } else if let Some((index, data)) = app.ssd.as_ref().filter(|_| ssd) {
         let name = app
             .snapshot
             .as_ref()
@@ -191,39 +304,52 @@ pub(super) fn report(c: &mut Canvas, app: &mut App, area: Rect) {
         arrows(c, app, x + w - 20, y + 13, visible as i32);
     }
     c.rect(Rect(x + 20, y + h - 64, w - 40, 1), 0, EDGE);
-    let (action, label) = if ssd {
-        (Action::Open(Page::Hardware), "Risultati hardware")
-    } else {
-        (Action::TestHardware, "Ripeti   R")
-    };
-    if !ssd {
-        button(
-            c,
-            app,
-            Rect(x + (w - 156) / 2, y + h - 50, 156, 36),
-            Action::Open(Page::Screen(0)),
-            "Schermo   V",
-            false,
-        );
+    if !ssd && !tested {
+        let step = (w - 28) / 6;
+        for (i, (action, label)) in [
+            (Action::TestHardware, "Ripeti   R"),
+            (Action::Open(Page::Extended(Probe::Ram)), "RAM   M"),
+            (Action::Open(Page::Extended(Probe::Gpu)), "GPU   G"),
+            (Action::Open(Page::Extended(Probe::Wifi)), "Wi-Fi   W"),
+            (
+                Action::Open(Page::Screen(0)),
+                if w < 700 { "Video V" } else { "Schermo   V" },
+            ),
+            (Action::Open(Page::SsdChoice), "SSD   S"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            button(
+                c,
+                app,
+                Rect(x + 18 + i as i32 * step, y + h - 50, step - 8, 36),
+                action,
+                label,
+                matches!(action, Action::Open(Page::Extended(_))),
+            );
+        }
+        return;
     }
+    let (action, label) = if ssd {
+        (Action::Open(Page::SsdChoice), "Cambia disco   S")
+    } else {
+        (Action::Open(app.page), "Nuova prova   R")
+    };
     button(
         c,
         app,
         Rect(x + 18, y + h - 50, 174, 36),
-        action,
-        label,
+        Action::Open(Page::Hardware),
+        "Risultati hardware",
         false,
     );
     button(
         c,
         app,
         Rect(x + w - 194, y + h - 50, 176, 36),
-        Action::Open(Page::SsdChoice),
-        if ssd {
-            "Cambia disco   S"
-        } else {
-            "Prova SSD   S"
-        },
+        action,
+        label,
         true,
     );
 }

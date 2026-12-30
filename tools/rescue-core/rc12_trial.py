@@ -22,6 +22,8 @@ from rc10_trial import verify
 from rc12_readback import LAB, io as storage
 
 DISK = LAB / "Work.vhdx"
+EDITION = "KernAid-USB-PRIVATE-RC12-P93-x64.img"
+TAG = "F"
 REQUEST = {"repair": "ripara la rete e windows update",
            "undo": "annulla riparazione rete e windows update"}
 ISSUES = {"ethernet": b"KERNAID_ETHERNET_DISABLED", "proxy": b"KERNAID_PROXY_LOOPBACK"}
@@ -46,6 +48,10 @@ if ($d.Path -ine $path -or $d.VhdFormat -ne 'VHDX' -or $d.VhdType -ne 'Dynamic' 
     !(Test-VHD -Path $path)) { exit 1 }
 [Console]::WriteLine(('{0},{1}' -f $d.BlockSize,[int]$d.LogicalSectorSize))
 """
+    if DISK == Path(r"D:\ailab\KernAid-RC17-Lab\Work.vhdx"):
+        script = script.replace("KernAid-RC12-Lab", "KernAid-RC17-Lab")
+    else:
+        require(DISK == Path(r"D:\ailab\KernAid-RC12-Lab\Work.vhdx"), "wrong trial")
     shell = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
     result = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", script],
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -287,15 +293,17 @@ def exercise(m, step, samples):
 
 
 def run(build, usb_pin, disk_pin, step, attempt):
-    require(re.fullmatch(r"F[1-9][0-9]?", build) and 1 <= attempt <= 99 and step in REQUEST,
-            "invalid RC12 pass")
+    require(re.fullmatch(TAG + r"[1-9][0-9]?", build) and 1 <= attempt <= 99 and step in REQUEST,
+            "invalid trial pass")
     require(all(re.fullmatch("[a-f0-9]{64}", s) for s in (usb_pin, disk_pin)), "bad pins")
     check_regular(LAB, folder=True)
     temporary = LAB / "tmp"
     temporary.mkdir(exist_ok=True)
     check_regular(temporary, folder=True)
     os.environ["TEMP"] = os.environ["TMP"] = str(temporary)
-    master = LAB / build / "KernAid-USB-PRIVATE-RC12-P93-x64.img"
+    master = LAB / build / EDITION
+    if not master.exists() and LAB == Path(r"D:\ailab\KernAid-RC17-Lab") and build == "L3":
+        master = LAB.parent / "KernAid-RC17" / "Laboratorio-PRIVATO" / EDITION
     check_regular(master)
     require(all(digest(x) == PINS[x] for x in (QEMU, IMG, CODE, VARS)), "bad lab tools")
     require(digest(master) == usb_pin, "USB changed")
@@ -366,7 +374,7 @@ def run(build, usb_pin, disk_pin, step, attempt):
     print("RESCUE PASS", json.dumps(result))
 
 
-if __name__ == "__main__":
+def main():
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     cli.add_argument("--build", required=True)
     cli.add_argument("--sha256", required=True)
@@ -375,3 +383,7 @@ if __name__ == "__main__":
     cli.add_argument("--attempt", type=int, default=1)
     cfg = cli.parse_args()
     run(cfg.build, cfg.sha256.lower(), cfg.disk_sha256.lower(), cfg.step, cfg.attempt)
+
+
+if __name__ == "__main__":
+    main()

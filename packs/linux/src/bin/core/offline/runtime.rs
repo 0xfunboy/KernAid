@@ -28,7 +28,7 @@ pub(super) fn helper(name: &'static str) -> Command {
     cmd
 }
 
-fn read_pack(disks: &[Device], offset: u64) -> Result<File> {
+fn read_pack(disks: &[Device], offset: u64, signature: &[u8; 12]) -> Result<File> {
     for disk in disks {
         for part in &disk.children {
             if part.size != 960 * 1024 * 1024 || !part.ro {
@@ -40,7 +40,7 @@ fn read_pack(disks: &[Device], offset: u64) -> Result<File> {
             let mut magic = [0u8; 12];
             if f.seek(SeekFrom::Start(offset)).is_ok()
                 && f.read_exact(&mut magic).is_ok()
-                && &magic == b"KA-RC6-TOOLS"
+                && &magic == signature
             {
                 f.seek(SeekFrom::Start(offset + 512))
                     .map_err(|_| "Lettura USB interrotta.")?;
@@ -62,8 +62,66 @@ pub(super) fn prepare(disks: &[Device], tx: &Progress) -> Result<()> {
     if offset > 384 << 20 || index.is_empty() || index.len() > 512 {
         return Err("Indice non valido.".into());
     }
-    let mut source = read_pack(disks, offset)?;
-    let dir = "/run/rc6-loading";
+    let source = read_pack(disks, offset, b"KA-RC6-TOOLS")?;
+    materialize(source, index, Some(tx))?;
+    let _ = READY.set(());
+    mark("KERNAID_RC6_PACK_OK");
+    Ok(())
+}
+
+pub(crate) fn prepare_gpu(disks: &[Device]) -> Result<()> {
+    static GPU_READY: OnceLock<()> = OnceLock::new();
+    if GPU_READY.get().is_some() {
+        return Ok(());
+    }
+    let bytes = fs::read("/etc/kernaid-gpu17.json").map_err(|_| "Manifesto GPU assente.")?;
+    let (offset, index): Index =
+        serde_json::from_slice(&bytes).map_err(|_| "Manifesto GPU illeggibile.")?;
+    if bytes.len() > 768 << 10 || offset != 537_100_800 || index.is_empty() || index.len() > 2048 {
+        return Err("Indice GPU non valido.".into());
+    }
+    let size = index
+        .iter()
+        .try_fold(512_u64, |sum, (_, len, _)| sum.checked_add(*len));
+    let available = fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|s| {
+            s.lines().find_map(|l| {
+                l.strip_prefix("MemAvailable:")?
+                    .split_whitespace()
+                    .next()?
+                    .parse::<u64>()
+                    .ok()
+            })
+        })
+        .unwrap_or(0);
+    if !size.is_some_and(|s| s <= 435 << 20 && available >= (s >> 10) + 524_288) {
+        return Err("Risorse insufficienti per il pacchetto grafico.".into());
+    }
+    let source = read_pack(disks, offset, b"KA-RC17-GPU!")?;
+    materialize(source, index, None)?;
+    let _ = GPU_READY.set(());
+    mark("KERNAID_GPU_PACK_OK");
+    Ok(())
+}
+
+// GPU preparation can run before the ordinary rescue toolkit is needed.
+fn materialize(
+    mut source: File,
+    index: Vec<(String, u64, String)>,
+    tx: Option<&Progress>,
+) -> Result<()> {
+    let gpu = tx.is_none();
+    let (dir, home, prefix, limit) = if gpu {
+        (
+            "/run/gpu-loading",
+            "/run/kernaid-gpu",
+            "run/kernaid-gpu/",
+            180,
+        )
+    } else {
+        ("/run/rc6-loading", HOME, "run/rescue/", 160)
+    };
     if Path::new(dir).exists() {
         return Err("Preparazione precedente incompleta. Riavvia Rescue.".into());
     }
@@ -74,9 +132,9 @@ pub(super) fn prepare(disks: &[Device], tx: &Progress) -> Result<()> {
         let mut copied = 0u64;
         let mut last = Instant::now();
         for (name, len, want) in index {
-            let rel = name.strip_prefix("run/rescue/").ok_or_else(load)?;
+            let rel = name.strip_prefix(prefix).ok_or_else(load)?;
             if rel.split('/').any(|p| matches!(p, "" | "." | ".."))
-                || len > 160 << 20
+                || len > limit << 20
                 || copied + len > 448 << 20
             {
                 return Err(load());
@@ -101,7 +159,7 @@ pub(super) fn prepare(disks: &[Device], tx: &Progress) -> Result<()> {
                 out.write_all(&buf[..n]).map_err(|_| load())?;
                 left -= n as u64;
                 copied += n as u64;
-                if last.elapsed() > Duration::from_millis(450) {
+                if let Some(tx) = tx.filter(|_| last.elapsed() > Duration::from_millis(450)) {
                     notify(
                         tx,
                         format!(
@@ -116,7 +174,7 @@ pub(super) fn prepare(disks: &[Device], tx: &Progress) -> Result<()> {
                 return Err(load());
             }
             out.set_permissions(Permissions::from_mode(
-                if rel.starts_with("bin/") || rel.starts_with("lib/") {
+                if gpu || rel.starts_with("bin/") || rel.starts_with("lib/") {
                     0o555
                 } else {
                     0o444
@@ -124,7 +182,7 @@ pub(super) fn prepare(disks: &[Device], tx: &Progress) -> Result<()> {
             ))
             .map_err(|_| load())?;
         }
-        fs::rename(dir, HOME).map_err(|_| load())?;
+        fs::rename(dir, home).map_err(|_| load())?;
         Ok(())
     })();
     if let Err(e) = result {
@@ -132,8 +190,6 @@ pub(super) fn prepare(disks: &[Device], tx: &Progress) -> Result<()> {
         let _ = fs::remove_dir_all(dir);
         return Err(e);
     }
-    let _ = READY.set(());
-    mark("KERNAID_RC6_PACK_OK");
     Ok(())
 }
 

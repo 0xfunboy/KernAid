@@ -462,7 +462,22 @@ fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     if let Some(action) = args.next() {
         return match (action.as_str(), args.next(), args.next()) {
-            ("--gui", None, None) => gui::run().unwrap_or(ExitCode::FAILURE),
+            ("--gui", None, None) => {
+                if fs::read_to_string("/proc/cmdline")
+                    .is_ok_and(|cmd| cmd.split_ascii_whitespace().any(|arg| arg == "kernaid.gpu"))
+                {
+                    mark("KERNAID_GPU_BOOT_REQUEST");
+                    let disks = inventory()
+                        .filter(|list| protect(list))
+                        .and_then(|_| inventory())
+                        .filter(|list| locked(list))
+                        .unwrap_or_default();
+                    if gui::gpu::prepare_driver(&disks).is_err() {
+                        mark("KERNAID_GPU_BOOT_UNAVAILABLE");
+                    }
+                }
+                gui::run().unwrap_or(ExitCode::FAILURE)
+            }
             ("--drivers", Some(group), None) => drivers::run(&group),
             _ => ExitCode::FAILURE,
         };
@@ -507,7 +522,7 @@ fn main() -> ExitCode {
             "Nessun volume montato. Per i dati importanti lavora su una copia.".to_owned();
         loop {
             print!(
-                "\x1b[2J\x1b[H\x1b[1;36m  KernAid   /   Rescue AI   0.1.0-rc.16\x1b[0m      SOLA LETTURA\n\n"
+                "\x1b[2J\x1b[H\x1b[1;36m  KernAid   /   Rescue AI   0.1.0-rc.17\x1b[0m      SOLA LETTURA\n\n"
             );
             let net = network::current();
             network::show(net);

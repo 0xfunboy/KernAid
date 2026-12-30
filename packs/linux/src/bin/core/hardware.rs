@@ -1,5 +1,5 @@
 //! Short local checks for Rescue. The technician can ask F6 to load a fixed
-//! set of signed radio drivers into the live kernel. No scans or association.
+//! set of signed radio drivers into the live kernel. Only W requests passive listening.
 use super::{network, probes::Probes};
 use std::{
     fs::{self, File},
@@ -7,7 +7,10 @@ use std::{
     io::{BufReader, Read},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{Mutex, OnceLock},
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -245,7 +248,7 @@ fn drm() -> Option<String> {
 fn graphics() -> Vec<String> {
     let mut lines = pci().unwrap_or_else(|| vec!["PCI · inventario incompleto.".into()]);
     lines.push(drm().unwrap_or_else(|| "DRM · dati video non disponibili.".into()));
-    lines.push("GPU · inventario e sensori. Accelerazione 3D e VRAM da provare.".into());
+    lines.push("GPU · inventario e sensori. G per Vulkan e VRAM, V per lo schermo.".into());
     lines
 }
 
@@ -358,6 +361,32 @@ impl Count {
     }
 }
 
+// A loaded module alone does not establish that hardware was recognized.
+// Only report known bindings observed on an actual wireless net interface.
+// Do not expose names, MAC addresses or arbitrary link targets from sysfs.
+fn bound_radio(target: &Path) -> Option<&'static str> {
+    if target.parent()?.file_name()? != "module" {
+        return None;
+    }
+    match target.file_name()?.to_str()? {
+        "iwlwifi" => Some("Intel (iwlwifi)"),
+        "mt7921e" => Some("MediaTek PCIe (mt7921e)"),
+        "mt7921u" => Some("MediaTek USB (mt7921u)"),
+        "ath5k" => Some("Atheros (ath5k)"),
+        "ath9k" => Some("Atheros (ath9k)"),
+        name if WIFI.split_ascii_whitespace().any(|known| known == name) => {
+            if name.starts_with("rtw88_") {
+                Some("Realtek (rtw88)")
+            } else if name.starts_with("rtw89_") {
+                Some("Realtek (rtw89)")
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 fn link_stats(manual: bool) -> Option<Vec<String>> {
     let (mut wired, mut wifi) = (Count::default(), Count::default());
     let mut errors = Some(0u64);
@@ -365,6 +394,7 @@ fn link_stats(manual: bool) -> Option<Vec<String>> {
     let mut strength = None;
     let mut quality = None;
     let radio = OnceLock::new();
+    let mut bindings = std::collections::BTreeSet::new();
     let mut queried = false;
     for path in entries("/sys/class/net", 64)? {
         if number(path.join("type"))? != 1 {
@@ -373,6 +403,14 @@ fn link_stats(manual: bool) -> Option<Vec<String>> {
         let carrier = number(path.join("carrier"));
         if path.join("wireless").try_exists().ok()? || path.join("phy80211").try_exists().ok()? {
             wifi.add(carrier);
+            if manual
+                && let Some(driver) = fs::read_link(path.join("device/driver/module"))
+                    .ok()
+                    .as_deref()
+                    .and_then(bound_radio)
+            {
+                bindings.insert(driver);
+            }
             if carrier == Some(1) {
                 let name = path.file_name()?.to_str()?;
                 let direct = if manual && !queried {
@@ -412,6 +450,12 @@ fn link_stats(manual: bool) -> Option<Vec<String>> {
         ));
     }
     result.push(format!("Wi-Fi · {}.", wifi.summary()));
+    if !bindings.is_empty() {
+        result.push(format!(
+            "Driver Wi-Fi · {}.",
+            bindings.into_iter().collect::<Vec<_>>().join(", ")
+        ));
+    }
     if wifi.total > 0 {
         result.push(match (strength, quality) {
             (Some(v), _) => format!("Wi-Fi · segnale migliore rilevato {v} dBm."),
@@ -451,7 +495,7 @@ fn check_links(manual: bool) -> Vec<String> {
     rows
 }
 
-// Generated from the signed Debian 6.12.117 modules via rc16_wifi.py.
+// Generated from the signed Debian 6.12.117 modules via rc17_wifi.py.
 // Reject extra modules, reordered files or paths supplied by another source.
 const WIFI: &str = "rfkill cfg80211 libarc4 mac80211 rtw88_core rtw88_pci \
     rtw88_8821c rtw88_8821ce rtw88_8822b rtw88_8822be rtw88_8822c rtw88_8822ce \
@@ -460,7 +504,9 @@ const WIFI: &str = "rfkill cfg80211 libarc4 mac80211 rtw88_core rtw88_pci \
     ath9k_common ath9k ath5k rtw89_core rtw89_pci rtw89_8851b rtw89_8851be \
     rtw89_8852a rtw89_8852ae rtw89_8852b_common rtw89_8852b rtw89_8852be \
     rtw89_8852bt rtw89_8852bte rtw89_8852c rtw89_8852ce rtw89_8922a \
-    rtw89_8922ae ccm cmac crypto_null gcm cryptd crypto_simd gf128mul aesni_intel";
+    rtw89_8922ae ccm cmac crypto_null gcm cryptd crypto_simd gf128mul aesni_intel \
+    iwlwifi iwlmvm mt76 mt76_connac_lib mt792x_lib mt7921_common mt7921e \
+    mt76_usb mt792x_usb mt7921u";
 
 fn radio_order() -> String {
     WIFI.split_ascii_whitespace()
@@ -618,6 +664,270 @@ fn iw_reading(name: &str) -> Option<i16> {
     } else {
         None
     }
+}
+
+// W is a separate, local-only action. Keep only the bounded field
+// requested, dropping BSS, SSID, address and vendor lines immediately.
+fn iw_fields(
+    stream: impl Read,
+    field: &[u8],
+    mut accept: impl FnMut(&[u8]) -> Option<()>,
+) -> Option<()> {
+    let mut matched = Some(0);
+    let mut value = [0; 24];
+    let mut len = 0;
+    for (n, item) in BufReader::new(stream).bytes().enumerate() {
+        if n >= 2 << 20 {
+            return None;
+        }
+        let byte = item.ok()?;
+        if byte == b'\n' {
+            if matched == Some(field.len()) {
+                accept(&value[..len])?;
+            }
+            matched = Some(0);
+            len = 0;
+        } else if let Some(i) = matched {
+            if let Some(expected) = field.get(i) {
+                matched = (*expected == byte).then_some(i + 1);
+            } else {
+                *value.get_mut(len)? = byte;
+                len += 1;
+            }
+        }
+    }
+    (matched == Some(0)).then_some(())
+}
+
+fn managed(stream: impl Read) -> Option<()> {
+    let mut found = false;
+    iw_fields(stream, b"\ttype ", |v| {
+        (!found && v == b"managed").then_some(())?;
+        found = true;
+        Some(())
+    })?;
+    found.then_some(())
+}
+
+fn peak_signal(stream: impl Read) -> Option<i16> {
+    let mut best = None;
+    iw_fields(stream, b"\tsignal: ", |v| {
+        let Some(value) = v.strip_suffix(b" dBm") else {
+            return Some(());
+        };
+        let value = std::str::from_utf8(value.strip_prefix(b"-")?).ok()?;
+        let (whole, fraction) = value.split_once('.')?;
+        if !(1..=3).contains(&whole.len())
+            || fraction.len() != 2
+            || !whole
+                .bytes()
+                .chain(fraction.bytes())
+                .all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        let hundredths = whole.parse::<i32>().ok()? * 100 + fraction.parse::<i32>().ok()?;
+        if !(100..=12700).contains(&hundredths) {
+            return None;
+        }
+        let sample = -(hundredths as i16);
+        best = Some(best.map_or(sample, |old: i16| old.max(sample)));
+        Some(())
+    })?;
+    best
+}
+
+fn idle(flags: u64, oper: &str, carrier: Option<u64>) -> Option<bool> {
+    // When administratively down Linux may return EINVAL for carrier.
+    let up = flags & 1 != 0;
+    (oper == "down"
+        && flags & (0x40 | 0x10000) == 0
+        && (carrier == Some(0) || (!up && carrier.is_none())))
+    .then_some(up)
+}
+
+#[derive(PartialEq, Eq)]
+struct Radio {
+    name: String,
+    index: u64,
+    physical: PathBuf,
+}
+
+fn single_radio() -> Option<Radio> {
+    let mut found = None;
+    for path in entries("/sys/class/net", 64)? {
+        let phy = path.join("phy80211");
+        if !phy.try_exists().ok()? && !path.join("wireless").try_exists().ok()? {
+            continue;
+        }
+        let name = path.file_name()?.to_str()?;
+        let digits = name.strip_prefix("wlan")?;
+        if found.is_some()
+            || digits.is_empty()
+            || digits.len() > 5
+            || !digits.bytes().all(|b| b.is_ascii_digit())
+            || number(path.join("type"))? != 1
+            || bound_radio(&fs::read_link(path.join("device/driver/module")).ok()?).is_none()
+        {
+            return None;
+        }
+        found = Some(Radio {
+            name: name.into(),
+            index: number(path.join("ifindex"))?,
+            physical: phy.canonicalize().ok()?,
+        });
+    }
+    found
+}
+
+impl Radio {
+    fn state(&self) -> Option<bool> {
+        let path = Path::new("/sys/class/net").join(&self.name);
+        let flags = text(path.join("flags"), 32)?;
+        let up = idle(
+            u64::from_str_radix(flags.trim().strip_prefix("0x")?, 16).ok()?,
+            text(path.join("operstate"), 32)?.trim(),
+            number(path.join("carrier")),
+        )?;
+        (self.index > 0
+            && number(path.join("ifindex"))? == self.index
+            && path.join("phy80211").canonicalize().ok()? == self.physical
+            && !path.join("master").try_exists().ok()?)
+        .then_some(up)
+    }
+
+    fn set_up(&self, up: bool) -> bool {
+        if self.state() != Some(!up)
+            || (up && (net_disabled() || single_radio().as_ref() != Some(self)))
+        {
+            return false;
+        }
+        busybox()
+            .args([
+                "timeout",
+                "-s",
+                "KILL",
+                "2",
+                "/usr/bin/busybox",
+                "ip",
+                "link",
+                "set",
+                &self.name,
+                if up { "up" } else { "down" },
+            ])
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+
+    fn query<T: Send + 'static>(
+        &self,
+        scan: bool,
+        cancel: &AtomicBool,
+        parse: fn(std::process::ChildStdout) -> Option<T>,
+    ) -> Option<T> {
+        if net_disabled()
+            || cancel.load(Ordering::Acquire)
+            || self.state() != Some(scan)
+            || single_radio().as_ref() != Some(self)
+        {
+            return None;
+        }
+        let mut command = busybox();
+        command.args([
+            "timeout",
+            "-s",
+            "KILL",
+            if scan { "20" } else { "2" },
+            "/usr/sbin/iw",
+            "dev",
+            &self.name,
+        ]);
+        if scan {
+            // Require a fresh passive scan. Never retry with active probing.
+            command.args(["scan", "flush", "passive"]);
+        } else {
+            command.arg("info");
+        }
+        let mut child = command.stdout(Stdio::piped()).spawn().ok()?;
+        let pipe = child.stdout.take()?;
+        let reader = thread::Builder::new().spawn(move || parse(pipe));
+        let end = Instant::now() + Duration::from_secs(if scan { 21 } else { 3 });
+        loop {
+            if reader.is_err()
+                || cancel.load(Ordering::Acquire)
+                || Instant::now() >= end
+                || net_disabled()
+            {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    return if status.success() {
+                        reader.ok()?.join().ok()?
+                    } else {
+                        None
+                    };
+                }
+                Ok(None) => thread::sleep(Duration::from_millis(40)),
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn passive_wifi(cancel: &AtomicBool) -> Vec<String> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    let Ok(_guard) = LOCK.try_lock() else {
+        return vec!["Prova Wi-Fi già in corso.".into()];
+    };
+    let unavailable =
+        || vec!["Serve una sola radio Wi-Fi gestita e disattivata. Verifica F6.".into()];
+    if net_disabled() {
+        return vec!["Rete disattivata in emergenza. Nessuna prova.".into()];
+    }
+    let Some(radio) = single_radio() else {
+        crate::mark("KERNAID_WIFI_TEST state=unavailable");
+        return unavailable();
+    };
+    if radio.query(false, cancel, managed).is_none() || cancel.load(Ordering::Acquire) {
+        return unavailable();
+    }
+    if !radio.set_up(true) {
+        return if radio.state() == Some(false) {
+            vec!["Attivazione non riuscita. Verifica il blocco radio.".into()]
+        } else {
+            vec!["Attivazione incerta. Riavvia Rescue per ripristinare lo stato.".into()]
+        };
+    }
+    // Always return through cleanup after the owned transition, even on
+    // malformed data, timeout, cancellation or disappeared hardware.
+    let sample = radio.query(true, cancel, peak_signal);
+    if radio.state() == Some(true) {
+        radio.set_up(false);
+    }
+    if radio.state() != Some(false) {
+        return vec!["Ripristino radio non verificato. Riavvia Rescue.".into()];
+    }
+    let result = if cancel.load(Ordering::Acquire) {
+        "Ascolto interrotto.".into()
+    } else if let Some(dbm) = sample {
+        format!(
+            "Segnale più forte rilevato · {:.2} dBm.",
+            f32::from(dbm) / 100.0
+        )
+    } else {
+        "Nessuna misura valida. Segnale assente o scansione non disponibile.".into()
+    };
+    vec![
+        result,
+        "Ascolto passivo concluso. Radio tornata inattiva.".into(),
+    ]
 }
 
 fn esrt() -> Option<String> {
@@ -783,18 +1093,101 @@ mod tests {
     }
 
     #[test]
+    fn radio_peak_accepts_only_complete_bounded_dbm_fields() {
+        let rows = b"BSS discarded\n\tSSID: signal: -2.00 dBm\n\tsignal: -78.05 dBm\n\tsignal: -51.25 dBm\n\tsignal: 75/100\n";
+        assert_eq!(peak_signal(&rows[..]), Some(-5125));
+        for invalid in [
+            "-40",
+            "-1.0",
+            "0.00",
+            "-128.00",
+            "-999.99",
+            "-4.XX",
+            "-3.00 extra",
+        ] {
+            assert_eq!(
+                peak_signal(format!("\tsignal: {invalid} dBm\n").as_bytes()),
+                None
+            );
+        }
+        assert_eq!(peak_signal(&b"\tsignal: -45.00 dBm"[..]), None);
+        assert_eq!(peak_signal(std::io::repeat(b'\n').take(2_097_153)), None);
+    }
+
+    #[test]
+    fn radio_requires_single_managed_type_and_unambiguous_idle_state() {
+        assert_eq!(
+            managed(&b"Interface ignored\n\ttype managed\n"[..]),
+            Some(())
+        );
+        assert_eq!(managed(&b"\ttype monitor\n"[..]), None);
+        assert_eq!(managed(&b"\ttype managed\n\ttype managed\n"[..]), None);
+        assert_eq!(idle(0x1002, "down", None), Some(false));
+        assert_eq!(idle(0x1003, "down", Some(0)), Some(true));
+        assert_eq!(idle(0x1003, "down", None), None);
+        assert_eq!(idle(0x1003, "down", Some(1)), None);
+        assert_eq!(idle(0x1002, "unknown", Some(0)), None);
+        assert_eq!(idle(0x11043, "up", Some(1)), None);
+    }
+
+    #[test]
     fn fixed_radio_dependencies_come_first() {
         let order = radio_order();
         let paths: Vec<_> = order.lines().collect();
-        assert_eq!(paths.len(), 50);
+        assert_eq!(paths.len(), 60);
         assert!(
             paths
                 .iter()
                 .all(|p| p.starts_with("/modules/") && p.ends_with(".ko"))
         );
-        let position = |name| paths.iter().position(|p| *p == name).expect("module");
+        let position = |name: &str| paths.iter().position(|p| *p == name).expect("module");
         assert!(position("/modules/cfg80211.ko") < position("/modules/mac80211.ko"));
         assert!(position("/modules/usbcore.ko") < position("/modules/rtw88_usb.ko"));
+        for chain in [
+            &["cfg80211", "iwlwifi", "iwlmvm"][..],
+            &[
+                "mac80211",
+                "mt76",
+                "mt76_connac_lib",
+                "mt792x_lib",
+                "mt7921_common",
+                "mt7921e",
+            ],
+            &["usbcore", "mt76_usb", "mt792x_usb", "mt7921u"],
+        ] {
+            for pair in chain.windows(2) {
+                assert!(
+                    position(&format!("/modules/{}.ko", pair[0]))
+                        < position(&format!("/modules/{}.ko", pair[1]))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn radio_label_requires_a_known_driver_on_an_interface() {
+        for (name, family) in [
+            ("iwlwifi", "Intel"),
+            ("mt7921e", "MediaTek PCIe"),
+            ("mt7921u", "MediaTek USB"),
+            ("rtw89_8852be", "Realtek"),
+            ("ath9k", "Atheros"),
+        ] {
+            assert!(
+                bound_radio(Path::new(&format!("../../module/{name}")))
+                    .is_some_and(|label| label.starts_with(family))
+            );
+        }
+        for other in [
+            "iwlwifi",
+            "../driver/iwlwifi",
+            "../module/mt7922",
+            "../module/rtw89_unknown",
+            "../module/iwlmvm",
+            "../module/iwlwifi\n",
+        ] {
+            assert_eq!(bound_radio(Path::new(other)), None);
+        }
     }
 
     #[test]

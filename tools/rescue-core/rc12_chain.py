@@ -18,7 +18,9 @@ import re
 import stat
 
 LAB = Path(r"D:\ailab\KernAid-RC12-Lab")
-PASS = re.compile(r"(F[1-9][0-9]?)-(repair|undo)-([1-9][0-9]?)")
+BUILD = r"F[1-9][0-9]?"
+PASS = re.compile("(" + BUILD + r")-(repair|undo)-([1-9][0-9]?)")
+DOMAIN = b"KernAid.RC12.network-receipts.v1\0"
 HIVES = {"ethernet": "SYSTEM", "proxy": "SOFTWARE"}
 VIEWS = ("winhttp", "winhttp_x86")
 ERRORS = {f"{status}_{op}_operations" for status in ("failed", "invalid")
@@ -198,7 +200,7 @@ def execution(proof, io, trial, repair):
 def verify(fault, passes, pins=None, first=None, last=None, seal=None):
     require(re.fullmatch(r"fault[0-9]{1,3}", fault) and 1 <= len(passes) <= 128
             and len(set(passes)) == len(passes), "invalid case list")
-    chain = sha256(b"KernAid.RC12.network-receipts.v1\0")
+    chain = sha256(DOMAIN)
     original = read_json(LAB / "Observed" / fault / "readback.json", chain)
     readback(original, original, "", None)
     reference, media, disks = None, {}, set()
@@ -250,7 +252,7 @@ def main():
     pins = {}
     for value in args.usb_sha256:
         build, _, digest = value.partition("=")
-        require(re.fullmatch(r"F[1-9][0-9]?", build) and build not in pins and pin(digest.lower()),
+        require(re.fullmatch(BUILD, build) and build not in pins and pin(digest.lower()),
                 "duplicate or invalid release pin")
         pins[build] = digest.lower()
     print(json.dumps(verify(args.fault, args.passes, pins, *anchors), indent=2))

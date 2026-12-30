@@ -23,6 +23,8 @@ from rc12_trial import (CODE, VARS, QEMU, IMG, PINS, check_regular, digest, even
 LAB = Path("D:/ailab/KernAid-RC16-Lab")
 MEDIA = "KernAid-USB-PRIVATE-RC16-P97-x64.img"
 PIN = "30a7dd3099a182359e243e03ab6160300bf011288d8d539b1e4b28516b78beab"
+KEYLESS_PIN = "62e38afa42a0d483740470b426557169d3b743fd0058c97ac2b55f8d3a38ddec"
+BUILD, OUTPUT = "K2", "KernAid-RC16"
 SSD_SIZE = 256 << 20
 USB_SIZE = 128000000000
 COUNT = 64
@@ -116,11 +118,11 @@ def run(bus, attempt, keyless=False):
     require(bus in ("sata", "nvme", "nvme-critical") and 1 <= attempt <= 99,
             "invalid SSD trial")
     media = MEDIA.replace("PRIVATE-", "") if keyless else MEDIA
-    expected = "62e38afa42a0d483740470b426557169d3b743fd0058c97ac2b55f8d3a38ddec" if keyless else PIN
+    expected = KEYLESS_PIN if keyless else PIN
     folder = "Senza-chiave" if keyless else "Laboratorio-PRIVATO"
-    master = LAB / ("K2key" if keyless else "K2") / media
+    master = LAB / (BUILD + "key" if keyless else BUILD) / media
     if not master.exists():
-        master = LAB.parent / "KernAid-RC16" / folder / media
+        master = LAB.parent / OUTPUT / folder / media
     check_regular(master)
     check_regular(LAB / "Prove", folder=True)
     require(all(digest(x) == PINS[x] for x in (QEMU, IMG, CODE, VARS)), "bad lab tools")
@@ -186,10 +188,14 @@ def run(bus, attempt, keyless=False):
     print("SSD trial passed", bus, proof["read_operations"], proof["read_bytes"])
 
 
-if __name__ == "__main__":
+def main():
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     cli.add_argument("--bus", choices=("sata", "nvme", "nvme-critical"), required=True)
     cli.add_argument("--attempt", type=int, required=True)
     cli.add_argument("--keyless", action="store_true")
     opts = cli.parse_args()
     run(opts.bus, opts.attempt, opts.keyless)
+
+
+if __name__ == "__main__":
+    main()

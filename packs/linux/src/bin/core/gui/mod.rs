@@ -1,9 +1,12 @@
 //! Graphical frontend. The local offline workspace is isolated from chat.
 mod canvas;
 mod desk;
+mod extended;
+pub(crate) mod gpu;
 mod handoff;
 mod input;
 mod network_job;
+mod ram;
 mod view;
 
 use super::{
@@ -11,6 +14,7 @@ use super::{
     inventory, machine, mark, network, rows, scan, storage_health, verdict,
 };
 use canvas::{Canvas, Rect};
+use extended::Probe;
 use input::{Event, Input};
 use std::{
     fs, io,
@@ -34,6 +38,7 @@ enum Page {
     Reply,
     Drivers,
     Hardware,
+    Extended(Probe),
     Screen(u8), // 0 is the guide. 1..=7 fill the entire firmware framebuffer.
     SsdChoice,
     SsdResult,
@@ -55,6 +60,8 @@ enum Action {
     Refresh,
     Renew,
     TestHardware,
+    BeginTest(u8),
+    CancelTest,
     TestSsd(usize),
     Check(usize),
     Scroll(i32),
@@ -104,6 +111,7 @@ impl Question {
 enum Update {
     Scan(Option<Snapshot>),
     Hardware(Vec<String>),
+    Tested(Vec<String>),
     Ssd(usize, Vec<String>),
     Offline(desk::Task, crate::offline::Report),
     Check(usize, &'static str, &'static str),
@@ -121,6 +129,7 @@ struct Work {
 struct App {
     machine: Machine,
     hardware: Vec<String>,
+    extended: extended::State,
     ssd: Option<(usize, Vec<String>)>,
     snapshot: Option<Snapshot>,
     results: Results,
@@ -153,6 +162,7 @@ impl App {
         Self {
             machine: machine(),
             hardware: Vec::new(),
+            extended: extended::State::default(),
             ssd: None,
             snapshot: None,
             results: Results::new(),
@@ -209,6 +219,9 @@ impl App {
     }
 
     fn open(&mut self, page: Page) {
+        if matches!(page, Page::Extended(_)) || matches!(self.page, Page::Extended(_)) {
+            self.extended = extended::State::default();
+        }
         if self.page == Page::Reply
             || !matches!(
                 page,
@@ -444,6 +457,15 @@ impl App {
             return false;
         };
         if !work.thread.is_finished() {
+            if matches!(self.page, Page::Extended(_)) {
+                self.extended.cancel();
+                self.stuck = Some(work.thread);
+                self.extended.lines = vec![
+                    "Tempo scaduto. Nessun verdetto.".into(),
+                    "Attendi la fine del controllo prima di riprovare.".into(),
+                ];
+                return true;
+            }
             if self.page == Page::Hardware {
                 // The independent probe slots also enforce their own deadlines.
                 self.warn("Prova hardware scaduta. R ripete i controlli disponibili.");
@@ -455,6 +477,10 @@ impl App {
             return true;
         }
         match work.thread.join() {
+            Ok(Update::Tested(lines)) => self.extended.lines = lines,
+            Err(_) if matches!(self.page, Page::Extended(_)) => {
+                self.extended.lines = vec!["Controllo interrotto. Nessun verdetto.".into()];
+            }
             Ok(Update::Hardware(lines)) => self.hardware = lines,
             Ok(Update::Ssd(index, lines)) => {
                 self.ssd = Some((index, lines));
@@ -516,6 +542,12 @@ impl App {
     }
 
     fn act(&mut self, a: Action) -> Option<u8> {
+        if self.testing() {
+            if a == Action::CancelTest {
+                self.extended.cancel();
+            }
+            return None;
+        }
         if self.desk.busy() {
             if a == Action::StopOffline {
                 self.desk.stop();
@@ -554,6 +586,7 @@ impl App {
             Action::CancelOffline if self.page == Page::Confirm => self.cancel_offline(),
             Action::Refresh => self.refresh(),
             Action::TestHardware => self.test_hardware(),
+            Action::BeginTest(level) => self.begin_test(level),
             Action::TestSsd(i) if self.page == Page::SsdChoice => self.test_ssd(i),
             Action::Renew => {
                 self.notice = network::refresh().into();
@@ -592,6 +625,16 @@ impl App {
     fn event(&mut self, event: Event) -> Option<Action> {
         use Action::*;
         use Page::*;
+        if self.testing() {
+            return match event {
+                Event::Escape => Some(CancelTest),
+                Event::Click(x, y) => self
+                    .hit((x, y))
+                    .map(|i| self.targets[i].1)
+                    .filter(|a| *a == CancelTest),
+                _ => None,
+            };
+        }
         if self.desk.busy() {
             return match event {
                 Event::Escape if self.desk.can_stop() => Some(StopOffline),
@@ -625,8 +668,10 @@ impl App {
         let typing = matches!(self.page, Assistant | Credential);
         match event {
             Event::Click(x, y) => self.hit((x, y)).map(|i| self.targets[i].1).filter(|a| {
-                !matches!(a, Approve | Restart | Shutdown | ConfirmOffline)
-                    || Instant::now() >= self.allow_click_after
+                !matches!(
+                    a,
+                    Approve | Restart | Shutdown | ConfirmOffline | BeginTest(_)
+                ) || Instant::now() >= self.allow_click_after
             }),
             Event::Tab if !self.targets.is_empty() => {
                 self.desk.cursor = None;
@@ -650,6 +695,7 @@ impl App {
             })),
             Event::Escape if self.page == Confirm => Some(CancelOffline),
             Event::Escape if self.page == SsdResult => Some(Open(SsdChoice)),
+            Event::Escape if matches!(self.page, Extended(_)) => Some(Open(Hardware)),
             Event::Escape if self.page == SsdChoice => Some(Open(Hardware)),
             Event::Escape if self.page == Windows => Some(Offline(self.desk.intent)),
             Event::Escape if self.page == Volumes && self.desk.intent != desk::Intent::General => {
@@ -689,6 +735,9 @@ impl App {
                 None
             }
             Event::Enter => match self.page {
+                Extended(kind) if self.extended.lines.is_empty() => {
+                    Some(BeginTest(kind.default_level()))
+                }
                 Home | Reply => Some(Open(Assistant)),
                 Assistant => Some(self.chat_action()),
                 Credential => Some(SendKey),
@@ -708,6 +757,19 @@ impl App {
             }
             Event::Key('r' | 'R') if self.page == Volumes => Some(Refresh),
             Event::Key('r' | 'R') if self.page == Hardware => Some(TestHardware),
+            Event::Key('r' | 'R')
+                if matches!(self.page, Extended(_)) && !self.extended.lines.is_empty() =>
+            {
+                Some(Open(self.page))
+            }
+            Event::Key('m' | 'M') if self.page == Hardware => Some(Open(Extended(Probe::Ram))),
+            Event::Key('w' | 'W') if self.page == Hardware => Some(Open(Extended(Probe::Wifi))),
+            Event::Key('g' | 'G') if self.page == Hardware => Some(Open(Extended(Probe::Gpu))),
+            Event::Key(c @ '1'..='3')
+                if self.page == Extended(Probe::Ram) && self.extended.lines.is_empty() =>
+            {
+                Some(BeginTest(c as u8 - b'0'))
+            }
             Event::Key('v' | 'V') if self.page == Hardware => Some(Open(Screen(0))),
             Event::Key('s' | 'S') if matches!(self.page, Hardware | SsdResult) => {
                 Some(Open(SsdChoice))
@@ -782,6 +844,14 @@ impl App {
                 }
             }
             Page::Drivers => mark("KERNAID_GUI_DRIVERS"),
+            Page::Extended(kind) => mark(match (kind, self.extended.lines.is_empty()) {
+                (extended::Probe::Ram, true) => "KERNAID_GUI_RAM_READY",
+                (extended::Probe::Ram, false) => "KERNAID_GUI_RAM_RESULT",
+                (extended::Probe::Wifi, true) => "KERNAID_GUI_WIFI_READY",
+                (extended::Probe::Wifi, false) => "KERNAID_GUI_WIFI_RESULT",
+                (extended::Probe::Gpu, true) => "KERNAID_GUI_GPU_READY",
+                (extended::Probe::Gpu, false) => "KERNAID_GUI_GPU_RESULT",
+            }),
             Page::Hardware if !self.hardware.is_empty() => mark(&format!(
                 "KERNAID_GUI_HARDWARE_READY rows={}",
                 self.hardware.len()
@@ -866,6 +936,7 @@ pub(super) fn run() -> io::Result<ExitCode> {
         if last_keyboard.elapsed() > Duration::from_secs(10)
             && app.mouse.is_none()
             && !app.desk.busy()
+            && !app.testing()
         {
             return Err(io::ErrorKind::NotFound.into());
         }
@@ -886,9 +957,9 @@ pub(super) fn run() -> io::Result<ExitCode> {
                 report = true;
             }
             if report {
-                if matches!(app.page, Page::Review | Page::Power) {
+                if matches!(app.page, Page::Review | Page::Power | Page::Extended(_)) {
                     // A second click from the previous page must not be a
-                    // send, shutdown or restart confirmation.
+                    // send, shutdown, restart or the start of a stress test.
                     app.allow_click_after = Instant::now() + Duration::from_millis(450);
                 }
                 app.report(&canvas);

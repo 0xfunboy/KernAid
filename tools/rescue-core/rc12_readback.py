@@ -41,7 +41,7 @@ def views(reg):
             match = re.fullmatch(rb"127\.0\.0\.1:([1-9][0-9]{4})\x00{4}", value[16:])
             if (header in ((24, 40) if view == "winhttp" else (24,))
                     and (reserved, flags, count) == (0, 3, 15) and match
-                    and 20000 <= int(match[1]) <= 48000):
+                    and 20000 <= int(match[1]) <= 49151):
                 ports.append(match[1])
                 info.update(mode="lab-loopback", version=header, flags=3)
     if ports and (len(ports) != 2 or ports[0] != ports[1]):
@@ -309,7 +309,7 @@ def inspect(test):
     return json.dumps(network(files, directory), indent=2, sort_keys=True)
 
 
-if __name__ == "__main__":
+def main():
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     group = cli.add_mutually_exclusive_group(required=True)
     group.add_argument("--disk", choices=(DISK,))
@@ -327,3 +327,7 @@ if __name__ == "__main__":
         raise SystemExit(f"Offline readback failed (OS {getattr(error, 'winerror', None) or error.errno})")
     except (ValueError, KeyError, struct.error) as error:
         raise SystemExit(str(error) if type(error) is ValueError else "Input rejected")
+
+
+if __name__ == "__main__":
+    main()

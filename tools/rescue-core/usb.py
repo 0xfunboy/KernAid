@@ -49,7 +49,9 @@ WINDOWS = {
     "PROVA.txt": b"PROVA   TXT",
 }
 RESCUE_TOOLS = "Rescue6.bin"
-ALIASES = {**WINDOWS, PROFILE: b"GEMROU~1PRI", RESCUE_TOOLS: b"RESCUE6 BIN"}
+GPU_TOOLS = "Gpu17.bin"
+GPU_FIRST = 32768  # reserved extent after all fixed EFI files
+ALIASES = {GPU_TOOLS: b"GPU17   BIN", **WINDOWS, PROFILE: b"GEMROU~1PRI", RESCUE_TOOLS: b"RESCUE6 BIN"}
 # Public P19 package, both Authenticode signatures verified on Windows.
 P19_MANIFEST = "21f68f3130f5ed39a09b9c11e7726c3e26a318519e67d4571d33e19e509f58cd"
 
@@ -368,10 +370,13 @@ def fat16(files, efi, layout=LEGACY):
     entries = short_entry(LABEL, 8, 0, 0)
     first = 2
     for name, blob in files.items():
+        if name == GPU_TOOLS:
+            require(first <= EFI_OFFSET + 2 and name == next(reversed(files)), "invalid GPU extent order")
+            first = GPU_FIRST
         alias = ALIASES[name]
         for slot in long_entries(name, alias):
             entries.extend(slot)
-        entries.extend(short_entry(alias, 0x07 if name == RESCUE_TOOLS else 0x20, first, len(blob)))
+        entries.extend(short_entry(alias, 0x07 if name in (RESCUE_TOOLS, GPU_TOOLS) else 0x20, first, len(blob)))
         first = store(first, blob)
     entries.extend(layout.efi_entry())
     for path, number in EFI_DIRS.items():
@@ -422,11 +427,13 @@ def verify_fat16(volume, files, layout=LEGACY):
                 "invalid VFAT checksum")
         name, _, pad = b"".join(parts).decode("utf-16le").partition("\0")
         require(name in files and name not in seen and entry[:11] == ALIASES[name] and
-                entry[11] == (0x07 if name == RESCUE_TOOLS else 0x20) and
+                entry[11] == (0x07 if name in (RESCUE_TOOLS, GPU_TOOLS) else 0x20) and
                 not pad.strip("\uffff"), "unexpected or incorrect Windows filename")
         parts = []
         seen.add(name)
         cluster, length = struct.unpack_from("<HI", entry, 26)
+        if name == GPU_TOOLS:
+            require(cluster == GPU_FIRST, "GPU tools moved")
         require(length == len(files[name]), "file size changed")
         position = 0
         while position < length:

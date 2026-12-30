@@ -210,14 +210,16 @@ def remaster(template, initrd, lab=False):
     efi = "set timeout=4\nset default=0\nset color_highlight=black/cyan\n"
     for entry, title, extra in [
         ("start", "KernAid grafico" if not lab else "Laboratorio in RAM", "kernaid.gui" if not lab else ""),
+        *([("gpu", "Diagnostica GPU Intel / AMD", "kernaid.gui kernaid.gpu")]
+          if not lab and RELEASE == "0.1.0-rc.17" else []),
         ("nonet", "Emergenza - testo senza rete", "kernaid.nonet"),
         ("text", "Console testuale con rete", ""),
         ("safe", "Testo - video compatibile e attesa USB", "nomodeset kernaid.wait"),
         ("trace", "Avvio dettagliato", "ignore_loglevel"),
     ]:
         args = f"{params} {extra}".strip()
-        vga = " vga=0x318" if extra == "kernaid.gui" else ""
-        gfx = " set gfxpayload=keep\n" if extra == "kernaid.gui" else ""
+        vga = " vga=0x318" if extra.startswith("kernaid.gui") else ""
+        gfx = " set gfxpayload=keep\n" if extra.startswith("kernaid.gui") else ""
         bios += f"label {entry}\n menu label {title}\n kernel linux\n append initrd=initrd.gz {args}{vga}\n"
         efi += f"menuentry 'KernAid {edition} {RELEASE} | {title}' {{\n{gfx} linux /linux {args}\n initrd /initrd.gz\n}}\n"
     replace("/initrd.gz", initrd, b"\0")

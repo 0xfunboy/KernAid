@@ -54,7 +54,11 @@ case " $($bb cat /proc/cmdline) " in
             gui=$!
             (
                 i=0
-                while [ "$i" -lt 20 ]; do
+                limit=20
+                case " $($bb cat /proc/cmdline) " in
+                    *" kernaid.gpu "*) limit=150 ;;
+                esac
+                while [ "$i" -lt "$limit" ]; do
                     [ -f /run/gui.ready ] && exit 0
                     $bb sleep 1
                     i=$((i + 1))
