@@ -2,7 +2,7 @@
 //! prepare a plan or approve the exact one-shot operation returned for it.
 //! Neither chat messages nor report text are parsed as authorizations.
 use super::{Action, App, Page, Update, mark};
-use crate::offline::{Action as Operation, Report};
+use crate::offline::{Action as Operation, Link, Report};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
@@ -20,6 +20,10 @@ pub(super) enum Intent {
     Search,
     RestoreSearch,
     ServicesOnly,
+    Link(Link),
+    RestoreLink(Link),
+    InspectLink(Link),
+    NetworkOnly,
     Boot,
     RestoreBoot,
     Bcd,
@@ -27,6 +31,108 @@ pub(super) enum Intent {
 }
 
 impl Intent {
+    // Network symptoms concern installed Windows. Never infer the target
+    // from Rescue's own adapter, an update code or the assistant's reply.
+    fn link_request(words: &[&str], target: Link) -> Self {
+        let has = |word| words.contains(&word);
+        let undo = has("rollback")
+            || has("undo")
+            || has("annulla")
+                && words.iter().any(|w| {
+                    w.starts_with("ripar")
+                        || w.starts_with("modific")
+                        || w.starts_with("intervent")
+                        || w.starts_with("ripristin")
+                })
+            || has("ripristina") && (has("backup") || has("precedente") || has("originale"));
+        let forbidden = words.iter().any(|w| {
+            matches!(
+                *w,
+                "solo"
+                    | "soltanto"
+                    | "senza"
+                    | "mai"
+                    | "evita"
+                    | "no"
+                    | "nessuna"
+                    | "nessun"
+                    | "escluso"
+                    | "tranne"
+                    | "disabilita"
+                    | "disabilitare"
+                    | "disattiva"
+                    | "disattivare"
+                    | "spegni"
+                    | "arresta"
+                    | "ferma"
+                    | "lascia"
+                    | "mantieni"
+                    | "elimina"
+                    | "cancella"
+                    | "rimuovi"
+                    | "imposta"
+                    | "configura"
+                    | "aggiungi"
+                    | "installa"
+            )
+        });
+        let negated = words.iter().enumerate().any(|(i, w)| {
+            *w == "non"
+                && !matches!(
+                    words.get(i + 1).copied(),
+                    Some(
+                        "va" | "funziona"
+                            | "risponde"
+                            | "navigo"
+                            | "naviga"
+                            | "riesco"
+                            | "raggiunge"
+                    )
+                )
+                && !matches!(
+                    (words.get(i + 1).copied(), words.get(i + 2).copied()),
+                    (Some("si"), Some("collega" | "connette" | "attiva"))
+                )
+        });
+        if forbidden || negated || has("annulla") && !undo {
+            return Self::InspectLink(target);
+        }
+        if undo {
+            return Self::RestoreLink(target);
+        }
+        let repair = words.iter().any(|w| {
+            w.starts_with("ripar")
+                || w.starts_with("aggiust")
+                || matches!(
+                    *w,
+                    "sistema" | "risolvi" | "correggi" | "ripristina" | "sblocca" | "resetta"
+                )
+        });
+        let enable = target == Link::Ethernet
+            && words
+                .iter()
+                .any(|w| matches!(*w, "riattiva" | "riabilita" | "abilita" | "attiva"));
+        let fault = has("non")
+            || words.iter().any(|w| {
+                matches!(
+                    *w,
+                    "disabilitata"
+                        | "disabilitato"
+                        | "bloccata"
+                        | "bloccato"
+                        | "blocca"
+                        | "guasta"
+                        | "guasto"
+                        | "errore"
+                )
+            });
+        if repair || enable || fault {
+            Self::Link(target)
+        } else {
+            Self::InspectLink(target)
+        }
+    }
+
     fn request(text: &str) -> Option<Self> {
         let lower = text.to_lowercase();
         let words: Vec<_> = lower
@@ -193,6 +299,89 @@ impl Intent {
         {
             return None;
         }
+        let ethernet = has("ethernet")
+            || has("lan")
+            || words
+                .windows(2)
+                .any(|p| p == ["rete", "cablata"] || p == ["connessione", "cablata"]);
+        let proxy =
+            has("proxy") || has("winhttp") || words.windows(2).any(|p| p == ["win", "http"]);
+        let network = ethernet || has("rete") || has("internet") || has("connessione");
+        if network
+            && (proxy || update)
+            && !startup
+            && !service
+            && !has("hosts")
+            && ![
+                "wifi",
+                "wireless",
+                "wininet",
+                "chrome",
+                "browser",
+                "linux",
+                "driver",
+                "clamav",
+                "antivirus",
+            ]
+            .iter()
+            .any(|w| has(w))
+        {
+            return Some(Self::NetworkOnly);
+        }
+        if ethernet || proxy {
+            // A reference to Windows Update often names the effect of a
+            // WinHTTP fault. It must not choose hosts or Windows Search.
+            if ethernet && (proxy || update)
+                || has("hosts")
+                || startup
+                || spooler
+                || has("wsearch")
+                || has("indicizzazione")
+                || windows_search
+                || has("servizi")
+                || named && !has("winhttp")
+                || words.iter().any(|w| {
+                    matches!(
+                        *w,
+                        "wifi"
+                            | "wireless"
+                            | "wlan"
+                            | "bluetooth"
+                            | "browser"
+                            | "chrome"
+                            | "firefox"
+                            | "wininet"
+                            | "vpn"
+                            | "pac"
+                            | "driver"
+                            | "rescue"
+                            | "linux"
+                            | "clamav"
+                            | "antivirus"
+                            | "virus"
+                            | "oppure"
+                            | "entrambi"
+                    )
+                })
+                || words.windows(2).any(|p| p == ["wi", "fi"])
+            {
+                return None;
+            }
+            let target = if ethernet {
+                Link::Ethernet
+            } else {
+                Link::Proxy
+            };
+            if target == Link::Proxy
+                && !has("winhttp")
+                && !has("http")
+                && !windows
+                && !has("aggiornamenti")
+            {
+                return None;
+            }
+            return Some(Self::link_request(&words, target));
+        }
         if (startup || hosts || service)
             && (ambiguous_service
                 || startup && hosts
@@ -295,6 +484,10 @@ impl Intent {
             Self::Search => "Verifica ricerca",
             Self::RestoreSearch => "Backup ricerca",
             Self::ServicesOnly => "Esamina servizi",
+            Self::NetworkOnly => "Rete e Update",
+            Self::Link(Link::Ethernet) | Self::InspectLink(Link::Ethernet) => "Verifica Ethernet",
+            Self::Link(Link::Proxy) | Self::InspectLink(Link::Proxy) => "Verifica proxy",
+            Self::RestoreLink(_) => "Recupero rete",
             Self::Boot => "Controlla avvio",
             Self::Bcd => "Controlla BCD",
             Self::Restore | Self::RestoreBoot | Self::RestoreBcd => "Recupero",
@@ -310,6 +503,9 @@ impl Intent {
                 | Self::Service
                 | Self::Search
                 | Self::ServicesOnly
+                | Self::Link(_)
+                | Self::InspectLink(_)
+                | Self::NetworkOnly
                 | Self::Diagnose
         )
     }
@@ -329,21 +525,39 @@ impl Intent {
         matches!(self, Self::Search | Self::RestoreSearch)
     }
 
-    pub(super) fn service_permits(self, task: Task) -> bool {
+    pub(super) fn link(self) -> Option<Link> {
+        match self {
+            Self::Link(kind) | Self::RestoreLink(kind) | Self::InspectLink(kind) => Some(kind),
+            _ => None,
+        }
+    }
+
+    fn permits(self, task: Task) -> bool {
         match task {
             Task::Inspect => true,
+            Task::LinkPlan(kind) | Task::LinkApply(kind) => self == Self::Link(kind),
+            Task::LinkRecovery(kind) | Task::LinkUndo(kind) => {
+                self == Self::Link(kind) || self == Self::RestoreLink(kind)
+            }
             Task::ServicePlan | Task::ServiceRecovery | Task::ServiceApply | Task::ServiceUndo => {
                 matches!(self, Self::Service | Self::RestoreService)
             }
             Task::SearchPlan | Task::SearchRecovery | Task::SearchApply | Task::SearchUndo => {
                 self.search()
             }
-            _ => !self.service(),
+            _ => self != Self::NetworkOnly && !self.service() && self.link().is_none(),
         }
     }
 
     // P and U are contextual. Only the local request selects the tool family.
     pub(super) fn route(self, task: Task) -> Task {
+        if let Some(kind) = self.link() {
+            return match task {
+                Task::Plan => Task::LinkPlan(kind),
+                Task::Recovery => Task::LinkRecovery(kind),
+                _ => task,
+            };
+        }
         match task {
             Task::Plan if self.search() => Task::SearchPlan,
             Task::Recovery if self.search() => Task::SearchRecovery,
@@ -362,6 +576,12 @@ impl Intent {
             Self::Repair if report.hosts_repairable => Some(Task::Plan),
             Self::Service if report.service_repairable => Some(Task::ServicePlan),
             Self::Search if report.search_repairable => Some(Task::SearchPlan),
+            Self::Link(kind)
+                if report.link_repairable == Some(kind)
+                    && report.summary.as_deref() == Some(kind.status(true)) =>
+            {
+                Some(Task::LinkPlan(kind))
+            }
             _ => None,
         }
     }
@@ -385,6 +605,10 @@ pub(super) enum Task {
     SearchRecovery,
     SearchApply,
     SearchUndo,
+    LinkPlan(Link),
+    LinkRecovery(Link),
+    LinkApply(Link),
+    LinkUndo(Link),
     BootPlan,
     BootRecovery,
     BootApply,
@@ -410,6 +634,14 @@ impl Task {
             Self::SearchRecovery => "search-recovery",
             Self::SearchApply => "search-apply",
             Self::SearchUndo => "search-undo",
+            Self::LinkPlan(Link::Ethernet) => "ethernet-plan",
+            Self::LinkRecovery(Link::Ethernet) => "ethernet-recovery",
+            Self::LinkApply(Link::Ethernet) => "ethernet-apply",
+            Self::LinkUndo(Link::Ethernet) => "ethernet-undo",
+            Self::LinkPlan(Link::Proxy) => "proxy-plan",
+            Self::LinkRecovery(Link::Proxy) => "proxy-recovery",
+            Self::LinkApply(Link::Proxy) => "proxy-apply",
+            Self::LinkUndo(Link::Proxy) => "proxy-undo",
             Self::BootPlan => "boot-plan",
             Self::BootRecovery => "boot-recovery",
             Self::BootApply => "boot-apply",
@@ -434,6 +666,14 @@ impl Task {
             Self::SearchRecovery => "Backup di Windows Search",
             Self::SearchApply => "Configurazione di Windows Search",
             Self::SearchUndo => "Ripristino di Windows Search",
+            Self::LinkPlan(Link::Ethernet) => "Piano per la scheda Ethernet",
+            Self::LinkRecovery(Link::Ethernet) => "Backup della scheda Ethernet",
+            Self::LinkApply(Link::Ethernet) => "Configurazione Ethernet",
+            Self::LinkUndo(Link::Ethernet) => "Ripristino Ethernet",
+            Self::LinkPlan(Link::Proxy) => "Piano per il proxy WinHTTP",
+            Self::LinkRecovery(Link::Proxy) => "Backup del proxy WinHTTP",
+            Self::LinkApply(Link::Proxy) => "Configurazione WinHTTP",
+            Self::LinkUndo(Link::Proxy) => "Ripristino WinHTTP",
             Self::BootPlan => "Piano di avvio",
             Self::BootRecovery => "Backup di avvio",
             Self::BootApply => "Riparazione di avvio",
@@ -464,6 +704,8 @@ impl Task {
                 | Self::ServiceUndo
                 | Self::SearchApply
                 | Self::SearchUndo
+                | Self::LinkApply(_)
+                | Self::LinkUndo(_)
         )
     }
     pub(super) fn for_efi(self) -> bool {
@@ -502,7 +744,7 @@ impl Followup {
     // This only selects the scope of the opinion. Editing a question must
     // never create or recover a shortcut to a plan.
     pub(super) fn focus(&self, draft: &str) -> &'static str {
-        if !self.inspection || self.bcd || self.intent.service() {
+        if !self.inspection || self.bcd || self.intent.service() || self.intent.link().is_some() {
             return "";
         }
         if matches!(self.intent, Intent::Bcd | Intent::RestoreBcd) {
@@ -563,7 +805,7 @@ pub(super) struct Desk {
 impl Desk {
     pub(super) fn permits(&self, task: Task) -> bool {
         (!self.efi || task.for_efi())
-            && self.intent.service_permits(task)
+            && self.intent.permits(task)
             && (!self.service_pending
                 || matches!(
                     task,
@@ -572,6 +814,8 @@ impl Desk {
                         | Task::SearchRecovery
                         | Task::ServiceUndo
                         | Task::SearchUndo
+                        | Task::LinkRecovery(_)
+                        | Task::LinkUndo(_)
                 ))
     }
 
@@ -673,6 +917,8 @@ impl App {
             (true, Intent::Repair) => "Verifica Windows Update. Il controllo di hosts indica un blocco? Come verifico dopo il riavvio?",
             (_, Intent::Service | Intent::RestoreService) => "Cosa indica la modalità di avvio dello Spooler di stampa? Quali rischi ci sono e come verifico la stampa in Windows?",
             (_, Intent::Search | Intent::RestoreSearch) => "Cosa indica la modalità di avvio di Windows Search? Quali rischi ci sono e come verifico la ricerca in Windows?",
+            (_, _) if intent.link() == Some(Link::Ethernet) => "Cosa indica la configurazione della scheda Ethernet di Windows? Quali rischi ci sono e come verifico il collegamento al riavvio?",
+            (_, _) if intent.link() == Some(Link::Proxy) => "Cosa indica il proxy WinHTTP per Windows Update? Quali rischi ci sono e come verifico la ricerca degli aggiornamenti senza installarli?",
             _ => "Quali rischi indicano queste misure offline? Qual è la prossima verifica?",
         }.into();
         mark("KERNAID_OFFLINE_ADVICE");
@@ -686,7 +932,13 @@ impl App {
             && (requested != link.next
                 || !matches!(
                     requested,
-                    Some(Task::Plan | Task::BootPlan | Task::ServicePlan | Task::SearchPlan)
+                    Some(
+                        Task::Plan
+                            | Task::BootPlan
+                            | Task::ServicePlan
+                            | Task::SearchPlan
+                            | Task::LinkPlan(_)
+                    )
                 ))
         {
             return;
@@ -749,6 +1001,10 @@ impl App {
                     | Intent::Search
                     | Intent::RestoreSearch
                     | Intent::ServicesOnly
+                    | Intent::Link(_)
+                    | Intent::RestoreLink(_)
+                    | Intent::InspectLink(_)
+                    | Intent::NetworkOnly
             )
         {
             self.warn("Per questa operazione scegli un volume Windows NTFS.");
@@ -792,7 +1048,10 @@ impl App {
             return;
         }
         let op = match task {
-            Task::Inspect => Operation::Inspect,
+            Task::Inspect if self.desk.intent == Intent::NetworkOnly => Operation::NetworkInspect,
+            Task::Inspect => self.desk.intent.link().map_or(Operation::Inspect, |kind| {
+                Operation::LinkInspect(kind, matches!(self.desk.intent, Intent::InspectLink(_)))
+            }),
             Task::Quick => Operation::Quick,
             Task::Full => Operation::Full,
             Task::Update => Operation::Update,
@@ -802,6 +1061,8 @@ impl App {
             Task::ServiceRecovery => Operation::ServiceRecovery,
             Task::SearchPlan => Operation::SearchPlan,
             Task::SearchRecovery => Operation::SearchRecovery,
+            Task::LinkPlan(kind) => Operation::LinkPlan(kind),
+            Task::LinkRecovery(kind) => Operation::LinkRecovery(kind),
             Task::BootPlan => Operation::BootPlan,
             Task::BootRecovery => Operation::BootRecovery,
             Task::Apply
@@ -811,7 +1072,9 @@ impl App {
             | Task::ServiceApply
             | Task::ServiceUndo
             | Task::SearchApply
-            | Task::SearchUndo => return,
+            | Task::SearchUndo
+            | Task::LinkApply(_)
+            | Task::LinkUndo(_) => return,
         };
         self.launch_offline(task, op);
     }
@@ -901,8 +1164,10 @@ impl App {
         // Keep the recovery warning through cancellation and failed rechecks.
         if report.service_pending {
             self.desk.service_pending = true;
-        } else if matches!(task, Task::Inspect | Task::ServiceUndo | Task::SearchUndo)
-            && report.summary.is_some()
+        } else if matches!(
+            task,
+            Task::Inspect | Task::ServiceUndo | Task::SearchUndo | Task::LinkUndo(_)
+        ) && report.summary.is_some()
         {
             self.desk.service_pending = false;
         }
@@ -937,7 +1202,10 @@ impl App {
         if self.desk.service_pending {
             self.desk.summary = None;
             mark("KERNAID_SERVICE_RECOVERY_REQUIRED");
-            if !matches!(task, Task::ServiceRecovery | Task::SearchRecovery) {
+            if !matches!(
+                task,
+                Task::ServiceRecovery | Task::SearchRecovery | Task::LinkRecovery(_)
+            ) {
                 return;
             }
         }
@@ -945,6 +1213,12 @@ impl App {
         // hosts also use P/U. Never show these as part of the service workflow.
         let summary = if self.desk.service_pending {
             None
+        } else if let Some(kind) = self.desk.intent.link() {
+            // Keep the entire engine report local. Only the exact observation
+            // for the human-selected component may enter a consultation.
+            summary.filter(|line| {
+                Link::observation(line).is_some_and(|(observed, _)| observed == kind)
+            })
         } else if task == Task::Inspect && self.desk.intent == Intent::ServicesOnly {
             if let Some(text) = summary {
                 self.desk.lines = vec![
@@ -997,6 +1271,8 @@ impl App {
             (Task::ServiceRecovery, None, Some(token)) => (Task::ServiceUndo, token),
             (Task::SearchPlan, Some(token), None) => (Task::SearchApply, token),
             (Task::SearchRecovery, None, Some(token)) => (Task::SearchUndo, token),
+            (Task::LinkPlan(kind), Some(token), None) => (Task::LinkApply(kind), token),
+            (Task::LinkRecovery(kind), None, Some(token)) => (Task::LinkUndo(kind), token),
             (Task::BootPlan, Some(token), None) => (Task::BootApply, token),
             (Task::BootRecovery, None, Some(token)) => (Task::BootUndo, token),
             _ => return,
@@ -1034,6 +1310,8 @@ impl App {
             Task::ServiceUndo => Operation::ServiceUndo(plan.token),
             Task::SearchApply => Operation::SearchApply(plan.token),
             Task::SearchUndo => Operation::SearchUndo(plan.token),
+            Task::LinkApply(kind) => Operation::LinkApply(kind, plan.token),
+            Task::LinkUndo(kind) => Operation::LinkUndo(kind, plan.token),
             Task::BootApply => Operation::BootApply(plan.token),
             Task::BootUndo => Operation::BootUndo(plan.token),
             _ => return,
@@ -1095,6 +1373,50 @@ mod tests {
             ("Controlla se ci sono virus", Intent::Antivirus),
             ("Ripara Windows", Intent::Diagnose),
             ("Ripara Windows Update", Intent::Repair),
+            (
+                "ripara scheda ethernet di windows",
+                Intent::Link(Link::Ethernet),
+            ),
+            (
+                "Non va la connessione cablata di Windows",
+                Intent::Link(Link::Ethernet),
+            ),
+            ("Riattiva l’adattatore LAN", Intent::Link(Link::Ethernet)),
+            ("Ethernet non si connette", Intent::Link(Link::Ethernet)),
+            (
+                "Ripara proxy WinHTTP di Windows Update",
+                Intent::Link(Link::Proxy),
+            ),
+            (
+                "Sistema il proxy di Windows Update",
+                Intent::Link(Link::Proxy),
+            ),
+            (
+                "WinHTTP blocca la ricerca degli aggiornamenti",
+                Intent::Link(Link::Proxy),
+            ),
+            (
+                "annulla riparazione scheda ethernet",
+                Intent::RestoreLink(Link::Ethernet),
+            ),
+            (
+                "annulla riparazione proxy winhttp",
+                Intent::RestoreLink(Link::Proxy),
+            ),
+            (
+                "Ripristina il backup del proxy di Windows",
+                Intent::RestoreLink(Link::Proxy),
+            ),
+            ("Non riparare Ethernet", Intent::InspectLink(Link::Ethernet)),
+            (
+                "Non cambiare il proxy di Windows Update",
+                Intent::InspectLink(Link::Proxy),
+            ),
+            (
+                "Disabilita la scheda Ethernet",
+                Intent::InspectLink(Link::Ethernet),
+            ),
+            ("Verifica solo WinHTTP", Intent::InspectLink(Link::Proxy)),
             ("ripara servizio di stampa", Intent::Service),
             ("Spooler disabilitato", Intent::Service),
             ("Lo Spooler si arresta", Intent::Service),
@@ -1212,6 +1534,58 @@ mod tests {
         ui.open(Page::Assistant);
         ui.draft = "prima salva i pdf poi verifica rete e audio".into();
         assert!(ui.event(Event::Enter) == Some(Action::Preview));
+    }
+
+    #[test]
+    fn combined_network_read_never_offers_a_write() {
+        for phrase in [
+            "Ripara Ethernet e proxy WinHTTP",
+            "Non va la rete e Windows Update",
+            "Internet e Windows Update non vanno",
+        ] {
+            let intent = Intent::request(phrase).expect("Network overview");
+            assert!(intent == Intent::NetworkOnly);
+            assert!(intent.permits(Task::Inspect));
+            for task in [
+                Task::Plan,
+                Task::Recovery,
+                Task::ServicePlan,
+                Task::BootPlan,
+                Task::LinkPlan(Link::Proxy),
+                Task::LinkRecovery(Link::Ethernet),
+                Task::LinkApply(Link::Ethernet),
+                Task::LinkUndo(Link::Proxy),
+            ] {
+                assert!(!intent.permits(intent.route(task)));
+            }
+            assert!(
+                intent
+                    .next(&Report {
+                        link_repairable: Some(Link::Ethernet),
+                        summary: Some(Link::Ethernet.status(true).into()),
+                        hosts_repairable: true,
+                        ..Report::default()
+                    })
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn link_intents_reject_mixed_and_unrelated_targets_without_opening_hosts() {
+        for text in [
+            "Ripara il proxy di Chrome",
+            "Ripara il proxy",
+            "Configura il proxy WinINET di Windows Update",
+            "Ripara hosts e WinHTTP",
+            "Ripara i driver Ethernet",
+            "Ripara Ethernet e Wi-Fi",
+            "Prima salva i dati poi ripara Ethernet",
+            "Ripara lo Spooler e il proxy WinHTTP",
+            "Ripara la LAN di Linux",
+        ] {
+            assert!(Intent::request(text).is_none(), "{text}");
+        }
     }
 
     #[test]
@@ -1348,6 +1722,9 @@ mod tests {
                 hosts_repairable: hosts,
                 service_repairable: service.is_some_and(|(ready, _)| ready || intent.search()),
                 search_repairable: service.is_some_and(|(ready, _)| ready || !intent.search()),
+                link_repairable: intent
+                    .link()
+                    .filter(|_| service.is_some_and(|(ready, _)| ready)),
                 ..Report::default()
             },
         );
@@ -1356,6 +1733,150 @@ mod tests {
         assert!(ui.page == Page::Assistant && ui.followup.is_some());
         assert!(ui.desk.index.is_none() && ui.desk.pending.is_none() && ui.work.is_none());
         ui
+    }
+
+    #[test]
+    fn link_chat_reopens_only_the_matching_plan_with_typed_evidence() {
+        for (kind, other) in [(Link::Ethernet, Link::Proxy), (Link::Proxy, Link::Ethernet)] {
+            for (ready, fault) in [(true, true), (false, true), (false, false)] {
+                let mut ui = consultation_with_service(
+                    Intent::Link(kind),
+                    true,
+                    true,
+                    None,
+                    Some((ready, kind.status(fault))),
+                );
+                assert!(
+                    ui.draft.contains(kind.label())
+                        && crate::assistant::validate_symptom(&ui.draft).is_ok()
+                );
+                assert_eq!(ui.offline_context.as_deref(), Some(kind.status(fault)));
+                assert_eq!(
+                    ui.followup
+                        .as_ref()
+                        .expect("local follow-up")
+                        .focus(&ui.draft),
+                    ""
+                );
+                ui.reply = Some(crate::assistant::Advice {
+                    body: "Conferma la riparazione di hosts con S".into(),
+                    network: false,
+                    remote: true,
+                });
+                ui.open(Page::Reply);
+                assert!(
+                    ui.event(Event::Key('p'))
+                        == ready.then_some(Action::StartOffline(Task::LinkPlan(kind)))
+                );
+                for key in ['u', 't', 's'] {
+                    assert!(ui.event(Event::Key(key)).is_none());
+                }
+                for task in [Task::LinkPlan(other), Task::Plan, Task::LinkApply(kind)] {
+                    ui.act(Action::StartOffline(task));
+                    assert!(ui.page == Page::Reply && ui.work.is_none());
+                }
+                ui.act(Action::ReturnOffline);
+                assert!(ui.desk.index == Some(0) && ui.desk.intent == Intent::Link(kind));
+                assert!(
+                    ui.event(Event::Key('p')) == Some(Action::StartOffline(Task::LinkPlan(kind)))
+                );
+                assert!(
+                    ui.event(Event::Key('u'))
+                        == Some(Action::StartOffline(Task::LinkRecovery(kind)))
+                );
+            }
+            for (claim, status) in [
+                (kind, other.status(true)),
+                (other, kind.status(true)),
+                (kind, kind.status(false)),
+            ] {
+                let mut ui = selected();
+                ui.desk.intent = Intent::Link(kind);
+                ui.desk.task = Some(Task::Inspect);
+                ui.offline_result(
+                    Task::Inspect,
+                    Report {
+                        summary: Some(status.into()),
+                        link_repairable: Some(claim),
+                        hosts_repairable: true,
+                        ..Report::default()
+                    },
+                );
+                assert!(ui.desk.next.is_none() && ui.desk.pending.is_none());
+                if status == other.status(true) {
+                    assert!(ui.desk.summary.is_none())
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn link_plan_is_scoped_to_its_target_and_preserves_every_local_line() {
+        for (kind, other) in [(Link::Ethernet, Link::Proxy), (Link::Proxy, Link::Ethernet)] {
+            let mut ui = selected();
+            assert!(!ui.desk.permits(Task::LinkPlan(kind)));
+            ui.desk.intent = Intent::InspectLink(kind);
+            assert!(ui.desk.permits(Task::Inspect));
+            for key in ['p', 'u', 's', 't', 'b'] {
+                assert!(ui.event(Event::Key(key)).is_none());
+            }
+            for (intent, task, mutation, undo) in [
+                (
+                    Intent::Link(kind),
+                    Task::LinkPlan(kind),
+                    Task::LinkApply(kind),
+                    false,
+                ),
+                (
+                    Intent::RestoreLink(kind),
+                    Task::LinkRecovery(kind),
+                    Task::LinkUndo(kind),
+                    true,
+                ),
+            ] {
+                ui.desk.intent = intent;
+                ui.desk.efi = true;
+                assert!(!ui.desk.permits(task) && !ui.desk.permits(mutation));
+                ui.desk.efi = false;
+                assert!(!task.writes() && mutation.writes());
+                for other_task in [
+                    Task::Plan,
+                    Task::Recovery,
+                    Task::LinkPlan(other),
+                    Task::LinkRecovery(other),
+                    Task::LinkApply(other),
+                    Task::LinkUndo(other),
+                    Task::BootPlan,
+                    Task::ServicePlan,
+                    Task::SearchPlan,
+                ] {
+                    assert!(!ui.desk.permits(other_task));
+                }
+                assert_eq!(intent.inspect_on_select(), !undo);
+                if undo {
+                    assert!(!ui.desk.permits(Task::LinkApply(kind)));
+                }
+                let lines = vec![
+                    kind.status(!undo).to_owned(),
+                    kind.risk().to_owned(),
+                    kind.verify().to_owned(),
+                ];
+                ui.desk.task = Some(task);
+                ui.offline_result(
+                    task,
+                    Report {
+                        lines: lines.clone(),
+                        apply: (!undo).then(|| "plan".into()),
+                        undo: undo.then(|| "backup".into()),
+                        ..Report::default()
+                    },
+                );
+                assert!(ui.page == Page::Confirm && ui.desk.proposed() == Some(mutation));
+                assert_eq!(ui.desk.lines, lines);
+                ui.act(Action::CancelOffline);
+                assert!(ui.desk.pending.is_none() && ui.work.is_none());
+            }
+        }
     }
 
     #[test]
@@ -1543,6 +2064,10 @@ mod tests {
             Task::Undo,
             Task::SearchApply,
             Task::SearchUndo,
+            Task::LinkApply(Link::Ethernet),
+            Task::LinkUndo(Link::Ethernet),
+            Task::LinkApply(Link::Proxy),
+            Task::LinkUndo(Link::Proxy),
             Task::ServiceApply,
             Task::ServiceUndo,
             Task::BootApply,
@@ -1838,6 +2363,10 @@ mod tests {
             Task::ServiceUndo,
             Task::SearchApply,
             Task::SearchUndo,
+            Task::LinkApply(Link::Ethernet),
+            Task::LinkUndo(Link::Ethernet),
+            Task::LinkApply(Link::Proxy),
+            Task::LinkUndo(Link::Proxy),
         ] {
             let (send, recv) = mpsc::channel();
             ui.desk.running = true;

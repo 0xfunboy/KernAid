@@ -3,11 +3,12 @@
 //! local approval. A digest here is a change detector, never authorization.
 //!
 //! Never replace the NTFS file, reset its ACLs or truncate an alternate stream.
-//! Each comment or service edit changes ONE byte of the unnamed data stream. A power cut can
+//! Each edit touches at most one sector of the unnamed data stream. A power cut can
 //! leave a prefix of those edits. Only the exact before image and such prefixes
 //! are eligible for recovery, and only while a matching intent is pending.
 //! Modification time and NTFS archive status can change. Backups on this same
 //! volume are for undo, not protection from disk failure or adversarial media.
+use super::Link;
 use rustix::fs::{self as fs, AtFlags, CWD, FileType, Mode, OFlags};
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -54,6 +55,7 @@ fn hash(bytes: &[u8]) -> String {
 
 #[derive(Debug)]
 struct Edit {
+    bytes: Vec<u8>,
     offset: usize,
     line: usize,
 }
@@ -124,6 +126,7 @@ fn edits(data: &[u8]) -> Result<Vec<Edit>> {
         // A leading space can carry the comment marker. With no indentation
         // replace the first address byte; the verified backup retains it.
         changes.push(Edit {
+            bytes: vec![b'#'],
             offset,
             line: index + 1,
         });
@@ -218,7 +221,14 @@ pub(super) enum Kind {
     Hosts,
     Spooler,
     Search,
+    Link(Link),
 }
+const REGISTRY: [Kind; 4] = [
+    Kind::Spooler,
+    Kind::Search,
+    Kind::Link(Link::Ethernet),
+    Kind::Link(Link::Proxy),
+];
 
 impl Kind {
     fn dir(self) -> &'static str {
@@ -226,11 +236,15 @@ impl Kind {
             Self::Hosts => DIR,
             Self::Spooler => "KernAid-SVC-v1",
             Self::Search => "KernAid-SEARCH-v1",
+            Self::Link(Link::Ethernet) => "KernAid-ETH-v1",
+            Self::Link(Link::Proxy) => "KernAid-PROXY-v1",
         }
     }
     fn backup(self) -> &'static str {
         if self == Self::Hosts {
             BACKUP
+        } else if self == Self::Link(Link::Proxy) {
+            "SOFTWARE.before"
         } else {
             "SYSTEM.before"
         }
@@ -238,21 +252,24 @@ impl Kind {
     fn file(self) -> &'static str {
         if self == Self::Hosts {
             "hosts"
+        } else if self == Self::Link(Link::Proxy) {
+            "SOFTWARE"
         } else {
             "SYSTEM"
         }
     }
     fn limit(self) -> usize {
-        if self == Self::Hosts { LIMIT } else { 32 << 20 }
-    }
-    fn byte(self) -> u8 {
-        if self == Self::Hosts { b'#' } else { 2 }
+        match self {
+            Self::Hosts => LIMIT,
+            Self::Link(Link::Proxy) => 128 << 20,
+            _ => 32 << 20,
+        }
     }
     fn service(self) -> Result<&'static str> {
         match self {
             Self::Spooler => Ok("Spooler"),
             Self::Search => Ok("WSearch"),
-            Self::Hosts => Err(STALE.into()),
+            Self::Hosts | Self::Link(_) => Err(STALE.into()),
         }
     }
     pub(super) fn status(self, disabled: bool) -> &'static str {
@@ -262,10 +279,13 @@ impl Kind {
             (Self::Search, true) => "Windows Search · Avvio disabilitato.",
             (Self::Search, false) => "Windows Search · Avvio automatico.",
             (Self::Hosts, _) => "",
+            (Self::Link(link), _) => link.status(disabled),
         }
     }
     pub(super) fn test(self) -> &'static str {
-        if self == Self::Search {
+        if let Self::Link(link) = self {
+            link.verify()
+        } else if self == Self::Search {
             "Avvia Windows e verifica l’indicizzazione e la ricerca di un file."
         } else {
             "Avvia Windows e prova a stampare una pagina di test."
@@ -313,7 +333,7 @@ fn journal_phase(config: &File, kind: Kind) -> Result<Option<u8>> {
 pub(super) fn pending_service(root: &Path) -> Result<Option<Kind>> {
     let config = directory(&directory(&windows_dir(root)?, "System32")?, "config")?;
     let mut pending = None;
-    for kind in [Kind::Spooler, Kind::Search] {
+    for kind in REGISTRY {
         if matches!(journal_phase(&config, kind)?, Some(b'A' | b'U')) {
             require(pending.is_none(), STALE)?;
             pending = Some(kind);
@@ -327,6 +347,14 @@ pub(super) fn pending_service(root: &Path) -> Result<Option<Kind>> {
 fn service_binary(root: &Path, kind: Kind) -> Result<()> {
     let (name, pin) = match kind {
         Kind::Hosts => return Ok(()),
+        Kind::Link(Link::Ethernet) => (
+            "netvsc.sys",
+            "20c1bd29ba4746aad1fbdae543be39d94acda67c7c5e6e77f7db910c5c33b557",
+        ),
+        Kind::Link(Link::Proxy) => (
+            "winhttp.dll",
+            "d15f756221196eea7d2d8099bdb68f9500d8f2ad45ab7a0fb68bea100c44e7f8",
+        ),
         Kind::Spooler => (
             "spoolsv.exe",
             "e570cdefbb4a75bcbe9a5c4389f5c17c57c3a18016c0107f701ae000b720a4d1",
@@ -337,6 +365,11 @@ fn service_binary(root: &Path, kind: Kind) -> Result<()> {
         ),
     };
     let sys = directory(&windows_dir(root)?, "System32")?;
+    let sys = if kind == Kind::Link(Link::Ethernet) {
+        directory(&sys, "drivers")?
+    } else {
+        sys
+    };
     // Component Store links are normal for these binaries. This read-only
     // path pins the exact name, inode, device and bytes. Never use it to
     // open a writer, a SYSTEM file, a log, or a backup.
@@ -389,27 +422,29 @@ impl Target {
                 )?;
             }
             etc = directory(&directory(&etc, "System32")?, "config")?;
-            let peer = if kind == Kind::Spooler {
-                Kind::Search
-            } else {
-                Kind::Spooler
-            };
-            require(
-                !matches!(journal_phase(&etc, peer)?, Some(b'A' | b'U')),
-                "Un altro servizio ha un intervento interrotto. Ripristinalo per primo.",
-            )?;
-            if exists(&etc, "SYSTEM.LOG")? {
+            for peer in REGISTRY.into_iter().filter(|k| *k != kind) {
                 require(
-                    info(&regular(&etc, "SYSTEM.LOG", OFlags::RDONLY)?)?.len() == 0,
+                    !matches!(journal_phase(&etc, peer)?, Some(b'A' | b'U')),
+                    "Intervento interrotto sul registro. Ripristinalo per primo.",
+                )?;
+            }
+            let [legacy, one, two] = if kind == Kind::Link(Link::Proxy) {
+                ["SOFTWARE.LOG", "SOFTWARE.LOG1", "SOFTWARE.LOG2"]
+            } else {
+                ["SYSTEM.LOG", "SYSTEM.LOG1", "SYSTEM.LOG2"]
+            };
+            if exists(&etc, legacy)? {
+                require(
+                    info(&regular(&etc, legacy, OFlags::RDONLY)?)?.len() == 0,
                     "Registro legacy presente. Usa il ripristino di Windows.",
                 )?;
             }
-            for (slot, name) in logs.iter_mut().zip(["SYSTEM.LOG1", "SYSTEM.LOG2"]) {
+            for (slot, name) in logs.iter_mut().zip([one, two]) {
                 if exists(&etc, name)? {
                     *slot = data(&etc, name, 32 << 20)?;
                     require(
                         slot.is_empty() || (slot.len() >= 512 && slot.starts_with(b"regf")),
-                        "Formato del log SYSTEM non riconosciuto.",
+                        "Formato del log di registro non riconosciuto.",
                     )?;
                 }
             }
@@ -539,6 +574,75 @@ fn phase(history: &[u8]) -> Result<u8> {
     Ok(prev)
 }
 
+// An edit is contained in one logical sector. Only a parser-verified, fixed
+// projection can generate these bytes. A torn sector that matches neither
+// endpoint fails the full-prefix comparison and is never overwritten.
+fn link_edits(link: Link, original: &[u8]) -> Result<Vec<Edit>> {
+    use super::service_hive::{apply_projection, inspect_adapter, inspect_proxy};
+    const UNKNOWN: &str = "Profilo non riconosciuto o gestito. Nessuna modifica disponibile.";
+    if link == Link::Ethernet {
+        let (offset, flags) = inspect_adapter(original).ok_or(UNKNOWN)?;
+        if flags == 0 {
+            return Ok(vec![]);
+        }
+        require(
+            flags == 1 && original.get(offset..offset + 4) == Some(&1u32.to_le_bytes()[..]),
+            STALE,
+        )?;
+        let mut after = original.to_vec();
+        after[offset] = 0;
+        require(inspect_adapter(&after) == Some((offset, 0)), STALE)?;
+        return Ok(vec![Edit {
+            offset,
+            line: 0,
+            bytes: vec![0],
+        }]);
+    }
+    let (offset, flags) = inspect_proxy(original).ok_or(UNKNOWN)?;
+    if flags == 1 {
+        return Ok(vec![]);
+    }
+    let mut after = original.to_vec();
+    require(
+        flags == 3
+            && apply_projection(&mut after) == Some(offset)
+            && inspect_proxy(&after) == Some((offset, 1)),
+        STALE,
+    )?;
+    sector_edits(original, &after)
+}
+
+fn sector_edits(original: &[u8], after: &[u8]) -> Result<Vec<Edit>> {
+    require(original.len() == after.len(), STALE)?;
+    let mut changes = Vec::new();
+    let mut n = 0;
+    for (i, (a, b)) in original.chunks(512).zip(after.chunks(512)).enumerate() {
+        if a == b {
+            continue;
+        }
+        let mut diff = a
+            .iter()
+            .zip(b)
+            .enumerate()
+            .filter_map(|(idx, (x, y))| (x != y).then_some(idx));
+        let start = diff.next().ok_or(STALE)?;
+        let mut last = start;
+        n += 1;
+        for idx in diff {
+            last = idx;
+            n += 1;
+        }
+        require(n <= 40 && changes.len() < 6, STALE)?;
+        changes.push(Edit {
+            offset: i * 512 + start,
+            line: 0,
+            bytes: b[start..=last].to_vec(),
+        });
+    }
+    require(!changes.is_empty(), STALE)?;
+    Ok(changes)
+}
+
 impl State {
     fn load(t: &Target) -> Result<Self> {
         let kind = t.kind;
@@ -563,6 +667,12 @@ impl State {
         };
         let changes = if kind == Kind::Hosts {
             edits(&original)?
+        } else if let Kind::Link(link) = kind {
+            require(
+                super::service_hive::network_logs_clean(&original, &t.logs[0], &t.logs[1]),
+                "Registro o log incompleti. Usa il ripristino di Windows.",
+            )?;
+            link_edits(link, &original)?
         } else {
             t.check_hive_logs(&original)?;
             let (offset, start) = super::service_hive::inspect(&original, kind.service()?)
@@ -572,7 +682,11 @@ impl State {
                 STALE,
             )?;
             match start {
-                4 => vec![Edit { offset, line: 0 }],
+                4 => vec![Edit {
+                    offset,
+                    line: 0,
+                    bytes: vec![2],
+                }],
                 2 => Vec::new(),
                 _ => return Err(STALE.into()),
             }
@@ -580,8 +694,12 @@ impl State {
         let mut after = original.clone();
         let mut count = 0;
         for edit in &changes {
-            after[edit.offset] = kind.byte();
-            if now.get(edit.offset) == Some(&kind.byte()) {
+            let range = edit.offset..edit.offset + edit.bytes.len();
+            after
+                .get_mut(range.clone())
+                .ok_or(STALE)?
+                .copy_from_slice(&edit.bytes);
+            if now.get(range) == Some(edit.bytes.as_slice()) {
                 count += 1;
             }
         }
@@ -593,6 +711,21 @@ impl State {
                 hash(&original),
                 hash(&after),
                 changes.len(),
+            )
+        } else if let Kind::Link(link) = kind {
+            format!(
+                "KernAid.windows.link.v1\nfile={}\nbytes={}\nbefore={}\nafter={}\noperation={}\nedits={}\nlog1={}\nlog2={}\n",
+                t.id,
+                original.len(),
+                hash(&original),
+                hash(&after),
+                match link {
+                    Link::Ethernet => "ethernet",
+                    Link::Proxy => "proxy",
+                },
+                changes.len(),
+                hash(&t.logs[0]),
+                hash(&t.logs[1])
             )
         } else {
             t.service_seal(
@@ -617,7 +750,7 @@ impl State {
             ready,
         };
         require(now == state.at(count), STALE)?;
-        if kind != Kind::Hosts && count == 1 {
+        if matches!(kind, Kind::Spooler | Kind::Search) && count == 1 {
             require(
                 super::service_hive::inspect(&now, kind.service()?)
                     == Some((state.changes[0].offset, 2)),
@@ -635,7 +768,7 @@ impl State {
     fn at(&self, count: usize) -> Vec<u8> {
         let mut bytes = self.original.clone();
         for edit in self.changes.iter().take(count) {
-            bytes[edit.offset] = self.kind.byte();
+            bytes[edit.offset..edit.offset + edit.bytes.len()].copy_from_slice(&edit.bytes);
         }
         bytes
     }
@@ -678,6 +811,38 @@ impl State {
                 return Ok(plan);
             }
             plan.apply = Some(hash(format!("apply:{nonce}").as_bytes()));
+        }
+        if let Kind::Link(link) = self.kind {
+            let interrupted = matches!(last, b'A' | b'U');
+            plan.lines = vec![
+                if interrupted {
+                    "Intervento interrotto. Ripristina la configurazione iniziale."
+                } else {
+                    link.status(self.count == 0)
+                }
+                .into(),
+                match (link, undo) {
+                    (Link::Ethernet, false) => {
+                        "SYSTEM · Riabilita la sola scheda Ethernet virtuale (ConfigFlags 1 → 0)."
+                    }
+                    (Link::Ethernet, true) => {
+                        "SYSTEM · Ripristina la scheda Ethernet disabilitata."
+                    }
+                    (Link::Proxy, false) => "SOFTWARE · Ripristina WinHTTP diretto a 32 e 64 bit.",
+                    (Link::Proxy, true) => "SOFTWARE · Ripristina il proxy locale a 32 e 64 bit.",
+                }
+                .into(),
+                link.risk().into(),
+                "Solo copia di laboratorio, Windows spento e registro integro.".into(),
+                format!(
+                    "Backup locale in System32/config/{}/{}.",
+                    self.kind.dir(),
+                    self.kind.backup()
+                ),
+                "Rilettura integrale. Per annullare usa U prima di avviare Windows.".into(),
+                link.verify().into(),
+            ];
+            return Ok(plan);
         }
         if self.kind != Kind::Hosts {
             plan.lines = vec![
@@ -741,13 +906,29 @@ impl State {
     }
 }
 
+// Read-only fallback for unqualified hardware. The flexible reader is never
+// consulted by State::load, an approval, recovery or a write.
+pub(super) fn overview(root: &Path, identity: &str, link: Link) -> Result<Vec<String>> {
+    let t = Target::open(root, identity, false, Kind::Link(link))?;
+    let bytes = t.current()?;
+    require(
+        super::service_hive::network_logs_clean(&bytes, &t.logs[0], &t.logs[1]),
+        STALE,
+    )?;
+    let lines = match link {
+        Link::Ethernet => super::service_hive::adapter_overview(&bytes),
+        Link::Proxy => super::service_hive::proxy_overview(&bytes),
+    };
+    lines.filter(|x| !x.is_empty()).ok_or_else(|| STALE.into())
+}
+
 pub(super) fn inspect_kind(root: &Path, identity: &str, kind: Kind) -> Result<Plan> {
     let mut plan = State::load(&Target::open(root, identity, false, kind)?)?.plan()?;
     if plan.apply.is_some() && service_binary(root, kind).is_err() {
         plan.apply = None;
         plan.lines.truncate(1);
         plan.lines.push(
-            "Eseguibile del servizio assente o diverso dal riferimento. Avvio bloccato.".into(),
+            "Componente Windows assente o diverso dal riferimento. Modifica bloccata.".into(),
         );
     }
     Ok(plan)
@@ -898,15 +1079,16 @@ impl<'a> Transaction<'a> {
                 service_binary(self.root, self.target.kind)?;
             }
             let next = if old > destination { old - 1 } else { old + 1 };
-            let offset = self.state.changes[old.min(next)].offset;
+            let edit = &self.state.changes[old.min(next)];
+            let offset = edit.offset;
             let value = if next > old {
-                self.target.kind.byte()
+                edit.bytes.as_slice()
             } else {
-                self.state.original[offset]
+                &self.state.original[offset..offset + edit.bytes.len()]
             };
             self.target
                 .file
-                .write_all_at(&[value], offset as u64)
+                .write_all_at(value, offset as u64)
                 .map_err(|_| IO)?;
             self.state.count = next;
             durable(&self.target.file)?;
@@ -989,6 +1171,40 @@ mod tests {
         disk::write(path.join("hosts"), BEFORE).map_err(|_| IO)?;
         let token = inspect(temp.path(), ID)?.apply.ok_or(STALE)?;
         Ok((temp, path, token))
+    }
+
+    #[test]
+    fn sector_prefixes_preserve_untouched_bytes_and_bound_the_projection() -> Result<()> {
+        let original = vec![0x5a; 512 * 7];
+        let mut after = original.clone();
+        for pos in [1, 120, 511, 512, 980, 1024, 2019, 2048] {
+            after[pos] = 0;
+        }
+        let changes = sector_edits(&original, &after)?;
+        assert_eq!(changes.len(), 5);
+        let state = State {
+            kind: Kind::Link(Link::Proxy),
+            original: original.clone(),
+            changes,
+            count: 0,
+            journal: vec![b'A'],
+            manifest: String::new(),
+            ready: true,
+        };
+        for step in 0..=5 {
+            let prefix = state.at(step);
+            assert_eq!(prefix[..step * 512], after[..step * 512]);
+            assert_eq!(prefix[step * 512..], original[step * 512..]);
+        }
+        assert!(sector_edits(&original, &original).is_err());
+        assert!(sector_edits(&original, &after[1..]).is_err());
+        after[5 * 512] = 0;
+        after[6 * 512] = 0;
+        assert!(sector_edits(&original, &after).is_err());
+        after.clone_from(&original);
+        after[..41].fill(0);
+        assert!(sector_edits(&original, &after).is_err());
+        Ok(())
     }
 
     #[test]

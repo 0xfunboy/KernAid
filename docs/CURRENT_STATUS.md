@@ -1,10 +1,19 @@
 # Stato di KernAid
 
-**30 dicembre 2026 · Rescue RC10 D3 e Windows P91 · x64 · collaudo privato**
+**30 dicembre 2026 · Rescue RC11 E3 e Windows P91 · x64 · collaudo privato**
 
-Il [verbale RC10](RESCUE_AI_RC10.md) identifica le immagini e le impronte di ciascuna edizione. Il [percorso Windows P91](KERNAID_USB_P91.md) documenta il programma portatile firmato, la gestione dei componenti e i limiti delle prove. L’eseguibile è alla versione `0.3.0.91`. La firma BISP&D S.R.L. riguarda Windows e non certifica l’immagine USB.
+Il [verbale RC11](RESCUE_AI_RC11.md) identifica le immagini e le impronte di ciascuna edizione. Il [percorso Windows P91](KERNAID_USB_P91.md) documenta il programma portatile firmato, la gestione dei componenti e i limiti delle prove. L’eseguibile è alla versione `0.3.0.91`. La firma BISP&D S.R.L. riguarda Windows e non certifica l’immagine USB.
 
-## Prove sulla RC10 D3
+## Prove sulla RC11 E3
+
+- Sulla VM Windows 11 del laboratorio abbiamo disabilitato la scheda virtuale Ethernet e impostato un proxy locale senza servizio in ascolto. Windows ha confermato il codice 22 e il guasto WinHTTP anche dopo un riavvio. La ricerca di aggiornamenti a scheda scollegata è fallita con `0x8024402C`.
+- La prima build E1 ha applicato e annullato entrambi gli interventi sulla copia completa del disco Windows tramite Rescue avviato in QEMU. Una lettura indipendente ha verificato il ritorno alle impronte iniziali dei due registri, di tutti e quattro i log e di `hosts`.
+- In E2 la diagnosi combinata, la richiesta negata e le due richieste sull'edizione senza chiave hanno prodotto zero scritture. La suite Linux ha superato 110 test in QEMU.
+- In E3 è stato aggiunto un nuovo tentativo per la sola mancata risoluzione DNS prima dell'invio. Superati 111 test Linux. Una nuova esecuzione dei quattro casi di sola lettura ha registrato zero scritture.
+- Dopo le due riparazioni dalla chat Linux con GemRouter in E3, Windows ha confermato PnP 0 e profilo WinHTTP diretto. Verificati DHCP, gateway, DNS e HTTPS 200. Windows Update ha restituito cinque aggiornamenti software in 17,663 secondi, senza avvisi o errori. Il collaudo ha richiesto la sola ricerca. Dopo un secondo avvio a freddo Windows ha confermato PnP 0 ed entrambe le configurazioni WinHTTP dirette, a 32 e 64 bit.
+- I riscontri sulle schede PCI sono preliminari. Le scritture sono limitate al profilo virtuale e al proxy di prova. La correzione di configurazioni hardware diverse, delle politiche aziendali e dei componenti corrotti di Windows Update resta fuori dal perimetro verificato.
+
+## Prove precedenti su [RC10 D3](RESCUE_AI_RC10.md)
 
 - Windows 11 Enterprise Evaluation x64 italiano, build 26300. Installazione nuova su disco dedicato in Hyper-V, volume C interamente in chiaro e scheda virtuale scollegata.
 - Spooler e WSearch disabilitati insieme. Dalla chat di Rescue avviato in QEMU sulla copia integrale, due consulti reali con GemRouter seguiti da due interventi locali senza rete. Registro SYSTEM, log e backup riletti dopo ciascun passaggio.

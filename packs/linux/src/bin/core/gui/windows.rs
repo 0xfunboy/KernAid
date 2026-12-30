@@ -1,6 +1,7 @@
 //! Offline operations on one human-selected NTFS or EFI target. Keep the device label
 //! fixed above the scroll region, including on the local approval page.
 use super::*;
+use crate::offline::Link;
 
 pub(super) fn volumes(c: &mut Canvas, app: &mut App, r: Rect) {
     let Rect(x, y, w, h) = r;
@@ -25,7 +26,22 @@ pub(super) fn volumes(c: &mut Canvas, app: &mut App, r: Rect) {
         Intent::RestoreService => "Scegli il volume NTFS con il backup dello Spooler di stampa.",
         Intent::Search => "Scegli il volume Windows NTFS per controllare Windows Search.",
         Intent::RestoreSearch => "Scegli il volume NTFS con il backup di Windows Search.",
+        Intent::NetworkOnly => "Rete e Windows Update · Diagnosi congiunta sul volume NTFS.",
         Intent::ServicesOnly => "Servizi · Solo diagnosi sul volume Windows NTFS.",
+        Intent::Link(Link::Ethernet) => {
+            "Scegli il volume NTFS di Windows per controllare la scheda Ethernet."
+        }
+        Intent::Link(Link::Proxy) => {
+            "Scegli il volume NTFS di Windows per controllare il proxy WinHTTP."
+        }
+        Intent::RestoreLink(Link::Ethernet) => {
+            "Scegli il volume NTFS con il backup della scheda Ethernet."
+        }
+        Intent::RestoreLink(Link::Proxy) => {
+            "Scegli il volume NTFS con il backup del proxy WinHTTP."
+        }
+        Intent::InspectLink(Link::Ethernet) => "Ethernet · Solo diagnosi sul volume Windows NTFS.",
+        Intent::InspectLink(Link::Proxy) => "WinHTTP · Solo diagnosi sul volume Windows NTFS.",
         Intent::Boot => "EFI per Boot Manager e BCD. NTFS per winload.efi.",
         Intent::Bcd => {
             "Scegli la partizione EFI di Windows per controllare il BCD in sola lettura."
@@ -237,7 +253,7 @@ pub(super) fn workbench(c: &mut Canvas, app: &mut App, r: Rect) {
     let bh = if compact { 37 } else { 45 };
     let top = y + bar + 11;
     let efi = app.desk.efi;
-    let columns = if efi || app.desk.intent.service() {
+    let columns = if efi || app.desk.intent.service() || app.desk.intent.link().is_some() {
         3
     } else {
         4
@@ -248,6 +264,7 @@ pub(super) fn workbench(c: &mut Canvas, app: &mut App, r: Rect) {
         Intent::Restore => Task::Recovery,
         Intent::RestoreService => Task::ServiceRecovery,
         Intent::RestoreSearch => Task::SearchRecovery,
+        Intent::RestoreLink(kind) => Task::LinkRecovery(kind),
         Intent::RestoreBoot | Intent::RestoreBcd => Task::BootRecovery,
         _ => Task::Inspect,
     };
@@ -263,12 +280,20 @@ pub(super) fn workbench(c: &mut Canvas, app: &mut App, r: Rect) {
         (Task::Recovery, "Backup hosts   U"),
     ]
     .into_iter()
-    .map(|(task, text)| match intent.route(task) {
-        Task::ServicePlan => (Task::ServicePlan, "Piano stampa   P"),
-        Task::ServiceRecovery => (Task::ServiceRecovery, "Backup stampa   U"),
-        Task::SearchPlan => (Task::SearchPlan, "Piano ricerca   P"),
-        Task::SearchRecovery => (Task::SearchRecovery, "Backup ricerca   U"),
-        _ => (task, text),
+    .map(|(task, text)| {
+        let task = intent.route(task);
+        let label = match task {
+            Task::ServicePlan => "Piano stampa   P",
+            Task::ServiceRecovery => "Backup stampa   U",
+            Task::SearchPlan => "Piano ricerca   P",
+            Task::SearchRecovery => "Backup ricerca   U",
+            Task::LinkPlan(Link::Ethernet) => "Piano Ethernet   P",
+            Task::LinkPlan(Link::Proxy) => "Piano WinHTTP   P",
+            Task::LinkRecovery(Link::Ethernet) => "Backup Ethernet   U",
+            Task::LinkRecovery(Link::Proxy) => "Backup WinHTTP   U",
+            _ => text,
+        };
+        (task, label)
     })
     .filter(|(task, _)| app.desk.permits(*task))
     .collect::<Vec<_>>();
@@ -282,7 +307,11 @@ pub(super) fn workbench(c: &mut Canvas, app: &mut App, r: Rect) {
         let highlight = app.desk.next.or(app.desk.task).unwrap_or(first) == task;
         button(c, app, area, Action::StartOffline(task), text, highlight);
     }
-    let body = if app.desk.efi || intent.service() {
+    let body = if app.desk.efi
+        || intent.service()
+        || intent.link().is_some()
+        || intent == Intent::NetworkOnly
+    {
         top + bh + 13
     } else {
         top + bh * 2 + 21
@@ -311,11 +340,11 @@ pub(super) fn workbench(c: &mut Canvas, app: &mut App, r: Rect) {
             [
                 (
                     "Recupero in sospeso",
-                    "Premi D per identificare il servizio interessato.",
+                    "Premi D per identificare il componente interessato.",
                 ),
                 (
                     "Ripristino prima del riavvio",
-                    "Nella scheda del servizio indicato usa U per verificare il backup.",
+                    "Nella scheda del componente indicato usa U per verificare il backup.",
                 ),
                 (
                     "Controllo finale",
@@ -335,6 +364,43 @@ pub(super) fn workbench(c: &mut Canvas, app: &mut App, r: Rect) {
                 (
                     "Volume Windows protetto",
                     "L’accesso alla partizione EFI non sblocca i dati cifrati da BitLocker.",
+                ),
+            ]
+        } else if let Some(kind) = intent.link() {
+            [
+                (
+                    kind.label(),
+                    "D legge la configurazione sul volume Windows selezionato.",
+                ),
+                match intent {
+                    Intent::InspectLink(_) => (
+                        "Solo diagnosi",
+                        "In questa vista non sono disponibili interventi.",
+                    ),
+                    Intent::RestoreLink(_) => (
+                        "Ripristino",
+                        "U verifica il backup prima di annullare la modifica.",
+                    ),
+                    _ => (
+                        "Piano e backup",
+                        "P esamina il piano. U verifica il backup dello stesso componente.",
+                    ),
+                },
+                ("Verifica in Windows", kind.verify()),
+            ]
+        } else if intent == Intent::NetworkOnly {
+            [
+                (
+                    "Solo diagnosi",
+                    "D verifica schede, proxy e blocchi locali in hosts.",
+                ),
+                (
+                    "Un componente alla volta",
+                    "Usa F3 per richiedere un intervento specifico.",
+                ),
+                (
+                    "Dopo il riavvio",
+                    "Verifica la connessione e prova una ricerca con Windows Update.",
                 ),
             ]
         } else if intent == Intent::ServicesOnly {
@@ -400,7 +466,9 @@ pub(super) fn confirmation(c: &mut Canvas, app: &mut App, r: Rect) {
     volume(c, app, Rect(x, y, w, 58));
     let undo = matches!(
         app.desk.proposed(),
-        Some(Task::Undo | Task::BootUndo | Task::ServiceUndo | Task::SearchUndo)
+        Some(
+            Task::Undo | Task::BootUndo | Task::ServiceUndo | Task::SearchUndo | Task::LinkUndo(_)
+        )
     );
     let title = match app.desk.proposed() {
         Some(Task::Undo) => "Ripristinare il file hosts dal backup?",
@@ -409,6 +477,10 @@ pub(super) fn confirmation(c: &mut Canvas, app: &mut App, r: Rect) {
         Some(Task::ServiceUndo) => "Ripristinare le impostazioni dello Spooler?",
         Some(Task::SearchApply) => "Windows Search su avvio automatico?",
         Some(Task::SearchUndo) => "Ripristinare Windows Search dal backup?",
+        Some(Task::LinkApply(Link::Ethernet)) => "Riabilitare la scheda Ethernet di Windows?",
+        Some(Task::LinkUndo(Link::Ethernet)) => "Ripristinare il backup Ethernet?",
+        Some(Task::LinkApply(Link::Proxy)) => "Impostare l’accesso diretto WinHTTP?",
+        Some(Task::LinkUndo(Link::Proxy)) => "Ripristinare il proxy WinHTTP dal backup?",
         Some(Task::BootApply) if app.desk.bcd => "Ricostruire l’archivio BCD?",
         Some(Task::BootUndo) if app.desk.bcd => "Annullare la ricostruzione del BCD?",
         Some(Task::BootApply) if app.desk.efi => "Riparare Windows Boot Manager?",

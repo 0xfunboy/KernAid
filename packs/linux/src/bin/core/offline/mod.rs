@@ -18,6 +18,8 @@ mod bcd_gpt;
 mod bcd_hive;
 mod boot;
 mod hosts;
+mod link;
+pub(crate) use link::Link;
 mod runtime;
 mod service_hive;
 use hosts::Kind;
@@ -48,6 +50,12 @@ pub(super) enum Action {
     SearchRecovery,
     SearchApply(String),
     SearchUndo(String),
+    LinkInspect(Link, bool),
+    NetworkInspect,
+    LinkPlan(Link),
+    LinkRecovery(Link),
+    LinkApply(Link, String),
+    LinkUndo(Link, String),
     BootPlan,
     BootRecovery,
     BootApply(String),
@@ -68,6 +76,7 @@ pub(super) struct Report {
     pub service_repairable: bool,
     pub search_repairable: bool,
     pub service_pending: bool,
+    pub link_repairable: Option<Link>,
 }
 
 pub(super) fn notify(tx: &Progress, s: impl Into<String>) -> Result<()> {
@@ -446,7 +455,92 @@ fn log_tail(root: &Path, rel: &str) -> Option<(usize, usize, usize)> {
     file.take(512 * 1024).read_to_end(&mut data).ok()?;
     Some(log_counts(&data))
 }
-fn inspect(root: &Path, target: &Selected) -> Result<Report> {
+fn check_link(root: &Path, target: &Selected, link: Link, read_only: bool) -> Result<Report> {
+    let plan = match hosts::inspect_kind(root, &target.stable, Kind::Link(link)) {
+        Ok(plan) => plan,
+        Err(reason) => {
+            let mut lines = hosts::overview(root, &target.stable, link).map_err(|_| reason)?;
+            lines.push(
+                "Solo diagnosi. Profilo fuori dai casi qualificati per la riparazione.".into(),
+            );
+            lines.push(link.verify().into());
+            return Ok(Report {
+                lines,
+                ..Report::default()
+            });
+        }
+    };
+    let status = plan.lines.first().ok_or(STALE)?;
+    let (which, fault) = Link::observation(status).ok_or(STALE)?;
+    require(which == link, STALE)?;
+    if fault {
+        mark(match link {
+            Link::Ethernet => "KERNAID_ETHERNET_DISABLED",
+            Link::Proxy => "KERNAID_PROXY_LOOPBACK",
+        });
+    }
+    let available =
+        !read_only && cfg!(feature = "rescue-windows-offline-lab") && fault && plan.apply.is_some();
+    let mut lines = vec![status.clone(), link.risk().into(), link.verify().into()];
+    if read_only {
+        lines.push("Solo diagnosi. Nessuna modifica in questa vista.".into());
+    } else if available {
+        lines.push(
+            "G · Consulta GemRouter. P · Esamina il piano con backup prima di procedere.".into(),
+        );
+    } else if !cfg!(feature = "rescue-windows-offline-lab") {
+        lines.push("Edizione diagnostica. Scritture disattivate.".into());
+    } else if plan.undo.is_some() {
+        lines.push("U · Esamina il ripristino del backup prima di avviare Windows.".into());
+    } else if fault {
+        lines.extend(plan.lines.iter().skip(1).cloned());
+    }
+    Ok(Report {
+        summary: Some(status.clone()),
+        link_repairable: available.then_some(link),
+        lines,
+        ..Report::default()
+    })
+}
+
+fn network_report(root: &Path, target: &Selected) -> Report {
+    let mut lines = vec!["Rete e Windows Update · Solo diagnosi".into()];
+    let mut complete = true;
+    for link in [Link::Ethernet, Link::Proxy] {
+        match check_link(root, target, link, true) {
+            Ok(report) if report.summary.is_some() => {
+                lines.push(report.lines[0].clone());
+                lines.push(link.verify().into());
+            }
+            Ok(report) => lines.extend(report.lines),
+            Err(reason) => {
+                complete = false;
+                lines.push(format!("{} · {reason}", link.label()));
+            }
+        }
+    }
+    lines.push(
+        match hosts::inspect(root, &target.stable) {
+            Ok(plan) if plan.apply.is_some() => "hosts · Blocco locale noto di Windows Update.",
+            Ok(_) => "hosts · Nessun blocco locale noto per Windows Update.",
+            Err(_) => "hosts · Controllo incompleto. Verifica le regole locali.",
+        }
+        .into(),
+    );
+    lines.push(
+        "Per il piano di un singolo componente usa F3 e specifica Ethernet, proxy WinHTTP o hosts."
+            .into(),
+    );
+    if complete {
+        mark("KERNAID_NETWORK_ONLY");
+    }
+    Report {
+        lines,
+        ..Report::default()
+    }
+}
+
+fn inspect(root: &Path, target: &Selected, action: &Action) -> Result<Report> {
     if super::is_esp(target.part) {
         if bcd::relevant(root, target)? {
             return bcd::diagnose(root, target);
@@ -464,8 +558,14 @@ fn inspect(root: &Path, target: &Selected) -> Result<Report> {
                 Ok(Some(Kind::Search)) => {
                     "Ricerca interrotta. F3 → annulla riparazione servizio di ricerca → volume → U."
                 }
+                Ok(Some(Kind::Link(Link::Ethernet))) => {
+                    "Intervento interrotto. F3 → annulla riparazione scheda ethernet → volume → U."
+                }
+                Ok(Some(Kind::Link(Link::Proxy))) => {
+                    "Intervento interrotto. F3 → annulla riparazione proxy winhttp → volume → U."
+                }
                 _ => {
-                    "Registro operazioni non verificabile. Conserva SYSTEM e i backup per il recupero."
+                    "Registro operazioni non verificabile. Conserva i registri e i backup per il recupero."
                 }
             };
             mark("KERNAID_SERVICE_RECOVERY_REQUIRED");
@@ -479,6 +579,16 @@ fn inspect(root: &Path, target: &Selected) -> Result<Report> {
                 ..Report::default()
             });
         }
+    }
+    if let Action::LinkInspect(link, read_only) = action {
+        let report = check_link(root, target, *link, *read_only)?;
+        mark("KERNAID_OFFLINE_INSPECT_OK");
+        return Ok(report);
+    }
+    if matches!(action, Action::NetworkInspect) {
+        let report = network_report(root, target);
+        mark("KERNAID_OFFLINE_INSPECT_OK");
+        return Ok(report);
     }
     let mut lines = vec![
         "Windows rilevato · volume aperto in sola lettura.".into(),
@@ -642,6 +752,11 @@ fn file_kind(action: &Action) -> Option<Kind> {
         | Action::SearchRecovery
         | Action::SearchApply(_)
         | Action::SearchUndo(_) => Some(Kind::Search),
+        Action::LinkPlan(k)
+        | Action::LinkRecovery(k)
+        | Action::LinkApply(k, _)
+        | Action::LinkUndo(k, _) => Some(Kind::Link(*k)),
+        Action::LinkInspect(_, _) | Action::NetworkInspect => None,
         Action::Plan | Action::Recovery | Action::Apply(_) | Action::Undo(_) => Some(Kind::Hosts),
         Action::Inspect | Action::Update | Action::Quick | Action::Full => None,
     }
@@ -774,10 +889,14 @@ fn execute(
             (Kind::Spooler, true) => "KERNAID_SERVICE_UNDO_OK",
             (Kind::Search, false) => "KERNAID_SEARCH_APPLY_OK",
             (Kind::Search, true) => "KERNAID_SEARCH_UNDO_OK",
+            (Kind::Link(Link::Ethernet), false) => "KERNAID_ETHERNET_APPLY_OK",
+            (Kind::Link(Link::Ethernet), true) => "KERNAID_ETHERNET_UNDO_OK",
+            (Kind::Link(Link::Proxy), false) => "KERNAID_PROXY_APPLY_OK",
+            (Kind::Link(Link::Proxy), true) => "KERNAID_PROXY_UNDO_OK",
             _ => return Err(STALE.into()),
         });
         let result = if undo {
-            "Backup ripristinato. SYSTEM identico all’originale."
+            "Backup ripristinato. Registro identico all’originale."
         } else {
             "Configurazione riletta e verificata. U annulla prima del riavvio."
         };
@@ -787,7 +906,7 @@ fn execute(
                 result.into(),
                 "Backup e registro operazioni conservati sul volume.".into(),
                 if undo {
-                    "La disabilitazione iniziale è di nuovo attiva."
+                    "La configurazione iniziale è di nuovo attiva."
                 } else {
                     kind.test()
                 }
@@ -883,9 +1002,13 @@ pub(super) fn run(disks: Vec<Device>, index: usize, action: Action, tx: Progress
                 lines: av::update(&tx)?,
                 ..Report::default()
             }),
-            Action::Inspect => with_volume(&target, false, |root| inspect(root, &target)),
+            Action::Inspect | Action::LinkInspect(_, _) | Action::NetworkInspect => {
+                with_volume(&target, false, |root| inspect(root, &target, &action))
+            }
             Action::ServicePlan
             | Action::ServiceRecovery
+            | Action::LinkPlan(_)
+            | Action::LinkRecovery(_)
             | Action::SearchPlan
             | Action::SearchRecovery
             | Action::Plan
@@ -900,6 +1023,7 @@ pub(super) fn run(disks: Vec<Device>, index: usize, action: Action, tx: Progress
                         Action::Recovery
                             | Action::BootRecovery
                             | Action::ServiceRecovery
+                            | Action::LinkRecovery(_)
                             | Action::SearchRecovery
                     ),
                     file_kind(&action),
@@ -915,6 +1039,8 @@ pub(super) fn run(disks: Vec<Device>, index: usize, action: Action, tx: Progress
             }),
             Action::ServiceApply(ref token)
             | Action::ServiceUndo(ref token)
+            | Action::LinkApply(_, ref token)
+            | Action::LinkUndo(_, ref token)
             | Action::SearchApply(ref token)
             | Action::SearchUndo(ref token)
             | Action::Apply(ref token)
@@ -930,6 +1056,7 @@ pub(super) fn run(disks: Vec<Device>, index: usize, action: Action, tx: Progress
                         Action::Undo(_)
                             | Action::BootUndo(_)
                             | Action::ServiceUndo(_)
+                            | Action::LinkUndo(_, _)
                             | Action::SearchUndo(_)
                     ),
                     approval,

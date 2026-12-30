@@ -25,6 +25,10 @@ from rc9_fixture import ROOT, SERVICES, check_regular, location, require, readba
 CHAT = "ripara servizio di stampa"
 UNDO = "annulla riparazione servizio di stampa"
 MEDIA = "KernAid-USB-PRIVATE-RC9-P91-x64.img"
+LINK_CHAT = {
+    "ethernet": ("ripara scheda ethernet di windows", "annulla riparazione scheda ethernet"),
+    "proxy": ("ripara proxy winhttp di windows update", "annulla riparazione proxy winhttp"),
+}
 
 
 def screenshot(m, name):
@@ -53,6 +57,8 @@ def compact_captures(work):
 
 
 def command_for(service, undo):
+    if service in LINK_CHAT:
+        return LINK_CHAT[service][1 if undo else 0]
     if service == "WSearch":
         return ("annulla riparazione servizio di ricerca" if undo else "ripara servizio di ricerca")
     require(service == "Spooler", "expected a single requested service")
@@ -62,7 +68,11 @@ def command_for(service, undo):
 def exercise(m, undo, service="Spooler", *, installed=False):
     serial = m.work / "serial.log"
     command = command_for(service, undo)
-    prefix = "search" if service == "WSearch" else "service"
+    if service in LINK_CHAT:
+        require(installed, "network work requires an installed Windows lab")
+        prefix = service
+    else:
+        prefix = "search" if service == "WSearch" else "service"
     plan = prefix + ("-recovery" if undo else "-plan")
     action = prefix + ("-undo" if undo else "-apply")
     m.wait_for("KERNAID_GUI_READY mode=uefi")
@@ -90,7 +100,7 @@ def exercise(m, undo, service="Spooler", *, installed=False):
         if installed:
             time.sleep(1)
             require(b"KERNAID_OFFLINE_NEXT action=" + plan.encode() in serial.read_bytes()[offset:],
-                    "no eligible plan for the installed service")
+                    "no eligible plan for the installed target")
         m.wait_for("KERNAID_OFFLINE_NEXT action=" + plan, offset)
         screenshot(m, "diagnosis")
         down = live_review(m, plan)
@@ -104,7 +114,7 @@ def exercise(m, undo, service="Spooler", *, installed=False):
     report = base.complete_event(m, "KERNAID_OFFLINE_REPORT action=" + plan + " ", offset)
     controls = "apply=0 undo=1" if undo else "apply=1 undo=0"
     require(f"action={plan} {controls}".encode() in report and b"KERNAID_OFFLINE_FAILED" not in report,
-            "service plan not verified")
+            "offline plan not verified")
     m.wait_for("KERNAID_OFFLINE_CONFIRM action=" + action, offset)
     screenshot(m, "plan")
     for _ in range(10):
@@ -123,7 +133,7 @@ def exercise(m, undo, service="Spooler", *, installed=False):
     rw = b"KERNAID_NTFS_MOUNT write=1 code=0"
     ro = b"KERNAID_NTFS_MOUNT write=0 code=0"
     require(marker in report and report.count(rw) == 1 and report.rfind(ro) > report.index(rw)
-            and b"KERNAID_OFFLINE_FAILED" not in report, "missing post-service read-only verification")
+            and b"KERNAID_OFFLINE_FAILED" not in report, "missing post-action read-only verification")
     network_stays_down(serial, down)
     writes = base.writes(m)
     log = serial.read_bytes()

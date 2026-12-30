@@ -5,17 +5,25 @@ KernAid aiuta il tecnico a diagnosticare un guasto, controllare le prove e verif
 | Situazione | Come iniziare | Cosa puoi verificare |
 | --- | --- | --- |
 | Windows si avvia | Apri **KernAid.exe** dal volume USB come utente normale. Per P91 serve .NET Framework 4.8. | Stato dei servizi, rete, Windows Update, driver, salvataggi e scansioni ClamAV. |
-| Windows non si avvia | Avvia **Rescue RC10** dalla chiavetta. Premi **F3**, descrivi il problema e seleziona il volume. | File di avvio sulla EFI, installazione NTFS accessibile, avvio dei servizi di stampa e ricerca, blocchi in `hosts` e scansioni in lettura. |
+| Windows non si avvia | Avvia **Rescue RC11** dalla chiavetta. Premi **F3**, descrivi il problema e seleziona il volume. | File di avvio sulla EFI, installazione NTFS accessibile, stampa e ricerca, configurazione di rete, WinHTTP, blocchi in `hosts` e scansioni in lettura. |
 
-**RC10 D3 e Windows P91 sono versioni di laboratorio.** Usa macchine di prova ripristinabili e una copia indipendente del disco. La versione 1.0 richiede ancora [verifiche su hardware reale](docs/CURRENT_STATUS.md).
+**RC11 E3 e Windows P91 sono versioni di laboratorio.** Usa macchine di prova ripristinabili e una copia indipendente del disco. La versione 1.0 richiede ancora [verifiche su hardware reale](docs/CURRENT_STATUS.md).
 
-[Guida del tecnico](tools/rescue-core/INIZIA-QUI-RC10.html) · [Risultati e impronte SHA-256](docs/RESCUE_AI_RC10.md) · [Indice della documentazione](docs/PROJECT_MAP.md)
+[Guida del tecnico](tools/rescue-core/INIZIA-QUI-RC11.html) · [Risultati e impronte SHA-256](docs/RESCUE_AI_RC11.md) · [Indice della documentazione](docs/PROJECT_MAP.md)
 
 ## Preparare la chiavetta
 
 1. Scegli l’immagine raw x64 da 1 GiB. La versione **Senza-chiave** permette la diagnosi in Rescue. **Laboratorio-PRIVATO** abilita i piani offline supportati e contiene un profilo GemRouter di test riutilizzabile da chi accede al supporto. Tienila in laboratorio.
-2. Confronta lo SHA-256 del file `.img` con quello della stessa edizione nel [verbale RC10 D3](docs/RESCUE_AI_RC10.md). Usa una chiavetta dedicata e verifica con attenzione l’unità selezionata. **La scrittura cancella il contenuto della chiavetta.**
+2. Confronta lo SHA-256 del file `.img` con quello della stessa edizione nel [verbale RC11 E3](docs/RESCUE_AI_RC11.md). Usa una chiavetta dedicata e verifica con attenzione l’unità selezionata. **La scrittura cancella il contenuto della chiavetta.**
 3. Seleziona l’immagine in Rufus, premi **Avvia** e, se compare la scelta, seleziona **Immagine DD**. L’eseguibile Windows è già incluso. Non occorre copiare altre cartelle.
+
+## Rete e Windows Update dalla chat Linux
+
+Premi **F3**, scrivi **«Non va la rete e Windows Update»** e scegli la partizione NTFS di Windows. La vista congiunta è in sola lettura. Le schede registrate possono riferirsi anche a periferiche scollegate. Per verificare la connessione serve Windows avviato.
+
+Sul disco di laboratorio usa una richiesta per volta, **«Ripara scheda Ethernet di Windows»** oppure **«Ripara proxy WinHTTP di Windows Update»**. Dopo il consulto facoltativo con **G**, scollega la rete per replicare il collaudo. **P** mostra il piano e **S** conferma. Prima di avviare Windows puoi tornare indietro con **U** sullo stesso volume, in ordine inverso.
+
+La scrittura richiede l'edizione privata e una corrispondenza con il profilo di prova. Il caso Ethernet riguarda la scheda sintetica Hyper-V. Il caso WinHTTP riguarda un preciso proxy locale su entrambe le viste del registro. Le altre configurazioni restano in diagnosi. Vedi [casi provati e limiti](docs/RESCUE_AI_RC11.md).
 
 ## Riparazione offline di un servizio
 

@@ -1,4 +1,4 @@
-//! Validate committed Windows HvLE log chains against the *original* SYSTEM.
+//! Validate committed Windows HvLE log chains against the *original* hive.
 //! No replay, recovery, log editing or disk access. See the REGF specification:
 //! https://github.com/msuhanov/regf/blob/master/Windows%20registry%20file%20format%20specification.md#log-entry
 use super::{PAGE, check, checksum, u32_at};
@@ -92,45 +92,82 @@ impl<'a> Entry<'a> {
 // remain after the active chain, beginning in the middle of an old payload.
 // The gap is not a record. Accept it only if followed by verifiably older
 // records. No unreadable, current or newer HvLE may be hidden in that tail.
-fn history(mut tail: &[u8], first: u32, maximum: usize) -> Option<()> {
+fn history(mut tail: &[u8], first: u32, maximum: usize, rotated: bool) -> Option<u32> {
     let mut previous: Option<u32> = None;
+    let mut generation = first;
+    let mut ceiling = first;
+    let mut last_closed = 0;
+    let mut closed = false;
+    let mut padding = false;
     let mut gap = false;
     while !tail.is_empty() {
         if tail.starts_with(b"HvLE") {
             let entry = Entry::parse(tail, maximum)?;
-            check(entry.sequence < first && first - entry.sequence < 0x80000000)?;
+            check(entry.sequence < ceiling && first - entry.sequence < 0x80000000)?;
             if let Some(seq) = previous {
-                check(entry.sequence == seq + 1)?;
+                if rotated && padding {
+                    // A second overwrite may leave several disjoint runs.
+                    // Accept only strictly older, independently closed runs.
+                    check(closed && entry.sequence < generation)?;
+                    ceiling = generation;
+                    generation = entry.sequence;
+                } else {
+                    check(entry.sequence == seq + 1)?;
+                }
+            } else {
+                generation = entry.sequence;
             }
             entry.pages(|_, _| Some(()))?;
             previous = Some(entry.sequence);
+            closed = u32_at(entry.bytes, 8)? == 0;
+            if closed {
+                last_closed = last_closed.max(entry.sequence)
+            }
             tail = tail.get(entry.bytes.len()..)?;
             gap = false;
+            padding = false;
         } else {
             let sector = tail.get(..SECTOR)?;
+            padding = true;
             if sector.iter().any(|b| *b != 0) {
-                check(previous.is_none())?;
+                check(previous.is_none() || (rotated && closed))?;
                 // A plausible damaged header is not ordinary old page data.
                 let size = u32_at(sector, 4)? as usize;
+                let bins = u32_at(sector, 16)? as usize;
+                let count = u32_at(sector, 20)? as usize;
+                let impossible =
+                    bins < PAGE || bins % PAGE != 0 || count == 0 || count > size / (SECTOR + 8);
+                if rotated {
+                    check(
+                        sector[..4]
+                            .iter()
+                            .zip(b"HvLE")
+                            .filter(|(a, b)| a == b)
+                            .count()
+                            < 3,
+                    )?;
+                }
                 check(
                     size < SECTOR
                         || size % SECTOR != 0
                         || u32_at(sector, 8)? > 1
-                        || u32_at(sector, 12)? < first,
+                        || (!rotated && u32_at(sector, 12)? < first)
+                        || (rotated && impossible),
                 )?;
                 gap = true;
             }
             tail = &tail[SECTOR..];
         }
     }
-    check(!gap)
+    check(!gap && (!rotated || previous.is_none() || closed))?;
+    Some(last_closed)
 }
 
 // The base block checksum covers only its first 508 bytes. Bind each file to
 // this hive's path, format, root, transaction identifiers and reorganization.
-fn chain<'a>(hive: &[u8], log: &'a [u8]) -> Option<Vec<Entry<'a>>> {
+fn chain<'a>(hive: &[u8], log: &'a [u8], rotated: bool) -> Option<(Vec<Entry<'a>>, u32)> {
     if log.is_empty() {
-        return Some(Vec::new());
+        return Some((Vec::new(), 0));
     }
     check((2 * SECTOR..=LIMIT).contains(&log.len()) && log.len() % SECTOR == 0)?;
     let base = &log[..SECTOR];
@@ -178,24 +215,45 @@ fn chain<'a>(hive: &[u8], log: &'a [u8]) -> Option<Vec<Entry<'a>>> {
         entries.push(entry);
     }
     check(!entries.is_empty())?;
-    history(tail, first, maximum)?;
-    Some(entries)
+    let prior = history(tail, first, maximum, rotated)?;
+    Some((entries, prior))
 }
 
 pub(super) fn verified(hive: &[u8], log1: &[u8], log2: &[u8]) -> Option<()> {
+    verify(hive, log1, log2, false)
+}
+
+pub(super) fn network(hive: &[u8], log1: &[u8], log2: &[u8]) -> Option<()> {
+    verify(hive, log1, log2, true)
+}
+
+fn verify(hive: &[u8], log1: &[u8], log2: &[u8], rotated: bool) -> Option<()> {
     if log1.is_empty() && log2.is_empty() {
         return Some(());
     }
-    let mut a = chain(hive, log1)?;
-    let mut b = chain(hive, log2)?;
+    let (mut a, mut prior_a) = chain(hive, log1, rotated)?;
+    let (mut b, mut prior_b) = chain(hive, log2, rotated)?;
     if a.first()
         .zip(b.first())
         .is_some_and(|(x, y)| x.sequence > y.sequence)
     {
         std::mem::swap(&mut a, &mut b);
+        std::mem::swap(&mut prior_a, &mut prior_b);
     }
     if let (Some(x), Some(y)) = (a.last(), b.first()) {
-        check(x.sequence.checked_add(1) == Some(y.sequence) && x.bins <= y.bins)?;
+        check(x.bins <= y.bins)?;
+        if x.sequence.checked_add(1) != Some(y.sequence) {
+            // LOG2 can be left from a previous shutdown. It is superseded
+            // only when the newer file also contains a verified, closed
+            // generation strictly between the two runs, after the overwrite.
+            check(
+                rotated && x.sequence < prior_b && prior_b < y.sequence && u32_at(x.bytes, 8)? == 0,
+            )?;
+            for entry in &a {
+                entry.pages(|_, _| Some(()))?;
+            }
+            a.clear();
+        }
     }
     let newest = b.last().or_else(|| a.last())?;
     // The clean primary is one write newer than its last committed HvLE.
@@ -206,7 +264,7 @@ pub(super) fn verified(hive: &[u8], log1: &[u8], log2: &[u8]) -> Option<()> {
             && newest.bins == u32_at(hive, 40)? as usize,
     )?;
     // Read newest first. For each sector compare the most recent committed
-    // contents against SYSTEM. Do not materialize or apply a recovered hive.
+    // contents against the hive. Do not materialize or apply a recovered hive.
     let mut seen = vec![false; newest.bins / SECTOR];
     for entry in a.iter().chain(&b).rev() {
         entry.pages(|at, bytes| {
@@ -303,6 +361,53 @@ mod tests {
         assert!(verified(&hive, &last, &[]).is_some());
         assert!(verified(&hive, &[], &[]).is_some());
         assert!(verified(&hive, &first, &journal(&hive, 10, 0, 13)).is_none());
+    }
+
+    #[test]
+    fn rotation_requires_authenticated_intermediate_history_and_matching_current_pages() {
+        let hive = base();
+        let stale = journal(&hive, 4, 512, 7);
+        let mut current = journal(&hive, 10, 0, 13);
+        assert!(network(&hive, &stale, &current).is_none());
+        current.extend([0x42; SECTOR]);
+        assert!(network(&hive, &stale, &current).is_none());
+        let start = current.len();
+        current.extend_from_slice(&journal(&hive, 7, 512, 5)[SECTOR..]);
+        assert!(network(&hive, &stale, &current).is_some());
+        assert!(network(&hive, &current, &stale).is_some());
+        assert!(verified(&hive, &current, &stale).is_none());
+        assert!(network(&hive, &journal(&hive, 7, 512, 5), &current).is_none());
+        for i in [SECTOR + 48, start + 24, start + 32, start + 48, start] {
+            let mut corrupted = current.clone();
+            corrupted[i] ^= 1;
+            assert!(network(&hive, &stale, &corrupted).is_none());
+        }
+        let mut divergent = hive.clone();
+        divergent[PAGE] ^= 1;
+        assert!(network(&divergent, &stale, &current).is_none());
+        let mut unclosed = stale.clone();
+        put(&mut unclosed, 144, 1);
+        seal(&mut unclosed);
+        put(&mut unclosed, SECTOR + 8, 1);
+        let header = marvin(&unclosed[SECTOR..SECTOR + 32]);
+        unclosed[SECTOR + 32..SECTOR + 40].copy_from_slice(&header.to_le_bytes());
+        assert!(network(&hive, &unclosed, &current).is_none());
+        current.extend([0x33; SECTOR]);
+        assert!(network(&hive, &stale, &current).is_none());
+        for seq in [7, 8, 10, 11] {
+            let mut bad = current.clone();
+            bad.extend_from_slice(&journal(&hive, seq, 512, 9)[SECTOR..]);
+            assert!(network(&hive, &stale, &bad).is_none());
+        }
+        let mut overlap = current.clone();
+        for seq in [6, 7] {
+            overlap.extend_from_slice(&journal(&hive, seq, 512, 9)[SECTOR..]);
+        }
+        assert!(network(&hive, &stale, &overlap).is_none());
+        current.extend_from_slice(&journal(&hive, 2, 512, 9)[SECTOR..]);
+        assert!(network(&hive, &stale, &current).is_some());
+        assert!(verified(&hive, &current, &[]).is_none());
+        assert!(!super::super::network_logs_clean(&hive, &stale, &current));
     }
 
     #[test]

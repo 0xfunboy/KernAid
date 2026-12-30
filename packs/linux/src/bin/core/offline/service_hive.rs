@@ -1,4 +1,4 @@
-//! Read-only SYSTEM hive validator and in-memory Start transition.
+//! Offline SYSTEM and SOFTWARE validation and bounded in-memory projections.
 //!
 //! The caller owns offline volume identity, journal acquisition, authorization,
 //! independent backup, persistence and rollback. This module has no I/O.
@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 
 #[path = "service_logs.rs"]
 mod logs;
+#[path = "service_network.rs"]
+mod network;
 
 const PAGE: usize = 4096;
 const MAX_SIZE: usize = 128 << 20;
@@ -346,7 +348,7 @@ impl<'a> Hive<'a> {
         }
         Some(out)
     }
-    fn select(&mut self, root: u32, service: &str) -> Option<(usize, u32)> {
+    fn active_set(&mut self, root: u32, service: &str) -> Option<u32> {
         let keys = self.subkeys(root)?;
         check(!keys.contains_key("currentcontrolset"))?;
         let select_id = *keys.get("select")?;
@@ -390,9 +392,15 @@ impl<'a> Hive<'a> {
                 }
             }
         }
-        let services = *active_keys.get("services")?;
+        check(u32_at(self.cell(active)?, 24)? == 0)?;
+        Some(active)
+    }
+
+    fn select(&mut self, root: u32, service: &str) -> Option<(usize, u32)> {
+        let active = self.active_set(root, service)?;
+        let services = *self.subkeys(active)?.get("services")?;
         let target = *self.subkeys(services)?.get(&service.to_ascii_lowercase())?;
-        for id in [active, services, target] {
+        for id in [services, target] {
             check(u32_at(self.cell(id)?, 24)? == 0)?;
         }
         for (name, id) in self.subkeys(target)? {
@@ -511,6 +519,39 @@ fn profile(mut fields: BTreeMap<String, Value<'_>>, service: &str) -> Option<(us
 /// The caller must separately exclude SYSTEM.LOG and hold the validated files.
 pub(super) fn logs_clean(hive: &[u8], log1: &[u8], log2: &[u8]) -> bool {
     Hive::open(hive).is_some() && logs::verified(hive, log1, log2).is_some()
+}
+
+/// Isolated lab network targets can have multiple prior log generations.
+/// The service transaction keeps the original single-generation policy.
+pub(super) fn network_logs_clean(hive: &[u8], log1: &[u8], log2: &[u8]) -> bool {
+    Hive::open(hive).is_some() && logs::network(hive, log1, log2).is_some()
+}
+
+/// Read-only inventory of registrations. No write offset or authorization.
+pub(super) fn adapter_overview(system: &[u8]) -> Option<Vec<String>> {
+    network::adapter_overview(system)
+}
+
+/// Read-only WinHTTP summary. Proxy endpoints never leave the parser.
+pub(super) fn proxy_overview(software: &[u8]) -> Option<Vec<String>> {
+    network::proxy_overview(software)
+}
+
+/// One Microsoft Hyper-V network device in the lab profile. The returned
+/// flag is offline configuration, not confirmation of presence or link state.
+pub(super) fn inspect_adapter(system: &[u8]) -> Option<(usize, u32)> {
+    network::adapter(system)
+}
+
+/// Absolute byte offset and WinHTTP access flags for the lab's only two
+/// admitted representations. A DIRECT setting does not imply connectivity.
+pub(super) fn inspect_proxy(software: &[u8]) -> Option<(usize, u32)> {
+    network::proxy(software)
+}
+
+/// Private RAM only. Revalidate before and after the canonical projection.
+pub(super) fn apply_projection(software: &mut [u8]) -> Option<usize> {
+    network::project(software)
 }
 
 /// Absolute byte offset and inline REG_DWORD. A value of 2 is already
