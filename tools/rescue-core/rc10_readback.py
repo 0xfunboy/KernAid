@@ -472,7 +472,10 @@ def binary_evidence(name, files):
 def journal_report(service, entries, folder, active, logs):
     report = {name: evidence(data) for name, data in entries.items()}
     phases = entries.get("phases.v1", b"")
-    report["phases"] = phases.decode("ascii") if phases in (b"A", b"AV", b"AVU", b"AVUR") else "unknown"
+    # Keep every completed apply/verify/undo/restore cycle when a later
+    # technician request reuses the same immutable, validated backup.
+    valid = len(phases) <= 256 and re.fullmatch(rb"(?:AVUR)*A(?:V(?:UR?)?)?", phases)
+    report["phases"] = phases.decode("ascii") if valid else "unknown"
     report["plan_valid"] = False
     if "SYSTEM.before" not in entries:
         return report

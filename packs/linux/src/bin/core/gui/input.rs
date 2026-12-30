@@ -325,6 +325,8 @@ impl Decoder {
         let shift = self.shift.contains(&true);
         if self.altgr {
             return match code {
+                12 => Some('`'),
+                13 => Some('~'),
                 18 => Some('€'),
                 26 => Some(if shift { '{' } else { '[' }),
                 27 => Some(if shift { '}' } else { ']' }),
@@ -379,6 +381,28 @@ mod tests {
         Pointer {
             pos: [512, 384],
             max: [1023, 767],
+        }
+    }
+
+    #[test]
+    fn italian_keyboard_covers_every_printable_ascii_character_for_wifi() {
+        let mut available = [false; 128];
+        for altgr in [false, true] {
+            for shift in [false, true] {
+                let keys = Decoder {
+                    altgr,
+                    shift: [shift, false],
+                    ..Default::default()
+                };
+                for code in 2..=86 {
+                    if let Some(ch) = keys.italian(code).filter(char::is_ascii) {
+                        available[ch as usize] = true;
+                    }
+                }
+            }
+        }
+        for code in b' '..=b'~' {
+            assert!(available[usize::from(code)], "missing key {code}");
         }
     }
 

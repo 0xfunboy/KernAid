@@ -24,7 +24,7 @@ pub(crate) use link::{Link, NetworkReport};
 #[cfg(feature = "rescue-windows-offline-lab")]
 mod quarantine;
 mod runtime;
-pub(crate) use runtime::prepare_gpu;
+pub(crate) use runtime::{prepare_gpu, prepare_wifi};
 mod service_hive;
 #[cfg(feature = "rescue-windows-offline-lab")]
 mod transfer;

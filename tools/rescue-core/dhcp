@@ -5,6 +5,13 @@ set -efu
 bb=/usr/bin/busybox
 umask 077
 case "$interface" in
+    wlan[0-9]*)
+        case "${interface#wlan}" in *[!0-9]*) exit 1 ;; esac
+        if [ "$1" != deconfig ]; then
+            [ -d "/sys/class/net/$interface/phy80211" ] && [ ! -e /run/net-disabled ] || exit 1
+            read -r nic </run/wifi-selected
+            [ "$nic" = "$interface" ] || exit 1
+        fi ;;
     eth[0-9]*|en[0-9a-z]*|usb[0-9]*) ;;
     *) exit 1 ;;
 esac

@@ -1,8 +1,12 @@
 # Stato di KernAid
 
-**30 dicembre 2026 · Rescue RC17 L3 e Windows P97 · x64 · collaudo privato**
+**30 dicembre 2026 · Rescue RC18 M3 e Windows P97 · x64 · collaudo privato**
 
-Il [verbale RC17](RESCUE_AI_RC17.md) indica le impronte delle due immagini, il perimetro del collaudo, i risultati e i limiti. L’app Windows è alla versione `0.3.0.97`. Le firme e le marche temporali BISP&D S.R.L. riguardano gli eseguibili Windows.
+Il [verbale RC18](RESCUE_AI_RC18.md) indica le impronte delle due immagini, il perimetro del collaudo, i risultati e i limiti. L’app Windows è alla versione `0.3.0.97`. Le firme e le marche temporali BISP&D S.R.L. riguardano gli eseguibili Windows.
+
+## RC18 M3 e P97
+
+**F4 → W** collega Rescue a una rete WPA2 o WPA3 Personal. **F3** apre la chat, **F4 → W → D** scollega la radio. In M3 due prove con radio simulate hanno raggiunto GemRouter e Microsoft Learn, inclusa una seconda autenticazione dopo una password errata. Una terza ha verificato l’annullamento e la perdita del segnale. **F6 → W** conserva la misura passiva separata. Il laboratorio ha ripetuto dalla chat gli interventi su stampa e ricerca di Windows 11 dopo un rollback completo del registro interessato. Windows 11 ha avviato entrambi i servizi dopo la riparazione M3. Microsoft Print to PDF ha prodotto una pagina verificata e Windows Search ha ritrovato il documento di prova.
 
 ## RC17 L3 e P97
 
@@ -93,6 +97,8 @@ La chiavetta RC9 C3 corrisponde al commit `495cc8e`. La revisione successiva ges
 Il consulto remoto può fallire la validazione. Nella prova B3 del Boot Manager è servita una nuova sessione. Per WinRE è bastata la correzione automatica. In caso di errore rimane la diagnosi locale. Il modello non sceglie il disco e non conferma gli interventi.
 
 ## Cosa manca per la 1.0
+
+- Provare il collegamento Wi-Fi senza cavo su schede Intel, MediaTek e Realtek fisiche. Verificare anche la tastiera italiana, la disconnessione, il ritorno a Ethernet e il riavvio senza profilo Wi-Fi salvato.
 
 - Provare la stessa immagine su fisso e portatile con bus USB reale, anche senza rete. Controllare compatibilità del firmware, input, video, preferenze e riuso della cache. Verificare anche la perdita di alimentazione durante una scrittura su FAT.
 - Verificare altre revisioni di Windows, driver OEM su periferiche reali, rollback e ripristino da immagine su un disco indipendente. Provare recupero dopo interruzione, copie di grandi dimensioni e ripristino su un secondo disco fisico.

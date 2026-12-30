@@ -36,6 +36,8 @@ mod probes;
 mod tools;
 #[path = "core/triage.rs"]
 mod triage;
+#[path = "core/wifi.rs"]
+mod wifi;
 
 const SCAN_LIMIT: Duration = Duration::from_secs(8);
 const PAGE: usize = 8;
@@ -478,6 +480,7 @@ fn main() -> ExitCode {
                 }
                 gui::run().unwrap_or(ExitCode::FAILURE)
             }
+            ("--wifi-client", Some(nic), None) => wifi::client(&nic),
             ("--drivers", Some(group), None) => drivers::run(&group),
             _ => ExitCode::FAILURE,
         };
@@ -522,7 +525,7 @@ fn main() -> ExitCode {
             "Nessun volume montato. Per i dati importanti lavora su una copia.".to_owned();
         loop {
             print!(
-                "\x1b[2J\x1b[H\x1b[1;36m  KernAid   /   Rescue AI   0.1.0-rc.17\x1b[0m      SOLA LETTURA\n\n"
+                "\x1b[2J\x1b[H\x1b[1;36m  KernAid   /   Rescue AI   0.1.0-rc.18\x1b[0m      SOLA LETTURA\n\n"
             );
             let net = network::current();
             network::show(net);

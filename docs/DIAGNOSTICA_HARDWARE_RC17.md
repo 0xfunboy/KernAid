@@ -1,4 +1,4 @@
-# KernAid Rescue RC17 · Diagnostica hardware dalla chiavetta
+# KernAid Rescue RC17 e RC18 · Diagnostica hardware dalla chiavetta
 
 Avvia il PC dalla chiavetta, scegli **KernAid grafico** e premi **F6** oppure fai clic su **Hardware**. Attendi il rapporto. Premi **M** per la RAM, **W** per il segnale radio, **V** per la prova schermo o **S** per scegliere un SSD. Le prove sono locali e non richiedono GemRouter. Il normale avvio grafico può acquisire un indirizzo via Ethernet.
 
@@ -47,7 +47,9 @@ Il tecnico registra l’esito. Se vedi un’anomalia, annota numero della figura
 
 ## Wi-Fi nella sessione Rescue
 
-Solo la richiesta grafica **Hardware**, compresa la ripetizione con **R**, avvia il caricamento dei driver radio. La fase ha un limite di due secondi e può lasciare una copertura parziale. La riga **Rete PCI 0280** viene raccolta prima del caricamento. Se segnala un possibile controller senza driver, ripeti una volta con **R** e confronta anche le interfacce Wi-Fi. La classe PCI da sola non identifica una radio e non include le chiavette USB.
+In RC18, per usare GemRouter stacca il cavo e premi **F4 → W**. Scrivi il nome della rete, premi **Invio**, digita la password mascherata, poi premi **Invio**. Prova **F3** solo quando compare il collegamento. Se la rete richiede credenziali aziendali o un portale web, passa a Ethernet o a un hotspot WPA2/WPA3 Personal. **F4 → W → D** disconnette la radio. **F6 → W** è la prova separata del segnale e richiede una radio inattiva.
+
+La richiesta grafica **Hardware**, compresa la ripetizione con **R**, avvia il caricamento dei driver radio. In RC18 puoi caricarli anche quando chiedi una connessione. La fase ha un limite di due secondi e può lasciare una copertura parziale. La riga **Rete PCI 0280** viene raccolta prima del caricamento. Se segnala un possibile controller senza driver, ripeti una volta con **R** e confronta anche le interfacce Wi-Fi. La classe PCI da sola non identifica una radio e non include le chiavette USB.
 
 | Famiglia inclusa | Moduli per i dispositivi |
 | --- | --- |
@@ -86,7 +88,7 @@ Nel menu di avvio scegli **Emergenza - testo senza rete**. Al prompt premi **H**
 
 ## Qualifica fisica sul fisso e sul portatile
 
-Ripeti la lista per ciascun PC di laboratorio. Prepara la chiavetta RC17, alimentazione stabile, un cavo e una porta Ethernet funzionanti, un SSD di prova senza dati importanti e un elenco dei modelli di rete installati. Se disponibili, usa un SSD SATA su una macchina e un NVMe sull’altra. Per la prova radio serve almeno una scheda della tabella.
+Ripeti la lista per ciascun PC di laboratorio. Prepara la chiavetta della versione da collaudare, alimentazione stabile, un cavo e una porta Ethernet funzionanti, un SSD di prova senza dati importanti e un elenco dei modelli di rete installati. Se disponibili, usa un SSD SATA su una macchina e un NVMe sull’altra. Per la prova radio serve almeno una scheda della tabella.
 
 - [ ] Avvia a freddo senza cavo. Attendi la panoramica e apri F6. La schermata deve restare utilizzabile anche in assenza di rete. Registra eventuali tempi scaduti.
 - [ ] Scorri fino alla voce firmware. Verifica che le righe siano leggibili, che i calcoli risultino corretti e che il rapporto indichi la quantità effettiva di RAM provata. Registra ogni misura mancante separatamente.
@@ -94,6 +96,7 @@ Ripeti la lista per ciascun PC di laboratorio. Prepara la chiavetta RC17, alimen
 - [ ] Per Intel i915 o AMD amdgpu compatibili ripeti l’avvio con la voce GPU e usa **G → Invio** da F6. Confronta il tipo di GPU rilevato con quello installato.
 - [ ] Premi **V**. Controlla le sette figure, la scomparsa del cursore e la permanenza del colore in assenza di comandi. Prova **0** per rivedere la guida e **Esc** per recuperare lo stesso rapporto. Annota risoluzione e difetti visivi.
 - [ ] Collega il cavo alla porta attiva. Attendi la negoziazione e premi **R** nella pagina Hardware. Il numero di collegamenti deve aumentare sulla porta provata. Annota velocità ed errori. Scollega il cavo e ripeti il controllo.
+- [ ] In RC18, prova una rete di laboratorio senza cavo. Controlla prima il rifiuto di una password errata, poi il collegamento con la password corretta. In F3 chiedi «Cerca sul web driver». Annota l’esito di GemRouter e della ricerca, senza salvare identificativi della rete. Scollegati, riavvia e verifica che Rescue non si riconnetta da solo.
 - [ ] Con una scheda Wi-Fi prevista, confronta il primo rapporto e la ripetizione. Cerca un’interfaccia radio effettiva. La sola riga dei moduli caricati non basta. Prova **W → Invio** con una sola radio inattiva. Annota il valore e lo stato finale della radio. Se la misura manca, registra il messaggio intero.
 - [ ] Esegui la lettura sul solo SSD di prova idoneo. Cerca **64/64** e annota i tempi. Se il controllo si ferma prima, conserva la dicitura precisa.
 - [ ] Se hai un disco rotazionale di laboratorio sano e identificato, verifica che il campionamento SSD venga rifiutato. Non provocare guasti né scollegare unità durante la prova.
@@ -103,7 +106,7 @@ Ripeti la lista per ciascun PC di laboratorio. Prepara la chiavetta RC17, alimen
 
 Compila una riga per macchina e per avvio. Usa **superato**, **fallito** o **non verificato** per ciascuna prova. Una funzione assente resta non verificata. Riporta gli errori a parte con la sequenza dei tasti. Evita seriali, indirizzi di rete, nomi delle reti e dati del cliente.
 
-| Macchina e versione RC17 | Avvio e modalità | CPU e RAM | Video e sensori | Ethernet | Scheda Wi-Fi e segnale | SSD e conteggio | Firmware e note |
+| Macchina e versione Rescue | Avvio e modalità | CPU e RAM | Video e sensori | Ethernet | Scheda Wi-Fi e segnale | SSD e conteggio | Firmware e note |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Fisso | | | | | | | |
 | Portatile | | | | | | | |

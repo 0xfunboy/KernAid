@@ -9,15 +9,19 @@ from usb_single import LAYOUT,signed_launcher
 from rc7 import library
 
 
-RELEASES = {f"0.1.0-rc.{version}": version for version in range(8, 18)}
+RELEASES = {f"0.1.0-rc.{version}": version for version in range(8, 19)}
 
 
 def verify_release(app, private, release):
     require(release in RELEASES, "unknown image version")
     rc = RELEASES[release]
-    for version in range(10, 18):
+    for version in range(10, 19):
         badge = f"RESCUE   /   RC{version}".encode("ascii")
         require((badge in app) == (rc == version), "wrong UI release")
+    if rc == 18:
+        require(all(marker in app for marker in (b"KernAid P97", b"0.1.0-rc.18", b"KERNAID_GUI_RAM_RESULT",
+                    b"KERNAID_GUI_GPU_RESULT", b"KERNAID_GPU_PACK_OK", b"KERNAID_WIFI_PACK_OK",
+                    b"KERNAID_GUI_WLAN_CONNECTED")), "RC18 features missing")
     if rc == 17:
         require(all(marker in app for marker in (b"KernAid P97", b"0.1.0-rc.17", b"KERNAID_GUI_RAM_RESULT",
                     b"KERNAID_GUI_WIFI_RESULT", b"KERNAID_GUI_GPU_RESULT", b"KERNAID_GPU_PACK_OK")), "RC17 features missing")
@@ -76,6 +80,11 @@ def main(release="0.1.0-rc.8"):
     if rc >= 17:
         import rc17_payload
         rc17_payload.add(files, windows, args.cache)
+    if rc >= 18:
+        import rc18_payload
+        rc18_payload.add(files, windows, args.cache)
+        for script in ("net-up", "dhcp"):
+            files[script] = usb.read_file(build.HERE / script, 64 << 10).replace(b"\r\n", b"\n")
     files["etc/passwd"] = b"root:x:0:0:root:/root:/bin/false\nclamav:x:65534:65534:scanner:/tmp:/bin/false\n"
     files["etc/group"] = b"root:x:0:\nclamav:x:65534:\n"
     app = usb.read_file(args.binary, 8 << 20)

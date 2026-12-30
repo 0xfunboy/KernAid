@@ -75,21 +75,45 @@ linked() {
     bounded grep -qx 1 "$port/carrier" 2>/dev/null
 }
 
+# Only the local Wi-Fi worker selects an authenticated station. No radio
+# lookup or activation in the Ethernet boot path.
+selection() {
+    selected=
+    if [ -s /run/wifi-selected ]; then
+        read -r selected </run/wifi-selected || selected=
+        case "$selected" in
+            wlan[0-9]*) case "${selected#wlan}" in *[!0-9]*) selected= ;; esac ;;
+            *) selected= ;;
+        esac
+    fi
+}
+
 state scanning
 pending=/run/net-lo.pending
 bounded ip link set lo up
 while :; do
     result=no-device
     timed_out=0
-    for port in /sys/class/net/eth* /sys/class/net/en* /sys/class/net/usb*; do
-        [ -d "$port" ] && [ ! -d "$port/wireless" ] || continue
+    selection
+    if [ -n "$selected" ]; then
+        set -- "/sys/class/net/$selected"
+    else
+        set -- /sys/class/net/eth* /sys/class/net/en* /sys/class/net/usb*
+    fi
+    for port do
+        [ -d "$port" ] || continue
         nic=${port##*/}
         case "$nic" in *[!A-Za-z0-9_.-]*) continue ;; esac
-        case "$nic" in eth[0-9]*|en[0-9a-z]*|usb[0-9]*) ;; *) continue ;; esac
+        selection
+        case "$nic" in
+            wlan*) [ "$selected" = "$nic" ] && [ -d "$port/phy80211" ] || continue ;;
+            eth[0-9]*|en[0-9a-z]*|usb[0-9]*) [ -z "$selected" ] && [ ! -d "$port/wireless" ] || continue ;;
+            *) continue ;;
+        esac
         [ "$result" != no-device ] || result=no-link
         pending="/run/net-$nic.pending"
         available || { timed_out=1; continue; }
-        bounded ip link set "$nic" up || continue
+        [ "$selected" = "$nic" ] || bounded ip link set "$nic" up || continue
         linked || continue
         result=no-lease
         state dhcp
@@ -100,6 +124,11 @@ while :; do
         client=$!
         elapsed=0
         while kill -0 "$client" 2>/dev/null && [ ! -e /run/net-refresh ]; do
+            selection
+            case "$nic" in
+                wlan*) [ "$selected" = "$nic" ] || break ;;
+                *) [ -z "$selected" ] || break ;;
+            esac
             [ ! -e /run/net-rejected ] || break
             linked || { result=no-link; break; }
             if [ -f /run/net-ready ]; then

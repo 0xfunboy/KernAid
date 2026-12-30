@@ -16,11 +16,22 @@ fn status(token: &str, leased: bool) -> (&'static str, &'static str) {
     }
     match token {
         "no-device" => ("no-device", "nessuna scheda"),
-        "no-link" => ("no-link", "controlla il cavo"),
+        "no-link" => ("no-link", "nessun collegamento"),
         "dhcp" => ("dhcp", "richiesta DHCP"),
         "no-lease" => ("no-lease", "DHCP non riuscito"),
         "timeout" => ("timeout", "scheda lenta, riprovo"),
         _ => ("scanning", "ricerca in corso"),
+    }
+}
+
+pub(super) fn kind() -> &'static str {
+    if fs::read_to_string("/run/net-ready").map_or_else(
+        |_| Path::new("/run/wifi-selected").is_file(),
+        |s| s.starts_with("wlan"),
+    ) {
+        "Wi-Fi"
+    } else {
+        "Ethernet"
     }
 }
 
@@ -41,7 +52,8 @@ pub(super) fn refresh() -> &'static str {
 
 pub(super) fn show(state: (&str, &str)) {
     print!(
-        "  \x1b[1;36m[Invio] Diagnosi AI\x1b[0m   Gemrouter   |   Ethernet {}",
+        "  \x1b[1;36m[Invio] Diagnosi AI\x1b[0m   Gemrouter   |   {} {}",
+        kind(),
         state.1
     );
     mark(&format!("KERNAID_NET state={}", state.0));

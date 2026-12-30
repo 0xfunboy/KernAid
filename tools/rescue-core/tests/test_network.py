@@ -43,6 +43,7 @@ case "$1" in
                 "$bb" sleep 2
                 router=192.0.2.9 /dhcp renew ;;
             eth4|eth5) /dhcp bound ;;
+            wlan0) dns=192.0.2.19 /dhcp bound ;;
             *) echo UNEXPECTED_CLIENT; exit 1 ;;
         esac
         exec "$bb" sleep 120 ;;
@@ -92,6 +93,22 @@ for fault in ip cleanup renewal; do
 done
 /net-up
 expect /run/net-ready eth5
+expect /etc/resolv.conf 'nameserver 192[.]0[.]2[.]2'
+# A station with carrier is ineligible until the authenticated worker
+# selects it. Stale renewals must not bring its resolver back after logout.
+$bb mkdir -p /run/nics/wlan0/phy80211
+echo 1 >/run/nics/wlan0/carrier
+if interface=wlan0 ip=192.0.2.8 mask=24 router=192.0.2.1 dns=192.0.2.19 /dhcp bound; then exit 1; fi
+expect /run/net-ready eth5
+for port in eth0 eth1 eth2 eth3 eth4; do
+    $bb mv "/run/nics/$port" "/run/$port"
+done
+echo wlan0 >/run/wifi-selected
+expect /run/net-ready wlan0
+expect /etc/resolv.conf 'nameserver 192[.]0[.]2[.]19'
+$bb rm /run/wifi-selected
+expect /run/net-ready eth5
+if interface=wlan0 ip=192.0.2.8 mask=24 router=192.0.2.1 dns=192.0.2.19 /dhcp renew; then exit 1; fi
 expect /etc/resolv.conf 'nameserver 192[.]0[.]2[.]2'
 kill "$manager"
 wait "$manager"

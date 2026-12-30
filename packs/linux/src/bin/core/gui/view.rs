@@ -12,6 +12,8 @@ use super::{
 mod bench;
 #[path = "windows.rs"]
 mod windows;
+#[path = "wireless.rs"]
+mod wireless;
 
 const BG: Color = 0xf2f5f8;
 const WHITE: Color = 0xffffff;
@@ -173,6 +175,8 @@ fn panel(c: &mut Canvas, r: Rect) {
 fn target(c: &Canvas, app: &mut App, r: Rect, a: Action) -> bool {
     let active_control = if app.desk.busy() {
         Action::StopOffline
+    } else if app.wlan_busy() {
+        Action::Wifi(super::wlan::Control::Cancel)
     } else if app.testing() {
         Action::CancelTest
     } else {
@@ -232,11 +236,12 @@ fn sidebar(c: &mut Canvas, app: &mut App, w: i32) {
         WHITE,
         "KernAid",
     );
-    c.text(left + 45, 51, 11, true, 0x93afc3, "RESCUE   /   RC17");
+    c.text(left + 45, 51, 11, true, 0x93afc3, "RESCUE   /   RC18");
     let muted = 0xabc0d0;
     c.rect(Rect(left, 84, w - 2 * left, 1), 0, 0x293f52);
     let page = match app.page {
         Page::Review | Page::Credential | Page::Reply => Page::Assistant,
+        Page::Wlan => Page::Drivers,
         p => p,
     };
     let actions = [
@@ -344,6 +349,7 @@ fn header(c: &mut Canvas, app: &mut App, x: i32, w: i32) {
         Page::Handoff => "Rapporto",
         Page::Confirm => "Conferma locale",
         Page::Drivers => "Rete e driver",
+        Page::Wlan => "Connessione Wi-Fi",
         Page::Hardware => "Diagnostica hardware",
         Page::Extended(Probe::Ram) => "RAM · prova estesa",
         Page::Extended(Probe::Gpu) => "GPU e memoria video",
@@ -365,11 +371,7 @@ fn header(c: &mut Canvas, app: &mut App, x: i32, w: i32) {
         INK,
         title,
     );
-    let net = if app.net.0 == "ready" {
-        "Ethernet · DHCP attivo".to_owned()
-    } else {
-        format!("Ethernet · {}", app.net.1)
-    };
+    let net = format!("{} · {}", app.net_kind, app.net.1);
     let width = c.measure(&net, 13, true) + 43;
     let r = Rect(x + w - width, if small { 15 } else { 24 }, width, 34);
     let (col, bg) = if app.net.0 == "ready" {
@@ -766,14 +768,22 @@ fn drivers(c: &mut Canvas, app: &mut App, r: Rect) {
     let bh = if h < 520 { 125 } else { 163 };
     panel(c, Rect(x, y, w, bh));
     icon(c, x + 22, y + 21, Icon::Net, TEAL);
-    c.text(x + 54, y + 21, 19, true, INK, "Ethernet");
+    c.text(x + 54, y + 21, 19, true, INK, app.net_kind);
+    button(
+        c,
+        app,
+        Rect(x + w - 342, y + 15, 136, 38),
+        Action::Open(Page::Wlan),
+        "Wi-Fi   W",
+        true,
+    );
     button(
         c,
         app,
         Rect(x + w - 194, y + 15, 174, 38),
         Action::Renew,
         "Rinnova DHCP   C",
-        true,
+        false,
     );
     let status = app.net.1;
     c.text(
@@ -786,9 +796,9 @@ fn drivers(c: &mut Canvas, app: &mut App, r: Rect) {
     );
     let hint = match app.net.0 {
         "ready" => "Indirizzo assegnato. La connessione all’AI verrà verificata solo all’invio.",
-        "no-link" => "Verifica il cavo o prova un’altra porta. La ricerca continua in automatico.",
-        "no-device" => "Prova un adattatore Ethernet USB. La ricerca continua in automatico.",
-        _ => "Il sistema prova le porte disponibili. Puoi continuare con i controlli locali.",
+        "disabled" => "Rete disattivata in emergenza. Riavvia in Diagnosi assistita.",
+        "no-link" | "no-device" => "Senza cavo? Premi W per collegarti al Wi-Fi e usare GemRouter.",
+        _ => "Premi W per gestire il Wi-Fi. Puoi continuare con i controlli locali.",
     };
     let msg = c.fit(hint, 14, false, w - 44);
     c.text(x + 22, y + 95, 14, false, MUTED, &msg);
@@ -799,7 +809,7 @@ fn drivers(c: &mut Canvas, app: &mut App, r: Rect) {
             14,
             false,
             MUTED,
-            "In questa versione la connessione richiede una rete cablata con DHCP.",
+            "Wi-Fi WPA2 e WPA3 Personal · Le credenziali restano nella sessione.",
         );
     }
     let y = y + bh + gap;
@@ -859,6 +869,16 @@ fn compose(c: &mut Canvas, app: &mut App, r: Rect) {
             "Nessun invio · F4 per la rete"
         },
     );
+    if !online && app.net.0 != "disabled" && app.offline_context.is_none() {
+        button(
+            c,
+            app,
+            Rect(x + w - 188, y + 24, 164, 40),
+            Action::Open(Page::Wlan),
+            "Connetti Wi-Fi",
+            false,
+        );
+    }
     c.text(
         left,
         y + 94,
@@ -879,7 +899,7 @@ fn compose(c: &mut Canvas, app: &mut App, r: Rect) {
             false,
             MUTED,
             if app.offline_context.is_some() && !online {
-                "Riepilogo Windows in locale. Per consultare GemRouter collega il cavo di rete."
+                "Riepilogo Windows in locale. Per GemRouter usa il cavo o il Wi-Fi (F4, W)."
             } else if app.offline_context.is_some() {
                 "Riepilogo Windows allegato. Controlla l’anteprima prima dell’invio."
             } else {
@@ -1200,6 +1220,7 @@ pub(super) fn draw(c: &mut Canvas, app: &mut App) {
         Page::Handoff => windows::handoff(c, app, rect),
         Page::Confirm => windows::confirmation(c, app, rect),
         Page::Drivers => drivers(c, app, rect),
+        Page::Wlan => wireless::draw(c, app, rect),
         Page::Hardware | Page::SsdResult => bench::report(c, app, rect),
         Page::Extended(kind) => bench::extended(c, app, rect, kind),
         Page::Screen(_) => bench::screen(c, app, rect),
@@ -1280,7 +1301,13 @@ pub(super) fn draw(c: &mut Canvas, app: &mut App) {
             "{}   {} s    ·    {}",
             work.label,
             work.started.elapsed().as_secs(),
-            if app.testing() {
+            if app.wlan_busy() {
+                if app.wlan.connecting && !app.wlan.cancelling() {
+                    "Esc   Annulla"
+                } else {
+                    "Attendi il rilascio della rete"
+                }
+            } else if app.testing() {
                 "Esc   Interrompi"
             } else {
                 "F10   Console"
@@ -1296,6 +1323,13 @@ pub(super) fn draw(c: &mut Canvas, app: &mut App) {
                     "Invio   Assistente AI      ·      Tab   Seleziona      ·      F10   Console testuale"
                 }
                 Page::Storage => "Verifica NTFS limitata. In caso di guasto, lavora su una copia.",
+                Page::Drivers => "W   Gestisci Wi-Fi   ·   C   Rinnova DHCP   ·   Esc   Panoramica",
+                Page::Wlan if app.wlan.session => {
+                    "F3   Assistente AI   ·   D   Disconnetti   ·   Esc   Rete e driver"
+                }
+                Page::Wlan => {
+                    "Tab   Cambia campo   ·   Invio   Avanti o connetti   ·   Esc   Esci e svuota"
+                }
                 Page::Hardware => {
                     "M  RAM   ·   G  GPU   ·   W  Wi-Fi   ·   V  Schermo   ·   S  SSD   ·   R  Ripeti   ·   Esc  Esci"
                 }

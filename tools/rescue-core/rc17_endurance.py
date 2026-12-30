@@ -17,9 +17,8 @@ from rc9_trial import (IMG, PINS, QEMU, check_regular, digest, guest, require,
                        screenshot, tool)
 from rc17_review import check_drives, event, press
 import rc17_media
+import rc18_media
 
-LAB = rc17_media.LAB
-BUILD = "L3key"
 RAM_MIB = 1280
 USB_BYTES = 128_000_000_000
 
@@ -94,21 +93,24 @@ def exercise(m):
                 serial_sha256=sha256(serial).hexdigest())
 
 
-def run(pin, attempt):
+def run(pin, attempt, *, rc18=False):
     require(re.fullmatch("[a-f0-9]{64}", pin) and 1 <= attempt <= 99, "invalid pin or attempt")
-    require(LAB == Path("D:/ailab/KernAid-RC17-Lab"), "unexpected lab directory")
-    check_regular(LAB, folder=True)
-    master = LAB / BUILD / rc17_media.KEYLESS
+    media = rc18_media if rc18 else rc17_media
+    release, tag = ("KernAid-RC18", "M2key") if rc18 else ("KernAid-RC17", "L3key")
+    lab = media.LAB
+    require(lab == Path("D:/ailab") / (release + "-Lab"), "unexpected lab directory")
+    check_regular(lab, folder=True)
+    master = lab / tag / media.KEYLESS
     if not master.exists():
-        master = LAB.parent / "KernAid-RC17" / "Senza-chiave" / rc17_media.KEYLESS
+        master = lab.parent / release / "Senza-chiave" / media.KEYLESS
     check_regular(master)
-    for folder in (LAB / "tmp", LAB / "Prove"):
+    for folder in (lab / "tmp", lab / "Prove"):
         folder.mkdir(exist_ok=True)
         check_regular(folder, folder=True)
-    os.environ["TEMP"] = os.environ["TMP"] = str(LAB / "tmp")
+    os.environ["TEMP"] = os.environ["TMP"] = str(lab / "tmp")
     require(all(digest(x) == PINS[x] for x in (QEMU, IMG)), "unexpected lab tools")
-    rc17_media.audit(master, pin, False)
-    work = LAB / "Prove" / f"{BUILD}-endurance-{attempt}"
+    media.audit(master, pin, False)
+    work = lab / "Prove" / f"{tag}-endurance-{attempt}"
     work.mkdir()
     check_regular(work, folder=True)
     usb = work / "removable.qcow2"
@@ -145,7 +147,7 @@ def run(pin, attempt):
                 raise
     finally:
         require(digest(master) == pin and digest(usb) == overlay_pin, "USB or read-only overlay changed")
-    result = dict(build=BUILD, attempt=attempt, usb_sha256=pin, overlay_sha256=overlay_pin,
+    result = dict(build=tag, attempt=attempt, usb_sha256=pin, overlay_sha256=overlay_pin,
                   step="endurance", guest_ram_mib=RAM_MIB, exercise=proof)
     with (work / "result.json").open("x", encoding="ascii") as f:
         json.dump(result, f, indent=2)
@@ -157,7 +159,8 @@ if __name__ == "__main__":
     cli.add_argument("--sha256", required=True)
     cli.add_argument("--attempt", type=int, default=1)
     cli.add_argument("--large", action="store_true", help="6.25 GiB VM, require a sample larger than 4 GiB")
+    cli.add_argument("--rc18", action="store_true")
     cfg = cli.parse_args()
     if cfg.large:
         RAM_MIB = 6400
-    run(cfg.sha256.lower(), cfg.attempt)
+    run(cfg.sha256.lower(), cfg.attempt, rc18=cfg.rc18)

@@ -125,7 +125,16 @@ class TrialTests(unittest.TestCase):
             root = base + 481 * 512
             data = root + 512 * 32
             length = struct.unpack_from("<I", source, root + 92)[0]
-            self.assertEqual(usb.sha(memoryview(source)[data:data + length]), single.LAUNCHER_SHA256[False])
+            # RC18 reserves two more hidden extents and moved the EFI root
+            # entry. The old scratch cluster 50000 now belongs to the GPU.
+            rc18 = source[root+256:root+268] == b"WIFI18  BIN\x07"
+            pin = single.LAUNCHER_SHA256[False]
+            free = 50000
+            if rc18:
+                self.assertEqual(usb.sha(memoryview(source)), "e8c569404e55f2e5801b9e9a8f17d83b6f984033e84440b0855bcca5bc788314")
+                pin = "a53dff1239bdc68125376fd12a439741078fc9125ada90b0e26985ae3e37697f"
+                free = 60000
+            self.assertEqual(usb.sha(memoryview(source)[data:data + length]), pin)
             count = trial_disk.check_fat(source, source)
             self.assertGreater(count, 10000)
             # RC5 ends at the EFI directory. RC6 also embeds a read-only,
@@ -139,18 +148,31 @@ class TrialTests(unittest.TestCase):
                 self.assertEqual(source[start:start + 12], b"KA-RC6-TOOLS")
                 self.assertGreater(size, 128 << 20)
                 self.assertLessEqual(start + size, data + (30000 - 2) * 16384)
-                self.assertEqual(source[root + 160:root + 172], b"EFI        \x16")
-                protected = [root + 139, start, start + size - 1, root + 171]
-                slot = root + 6 * 32
+                protected = [root + 139, start, start + size - 1]
+                efi = root + 160
+                if rc18:
+                    for label, first in ((b"GPU17   BIN\x07", 32768), (b"WIFI18  BIN\x07", 57600)):
+                        row = efi + 32
+                        self.assertEqual(source[row:row+12], label)
+                        cluster, size = struct.unpack_from("<HI", source, row + 26)
+                        self.assertEqual(cluster, first)
+                        start = data + (first - 2) * 16384
+                        protected.extend((row + 11, start, start + size - 1))
+                        efi += 64
+                self.assertEqual(source[efi:efi + 12], b"EFI        \x16")
+                protected.append(efi + 11)
+                slot = efi + 32
             else:
                 self.assertEqual(source[root + 96:root + 108], b"EFI        \x16")
                 slot = root + 4 * 32
             self.assertFalse(any(source[slot:data]))
             # A guest can add a small file in an unallocated cluster.
-            result[slot:slot + 32] = usb.short_entry(b"NEW     TXT", 32, 50000, 1)
-            result[data + (50000 - 2) * 16384] = 65
+            self.assertEqual(source[slot], 0)
+            result[slot:slot + 32] = usb.short_entry(b"NEW     TXT", 32, free, 1)
+            result[data + (free - 2) * 16384] = 65
             for fat in (base + 512, base + 241 * 512):
-                struct.pack_into("<H", result, fat + 2 * 50000, 65535)
+                self.assertEqual(struct.unpack_from("<H", source, fat + 2 * free)[0], 0)
+                struct.pack_into("<H", result, fat + 2 * free, 65535)
             self.assertEqual(trial_disk.check_fat(source, result), count)
             for at in (0, base + 11, base + 516, root + 64, root + 107, data + length - 1,
                        data + (30000 - 2) * 16384, data + 30000 * 16384, *protected):

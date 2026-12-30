@@ -67,6 +67,10 @@ case " $($bb cat /proc/cmdline) " in
             ) &
             wait "$gui"
             result=$?
+            if [ -f /run/wifi-selected ]; then
+                $bb rm -f /run/wifi-selected
+                : >/run/net-refresh
+            fi
             # Also disarm the short-lived guard after an early startup failure.
             : >/run/gui.ready
             $bb dd if=/dev/tty1 of=/dev/null bs=4096 count=4 2>/dev/null

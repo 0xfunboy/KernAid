@@ -10,7 +10,7 @@ Avvia **KernAid grafico**, apri **Hardware** con **F6** e scorri fino a **Rete**
 | Qualità | È un valore sulla scala del driver. Confrontalo solo sulla stessa scheda. |
 | Segnale n.d. | Può mancare un collegamento attivo o una misura valida. Da solo questo risultato non indica un guasto. |
 
-Il controllo **F6** carica i driver su richiesta locale e legge solo i collegamenti esistenti. La modalità di emergenza con rete disattivata salta le prove Wi-Fi. Per usare GemRouter su un PC privo di collegamento attivo, predisponi Ethernet.
+Il controllo **F6** carica i driver su richiesta locale e legge solo i collegamenti esistenti. La modalità di emergenza con rete disattivata salta le prove Wi-Fi. In RC17 il consulto GemRouter richiede Ethernet. Da RC18 premi **F4 → W** per inserire il nome della rete e la password, poi apri **F3**.
 
 ## Misurare il segnale prima della connessione
 

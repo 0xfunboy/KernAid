@@ -8,6 +8,7 @@ mod input;
 mod network_job;
 mod ram;
 mod view;
+mod wlan;
 
 use super::{
     Device, Machine, Results, SCAN_LIMIT, Selection, assistant, check_volume, evidence, fs_name,
@@ -37,6 +38,7 @@ enum Page {
     Credential,
     Reply,
     Drivers,
+    Wlan,
     Hardware,
     Extended(Probe),
     Screen(u8), // 0 is the guide. 1..=7 fill the entire firmware framebuffer.
@@ -59,6 +61,7 @@ enum Action {
     ShowHandoff(bool),
     Refresh,
     Renew,
+    Wifi(wlan::Control),
     TestHardware,
     BeginTest(u8),
     CancelTest,
@@ -110,6 +113,7 @@ impl Question {
 
 enum Update {
     Scan(Option<Snapshot>),
+    Wifi(bool, Result<(), String>),
     Hardware(Vec<String>),
     Tested(Vec<String>),
     Ssd(usize, Vec<String>),
@@ -148,6 +152,8 @@ struct App {
     offline_context: Option<String>,
     followup: Option<desk::Followup>,
     net: (&'static str, &'static str),
+    net_kind: &'static str,
+    wlan: wlan::State,
     work: Option<Work>,
     stuck: Option<JoinHandle<Update>>,
     notice: String,
@@ -181,6 +187,8 @@ impl App {
             offline_context: None,
             followup: None,
             net: network::current(),
+            net_kind: network::kind(),
+            wlan: wlan::State::default(),
             work: None,
             stuck: None,
             notice: String::new(),
@@ -219,6 +227,13 @@ impl App {
     }
 
     fn open(&mut self, page: Page) {
+        if self.page == Page::Wlan || page == Page::Wlan {
+            self.wlan = wlan::State::default();
+            if page == Page::Wlan {
+                self.wlan.session = crate::wifi::active();
+                self.allow_click_after = Instant::now() + Duration::from_millis(300);
+            }
+        }
         if matches!(page, Page::Extended(_)) || matches!(self.page, Page::Extended(_)) {
             self.extended = extended::State::default();
         }
@@ -457,6 +472,15 @@ impl App {
             return false;
         };
         if !work.thread.is_finished() {
+            if self.page == Page::Wlan {
+                self.wlan.cancel();
+                self.stuck = Some(work.thread);
+                self.wlan_finished(
+                    false,
+                    Err("Connessione scaduta. Attendi prima di riprovare.".into()),
+                );
+                return true;
+            }
             if matches!(self.page, Page::Extended(_)) {
                 self.extended.cancel();
                 self.stuck = Some(work.thread);
@@ -477,6 +501,11 @@ impl App {
             return true;
         }
         match work.thread.join() {
+            Ok(Update::Wifi(join, result)) => self.wlan_finished(join, result),
+            Err(_) if self.page == Page::Wlan => self.wlan_finished(
+                false,
+                Err("Wi-Fi interrotto. Verifica lo stato della rete.".into()),
+            ),
             Ok(Update::Tested(lines)) => self.extended.lines = lines,
             Err(_) if matches!(self.page, Page::Extended(_)) => {
                 self.extended.lines = vec!["Controllo interrotto. Nessun verdetto.".into()];
@@ -542,6 +571,12 @@ impl App {
     }
 
     fn act(&mut self, a: Action) -> Option<u8> {
+        if self.wlan_busy() {
+            if a == Action::Wifi(wlan::Control::Cancel) {
+                self.wlan.cancel();
+            }
+            return None;
+        }
         if self.testing() {
             if a == Action::CancelTest {
                 self.extended.cancel();
@@ -561,6 +596,9 @@ impl App {
             return None;
         }
         match a {
+            Action::Open(Page::Wlan) if self.net.0 == "disabled" && !crate::wifi::active() => {
+                self.warn("Rete disattivata in emergenza. Riavvia in Diagnosi assistita.");
+            }
             Action::Open(page) => self.open(page),
             Action::Offline(intent) => self.open_volumes(intent),
             Action::SelectVolume(i) if self.page == Page::Volumes => self.choose_volume(i),
@@ -586,6 +624,7 @@ impl App {
             Action::CancelOffline if self.page == Page::Confirm => self.cancel_offline(),
             Action::Refresh => self.refresh(),
             Action::TestHardware => self.test_hardware(),
+            Action::Wifi(control) if self.page == Page::Wlan => self.wlan_act(control),
             Action::BeginTest(level) => self.begin_test(level),
             Action::TestSsd(i) if self.page == Page::SsdChoice => self.test_ssd(i),
             Action::Renew => {
@@ -625,6 +664,16 @@ impl App {
     fn event(&mut self, event: Event) -> Option<Action> {
         use Action::*;
         use Page::*;
+        if self.wlan_busy() {
+            return match event {
+                Event::Escape => Some(Wifi(wlan::Control::Cancel)),
+                Event::Click(x, y) => self
+                    .hit((x, y))
+                    .map(|i| self.targets[i].1)
+                    .filter(|a| *a == Wifi(wlan::Control::Cancel)),
+                _ => None,
+            };
+        }
         if self.testing() {
             return match event {
                 Event::Escape => Some(CancelTest),
@@ -651,6 +700,9 @@ impl App {
         if self.work.is_some() {
             return None;
         }
+        if self.page == Wlan && !matches!(event, Event::Click(..) | Event::F(_)) {
+            return self.wlan_key(event);
+        }
         if let Screen(n) = self.page {
             // These keys produce one event per press. Arrow keys repeat on
             // evdev, so they must never cycle a full-screen colour test.
@@ -670,7 +722,12 @@ impl App {
             Event::Click(x, y) => self.hit((x, y)).map(|i| self.targets[i].1).filter(|a| {
                 !matches!(
                     a,
-                    Approve | Restart | Shutdown | ConfirmOffline | BeginTest(_)
+                    Approve
+                        | Restart
+                        | Shutdown
+                        | ConfirmOffline
+                        | BeginTest(_)
+                        | Wifi(wlan::Control::Connect | wlan::Control::Disconnect)
                 ) || Instant::now() >= self.allow_click_after
             }),
             Event::Tab if !self.targets.is_empty() => {
@@ -805,6 +862,7 @@ impl App {
             Event::Key('r' | 'R') if matches!(self.page, Home | Storage) => Some(Refresh),
             Event::Key('d' | 'D') => Some(Open(Drivers)),
             Event::Key('c' | 'C') if self.page == Drivers => Some(Renew),
+            Event::Key('w' | 'W') if self.page == Drivers => Some(Open(Wlan)),
             Event::Key(c @ '1'..='9') if matches!(self.page, Home | Storage) => {
                 Some(Check((c as u8 - b'0') as usize))
             }
@@ -844,6 +902,7 @@ impl App {
                 }
             }
             Page::Drivers => mark("KERNAID_GUI_DRIVERS"),
+            Page::Wlan => self.wlan.report(self.wlan_ready(), self.error),
             Page::Extended(kind) => mark(match (kind, self.extended.lines.is_empty()) {
                 (extended::Probe::Ram, true) => "KERNAID_GUI_RAM_READY",
                 (extended::Probe::Ram, false) => "KERNAID_GUI_RAM_RESULT",
@@ -875,6 +934,13 @@ impl App {
 }
 
 pub(super) fn run() -> io::Result<ExitCode> {
+    let result = run_gui();
+    // The local GUI owns the radio. Do not retain it in the emergency console.
+    let _ = crate::wifi::disconnect();
+    result
+}
+
+fn run_gui() -> io::Result<ExitCode> {
     let mut canvas = Canvas::open()?;
     let mut input = Input::new(canvas.width, canvas.height);
     let mut app = App::new();
@@ -892,8 +958,21 @@ pub(super) fn run() -> io::Result<ExitCode> {
         }
         if last_tick.elapsed() >= Duration::from_millis(500) {
             let net = network::current();
-            if app.net != net {
+            let kind = network::kind();
+            if app.net != net || app.net_kind != kind {
                 app.net = net;
+                app.net_kind = kind;
+                redraw = true;
+                report = true;
+            }
+            if app.page == Page::Wlan
+                && !app.wlan_busy()
+                && app.wlan.session != crate::wifi::active()
+            {
+                app.open(Page::Wlan);
+                if !app.wlan.session {
+                    app.warn("Collegamento terminato. Verifica la radio e riprova.");
+                }
                 redraw = true;
                 report = true;
             }
@@ -937,6 +1016,7 @@ pub(super) fn run() -> io::Result<ExitCode> {
             && app.mouse.is_none()
             && !app.desk.busy()
             && !app.testing()
+            && !app.wlan_busy()
         {
             return Err(io::ErrorKind::NotFound.into());
         }

@@ -1,5 +1,5 @@
-//! Short local checks for Rescue. The technician can ask F6 to load a fixed
-//! set of signed radio drivers into the live kernel. Only W requests passive listening.
+//! Short local checks for Rescue. Only the local hardware or Wi-Fi UI can
+//! request radio drivers. The passive measurement never requests a connection.
 use super::{network, probes::Probes};
 use std::{
     fs::{self, File},
@@ -469,7 +469,7 @@ fn link_stats(manual: bool) -> Option<Vec<String>> {
     Some(result)
 }
 
-fn net_disabled() -> bool {
+pub(super) fn net_disabled() -> bool {
     Path::new("/run/net-disabled").try_exists().unwrap_or(true)
         || network::current().0 == "disabled"
 }
@@ -526,7 +526,7 @@ fn busybox() -> Command {
     command
 }
 
-fn load_wifi() -> &'static str {
+pub(super) fn load_wifi() -> &'static str {
     static STALLED: Mutex<Option<Child>> = Mutex::new(None);
     let Ok(mut stalled) = STALLED.try_lock() else {
         return "Wi-Fi · caricamento già in corso.";
@@ -747,13 +747,15 @@ fn idle(flags: u64, oper: &str, carrier: Option<u64>) -> Option<bool> {
 }
 
 #[derive(PartialEq, Eq)]
-struct Radio {
-    name: String,
+pub(super) struct Radio {
+    pub(super) name: String,
     index: u64,
     physical: PathBuf,
 }
 
-fn single_radio() -> Option<Radio> {
+// A manual connection accepts any single managed radio exposed by the live
+// kernel. The independent power-cycle/measurement trial requires a known module.
+fn single_radio(require_known_driver: bool) -> Option<Radio> {
     let mut found = None;
     for path in entries("/sys/class/net", 64)? {
         let phy = path.join("phy80211");
@@ -767,7 +769,8 @@ fn single_radio() -> Option<Radio> {
             || digits.len() > 5
             || !digits.bytes().all(|b| b.is_ascii_digit())
             || number(path.join("type"))? != 1
-            || bound_radio(&fs::read_link(path.join("device/driver/module")).ok()?).is_none()
+            || (require_known_driver
+                && bound_radio(&fs::read_link(path.join("device/driver/module")).ok()?).is_none())
         {
             return None;
         }
@@ -781,7 +784,15 @@ fn single_radio() -> Option<Radio> {
 }
 
 impl Radio {
-    fn state(&self) -> Option<bool> {
+    pub(super) fn for_connection() -> Option<Self> {
+        single_radio(false)
+    }
+
+    pub(super) fn managed_and_idle(&self, cancel: &AtomicBool) -> bool {
+        self.query(false, cancel, managed).is_some() && self.state() == Some(false)
+    }
+
+    pub(super) fn state(&self) -> Option<bool> {
         let path = Path::new("/sys/class/net").join(&self.name);
         let flags = text(path.join("flags"), 32)?;
         let up = idle(
@@ -796,9 +807,9 @@ impl Radio {
         .then_some(up)
     }
 
-    fn set_up(&self, up: bool) -> bool {
+    pub(super) fn set_up(&self, up: bool) -> bool {
         if self.state() != Some(!up)
-            || (up && (net_disabled() || single_radio().as_ref() != Some(self)))
+            || (up && (net_disabled() || single_radio(true).as_ref() != Some(self)))
         {
             return false;
         }
@@ -828,7 +839,7 @@ impl Radio {
         if net_disabled()
             || cancel.load(Ordering::Acquire)
             || self.state() != Some(scan)
-            || single_radio().as_ref() != Some(self)
+            || single_radio(scan).as_ref() != Some(self)
         {
             return None;
         }
@@ -881,9 +892,10 @@ impl Radio {
     }
 }
 
+pub(super) static RADIO_OPERATION: Mutex<()> = Mutex::new(());
+
 pub(crate) fn passive_wifi(cancel: &AtomicBool) -> Vec<String> {
-    static LOCK: Mutex<()> = Mutex::new(());
-    let Ok(_guard) = LOCK.try_lock() else {
+    let Ok(_guard) = RADIO_OPERATION.try_lock() else {
         return vec!["Prova Wi-Fi già in corso.".into()];
     };
     let unavailable =
@@ -891,7 +903,7 @@ pub(crate) fn passive_wifi(cancel: &AtomicBool) -> Vec<String> {
     if net_disabled() {
         return vec!["Rete disattivata in emergenza. Nessuna prova.".into()];
     }
-    let Some(radio) = single_radio() else {
+    let Some(radio) = single_radio(true) else {
         crate::mark("KERNAID_WIFI_TEST state=unavailable");
         return unavailable();
     };

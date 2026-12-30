@@ -371,7 +371,13 @@ fn parse_advice(text: &str, summary: &str, measurements: usize) -> Result<String
 }
 
 pub(super) fn ready() -> bool {
-    std::path::Path::new("/run/net-ready").is_file()
+    let Ok(lease) = std::fs::read_to_string("/run/net-ready") else {
+        return false;
+    };
+    if let Ok(station) = std::fs::read_to_string("/run/wifi-selected") {
+        return station.starts_with("wlan") && lease.trim() == station.trim();
+    }
+    !lease.starts_with("wlan") && !lease.trim().is_empty()
 }
 
 pub(super) fn model() -> Result<String, &'static str> {
@@ -569,7 +575,7 @@ pub(super) fn ask(
     validate_symptom(symptom)?;
     let model = model()?;
     if !ready() {
-        return Err("Collega il cavo Ethernet, attendi il DHCP e riprova con Invio.");
+        return Err("Collega Ethernet o usa il Wi-Fi da F4. Attendi il DHCP e riprova.");
     }
     let local;
     let key = match typed_key {
@@ -712,7 +718,7 @@ fn resolve_once_more(
 
 fn request(payload: &str, key: &str, timeout: &str) -> Result<String, &'static str> {
     if !ready() {
-        return Err("Connessione non disponibile. Riprova con Ethernet.");
+        return Err("Connessione non disponibile. Controlla la rete da F4.");
     }
     if payload.len() > 60000 || payload.contains(key) {
         return Err("Invio sospeso. Verifica la domanda e la dimensione dei rilievi.");

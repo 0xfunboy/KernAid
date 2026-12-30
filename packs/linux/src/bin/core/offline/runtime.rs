@@ -63,7 +63,7 @@ pub(super) fn prepare(disks: &[Device], tx: &Progress) -> Result<()> {
         return Err("Indice non valido.".into());
     }
     let source = read_pack(disks, offset, b"KA-RC6-TOOLS")?;
-    materialize(source, index, Some(tx))?;
+    materialize(source, index, Some(tx), Pack::Rescue)?;
     let _ = READY.set(());
     mark("KERNAID_RC6_PACK_OK");
     Ok(())
@@ -99,28 +99,65 @@ pub(crate) fn prepare_gpu(disks: &[Device]) -> Result<()> {
         return Err("Risorse insufficienti per il pacchetto grafico.".into());
     }
     let source = read_pack(disks, offset, b"KA-RC17-GPU!")?;
-    materialize(source, index, None)?;
+    materialize(source, index, None, Pack::Gpu)?;
     let _ = GPU_READY.set(());
     mark("KERNAID_GPU_PACK_OK");
     Ok(())
 }
 
-// GPU preparation can run before the ordinary rescue toolkit is needed.
+pub(crate) fn prepare_wifi(disks: &[Device]) -> Result<()> {
+    static READY: OnceLock<()> = OnceLock::new();
+    if READY.get().is_some() {
+        return Ok(());
+    }
+    let bytes = fs::read("/etc/kernaid-wifi18.json").map_err(|_| "Manifesto Wi-Fi assente.")?;
+    let (offset, index): Index =
+        serde_json::from_slice(&bytes).map_err(|_| "Manifesto Wi-Fi illeggibile.")?;
+    let size = index
+        .iter()
+        .try_fold(512_u64, |sum, (_, len, _)| sum.checked_add(*len));
+    if bytes.len() > 64 << 10
+        || offset != 943_948_288
+        || index.is_empty()
+        || index.len() > 256
+        || size.is_none_or(|s| s > 54 << 20)
+    {
+        return Err("Indice Wi-Fi non valido.".into());
+    }
+    let source = read_pack(disks, offset, b"KA-RC18-WIFI")?;
+    materialize(source, index, None, Pack::Wifi)?;
+    let _ = READY.set(());
+    mark("KERNAID_WIFI_PACK_OK");
+    Ok(())
+}
+
+enum Pack {
+    Rescue,
+    Gpu,
+    Wifi,
+}
+
+// Independent staging areas keep optional packages out of the boot path.
 fn materialize(
     mut source: File,
     index: Vec<(String, u64, String)>,
     tx: Option<&Progress>,
+    pack: Pack,
 ) -> Result<()> {
-    let gpu = tx.is_none();
-    let (dir, home, prefix, limit) = if gpu {
-        (
+    let (dir, home, prefix, limit) = match pack {
+        Pack::Gpu => (
             "/run/gpu-loading",
             "/run/kernaid-gpu",
             "run/kernaid-gpu/",
             180,
-        )
-    } else {
-        ("/run/rc6-loading", HOME, "run/rescue/", 160)
+        ),
+        Pack::Wifi => (
+            "/run/wifi-loading",
+            "/run/kernaid-wifi",
+            "run/kernaid-wifi/",
+            54,
+        ),
+        Pack::Rescue => ("/run/rc6-loading", HOME, "run/rescue/", 160),
     };
     if Path::new(dir).exists() {
         return Err("Preparazione precedente incompleta. Riavvia Rescue.".into());
@@ -174,7 +211,7 @@ fn materialize(
                 return Err(load());
             }
             out.set_permissions(Permissions::from_mode(
-                if gpu || rel.starts_with("bin/") || rel.starts_with("lib/") {
+                if matches!(pack, Pack::Gpu) || rel.starts_with("bin/") || rel.starts_with("lib/") {
                     0o555
                 } else {
                     0o444
