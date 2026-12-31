@@ -223,7 +223,7 @@ class Receipts(unittest.TestCase):
             files[rc.io.CONFIG + "SOFTWARE"] = software
         result = rc.reader.observe(files, None)
         matches = {h: rc.io.digest(files[rc.io.CONFIG + h]) in self.blobs for h in rc.HIVES}
-        result.update(bench=rc.LAB.name, live_equal_to_retained=matches)
+        result.update(rc.evidence.bench.identity(rc.LAB), live_equal_to_retained=matches)
         for i, phase in enumerate(histories):
             key = rc.ORDER[i]
             root, hive = rc.reader.STORES[key]

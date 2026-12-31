@@ -5,8 +5,8 @@ $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 # Only a new private fixture in the ClamAV packaging lab. No application,
 # updater, network, production definitions, user files or external samples.
-$lab='D:\ailab\KernAid-USB-RC8-P91\tmp'
-$engine='D:\ailab\KernAid-Windows-P91\Antivirus\Engine'
+$lab='D:\ailab\TestData\KernAid\WinPE\tmp'
+$engine='D:\ailab\TestData\KernAid\Windows\Antivirus\Engine'
 $src=(Get-Item -LiteralPath "$PSScriptRoot\..\..\apps\portable-windows").FullName
 foreach($path in $lab,$engine,$src){
     $dir=Get-Item -LiteralPath $path
@@ -64,7 +64,7 @@ namespace KernAid.Portable
     // Reuse the production pin checks, sandbox and verdict accounting verbatim.
     internal static partial class ClamScanner
     {
-        const string Lab=@"D:\ailab\KernAid-USB-RC8-P91\tmp";
+        const string Lab=@"D:\ailab\TestData\KernAid\WinPE\tmp";
 
         static void CheckDocument(string dir,string root,bool positive)
         {
@@ -114,7 +114,7 @@ namespace KernAid.Portable
                 Path.GetTempPath().TrimEnd('\\')==Path.Combine(root,"Scratch"));
             using(var identity=WindowsIdentity.GetCurrent())
                 Require(!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator));
-            string engine=@"D:\ailab\KernAid-Windows-P91\Antivirus\Engine";
+            string engine=@"D:\ailab\TestData\KernAid\Windows\Antivirus\Engine";
             using(var paths=new Paths())
             using(var sandbox=new Sandbox()){
                 paths.Retain(engine);

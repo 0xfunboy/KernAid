@@ -14,6 +14,7 @@ import tempfile
 
 import build
 import rc17_gpu as gpu
+from rescue_paths import LINUX
 from usb import ordinary, require, sha
 
 
@@ -21,7 +22,7 @@ QEMU = Path(r"D:\ailab\TestData\KernAid-0.2.0\Roadmap\P91-Evidence\USB-Tools\too
 ZIG = Path(r"D:\ailab\KernAid-RC10-Lab\Wof\zig-x86_64-windows-0.15.2\zig.exe")
 ZIG_PIN = "d408dd38eed3e5204af841bcebf70502a4dbbb8399a3a3262be55059370bc018"
 QEMU_PIN = "47d57a6072e0bb3bd98f87926eb129eb1736dfe818c67b3b81ef7ce4edd0b3cd"
-CACHE = Path("D:/ailab/KernAid-USB-RC6-P91/packages")
+CACHE = LINUX / "packages"
 INIT = b"""#!/usr/bin/busybox sh
 bb=/usr/bin/busybox
 $bb mount -t devtmpfs devtmpfs /dev

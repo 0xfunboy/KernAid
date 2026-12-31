@@ -9,7 +9,7 @@ KernAid aiuta il tecnico a diagnosticare un guasto, controllare le prove e verif
 
 **RC23 e Windows P97 sono versioni di laboratorio.** Usa macchine di prova ripristinabili e una copia indipendente del disco. La versione 1.0 richiede ancora [verifiche su hardware reale](docs/CURRENT_STATUS.md).
 
-[Guida del tecnico](tools/rescue-core/INIZIA-QUI-RC23.html) · [Risultati e impronte SHA-256](docs/RESCUE_AI_RC23.md) · [Indice della documentazione](docs/PROJECT_MAP.md)
+[Guida del tecnico](tools/rescue-core/INIZIA-QUI-RC23.html) · [Chiavetta e client nel laboratorio](docs/CURRENT_STATUS.md#dove-trovare-la-chiavetta-e-il-client) · [Risultati e impronte SHA-256](docs/RESCUE_AI_RC23.md) · [Indice della documentazione](docs/PROJECT_MAP.md)
 
 ## Consultare GemRouter senza cavo
 

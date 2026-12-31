@@ -8,11 +8,11 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $root='D:\ailab'
 $road="$root\TestData\KernAid-0.2.0\Roadmap"
-$checker="$root\Scripts\KernAid\Get-KernAidLabStatus.ps1"
+$checker="$root\TestData\KernAid\Scripts\KernAid\Get-KernAidLabStatus.ps1"
 $vmId=[guid]'5ec11988-c299-459c-a80c-d6a5723bfdc2'
 $nicId='Microsoft:5EC11988-C299-459C-A80C-D6A5723BFDC2\FA221343-9700-4E9F-9B05-12C8E2886000'
 $switchId=[guid]'c08cb7b8-9b3c-408e-8e30-5e16a3aeb444'
-$expectedGuard='A4677F367B5BE93A0D612953C43CA0456034C1F884403795EA84BBFA76FFBE5E'
+$expectedGuard='776B74EE7225F6300C7EFDB1362BEA62F37254423223A0F0D1CDB2594899F2E5'
 $controlDisc="$road\KernAid-Control-02.iso"
 $qaDisc="$road\KernAid-PRIVATE-03-P91.iso"
 $pins=@{
@@ -245,12 +245,12 @@ if($Action -eq 'Status'){
     Get-LabChannelStatus $initial
     return
 }
-Assert-LabPath "$root\Reports"
+Assert-LabPath "$root\TestData\KernAid\Reports"
 $lockPath="$road\lab-kvp.lock"
 if(Test-Path -LiteralPath $lockPath){Assert-LabPath $lockPath}
 $lease=[IO.File]::Open($lockPath,'OpenOrCreate','ReadWrite','None')
 try {
-    $log=Join-Path "$root\Reports" ("KernAid-Channel-"+[guid]::NewGuid().ToString('N')+'.jsonl')
+    $log=Join-Path "$root\TestData\KernAid\Reports" ("KernAid-Channel-"+[guid]::NewGuid().ToString('N')+'.jsonl')
     $initial=Get-LabState
     if($initial.Connected){throw 'Lab must start offline.'}
     $plan=[ordered]@{utc=[DateTime]::UtcNow.ToString('o');target=$vmId;action=$Action;before=$initial

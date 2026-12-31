@@ -75,7 +75,7 @@ function Assert-InterruptionPath([string]$Path) {
 if($MyInvocation.InvocationName -eq '.'){return}
 $tag=$Revision.ToString('D2',[Globalization.CultureInfo]::InvariantCulture)
 $kit="D:\ailab\TestData\KernAid-0.2.0\Roadmap\Repair-$tag"
-$path="D:\ailab\Reports\KernAid-Interruption-$tag-$Session.json"
+$path="D:\ailab\TestData\KernAid\Reports\KernAid-Interruption-$tag-$Session.json"
 $stage="$PSScriptRoot\Stage-RepairDisc.ps1"
 $monitor="$PSScriptRoot\Read-InterruptionResult.ps1"
 $boundary=& $stage -Mode Status -Revision $Revision -ExpectedIso $ExpectedIso
@@ -106,7 +106,7 @@ $power=$metadata.PSObject.Properties.Name -ccontains 'PowerLoss' -and $metadata.
 $powerHash=$null
 $assisted=Test-Path -LiteralPath "$kit\PowerRecovery"
 if($passed -and $power){
-    $base="D:\ailab\Reports\KernAid-Power-$Session"
+    $base="D:\ailab\TestData\KernAid\Reports\KernAid-Power-$Session"
     foreach($suffix in 'running','plan','pending','off','start'){Assert-InterruptionPath "$base-$suffix.json"}
     $powerHash=(Get-FileHash -LiteralPath "$base-running.json").Hash
     $receipt=Get-Content -LiteralPath "$base-running.json" -Raw |ConvertFrom-Json

@@ -17,7 +17,7 @@ from pathlib import Path
 import rc18_wifi as wifi
 from usb import sha
 
-cache = Path("D:/ailab/KernAid-USB-RC6-P91/packages")
+cache = Path("D:/ailab/TestData/KernAid/Linux/packages")
 wifi.verify_index(cache)
 files = {}
 wifi.add(files, cache)

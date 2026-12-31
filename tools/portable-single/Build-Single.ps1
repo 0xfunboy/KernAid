@@ -15,10 +15,20 @@ $app=[IO.Path]::GetFullPath("$PSScriptRoot\..\..\apps\portable-windows")
 . "$app\artifact-signing.ps1"
 $policy=Read-KernAidSigningProfile $ArtifactSigningProfile
 $edition=if($PrivateTesting){'Privata'}else{'Senza-chiave'}
-$target="$Folder\Singolo\$edition"
+$published=$Folder -ceq 'D:\ailab\TestData\KernAid\Windows'
+$parent=if($published){'D:\ailab\KernAid\Windows'}else{"$Folder\Singolo"}
+$target="$parent\$edition"
 $controlled=$Folder -ceq 'D:\ailab\KernAid-RC16-Lab\Controlled\KernAid-Windows-P97'
 if([bool]$PrivateTesting -ne $controlled){throw 'The P97 private edition requires its own controlled reference.'}
-if((Test-Path -LiteralPath $target) -or $Folder -cnotmatch '\\KernAid-Windows-P97\z'){
+if($published){
+    $item=Get-Item -LiteralPath $parent
+    if(!(Get-Acl -LiteralPath $parent).AreAccessRulesProtected){throw 'Expected private launcher destination.'}
+    while($item){
+        if(!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Unexpected launcher directory.'}
+        $item=$item.Parent
+    }
+}
+if((Test-Path -LiteralPath $target) -or (!$published -and $Folder -cnotmatch '\\KernAid-Windows-P97\z')){
     throw 'Select an unused P97 target.'
 }
 
@@ -65,8 +75,7 @@ $($manifest -join [Environment]::NewLine)
     if($LASTEXITCODE -ne 0){throw 'Single executable compilation failed.'}
     Add-KernAidArtifactSignature $binary $policy $ArtifactSigningDlib $work
     $verified=& "$PSScriptRoot\Verify-Single.ps1" -Binary $binary -Archive $archive.Path -ArtifactSigningProfile $ArtifactSigningProfile
-    $parent="$Folder\Singolo"
-    if(!(Test-Path -LiteralPath $parent)){New-Item -ItemType Directory -Path $parent | Out-Null}
+    if(!$published -and !(Test-Path -LiteralPath $parent)){New-Item -ItemType Directory -Path $parent | Out-Null}
     if((Get-Item -LiteralPath $parent).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Unexpected link.'}
     New-Item -ItemType Directory -Path $target | Out-Null
     [IO.File]::Move($binary,"$target\KernAid.exe")

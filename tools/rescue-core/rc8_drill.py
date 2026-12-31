@@ -3,7 +3,8 @@ from pathlib import Path
 import argparse,hashlib
 import rc6,rc6_fixture,rc7_fat,build
 from usb import require
-ROOT=Path("D:/ailab/KernAid-USB-RC8-P91/Guest")
+from rescue_paths import WINPE
+ROOT=WINPE / "Guest"
 INIT=rb"""#!/usr/bin/busybox sh
 export PATH=/usr/bin:/usr/sbin:/bin LC_ALL=C
 bb=/usr/bin/busybox

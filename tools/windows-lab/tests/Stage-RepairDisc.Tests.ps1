@@ -19,7 +19,7 @@ function New-RepairFixture {
     $config="$root\VMs\KernAid-LAB"
     $machine=[pscustomobject]@{
         Name='KernAid-LAB';Id=$vmId;State='Running';Generation=2;Path="$config\Config\KernAid-LAB"
-        SnapshotFileLocation="$root\Checkpoints\KernAid-LAB";SmartPagingFilePath="$config\Paging"
+        SnapshotFileLocation="$root\VMs\KernAid-LAB\Checkpoints";SmartPagingFilePath="$config\Paging"
         AutomaticStartAction='Nothing';AutomaticCheckpointsEnabled=$false
     }
     @{

@@ -24,7 +24,7 @@ function Get-RepairReconciliation($Reading,[string]$ExpectedSession) {
 if($MyInvocation.InvocationName -eq '.'){return}
 $tag=$Revision.ToString('00')
 $kit="D:\ailab\TestData\KernAid-0.2.0\Roadmap\Repair-$tag"
-$path="D:\ailab\Reports\KernAid-Repair-$tag-$Session.json"
+$path="D:\ailab\TestData\KernAid\Reports\KernAid-Repair-$tag-$Session.json"
 $stage="$PSScriptRoot\Stage-RepairDisc.ps1"
 $monitor="$PSScriptRoot\Read-RepairResult.ps1"
 $boundary=& $stage -Mode Status -Revision $Revision -ExpectedIso $ExpectedIso

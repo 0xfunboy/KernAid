@@ -1,14 +1,11 @@
 r"""Audit RC23/P97 offline with independent SHA256 pins.
 
 --build R1 --private-sha256 ... checks a single lab image.
---final D:\ailab\KernAid-RC23 --private-sha256 ... --keyless-sha256 ... checks both editions.
+--final D:\ailab\KernAid\Chiavetta --private-sha256 ... --keyless-sha256 ... checks both editions.
 """
-from pathlib import Path
-
 import rc14_media
+from rc20_bench import RC23 as LAB, RC23_IMAGE as PRIVATE
 
-LAB = Path("D:/ailab/KernAid-RC23-Lab")
-PRIVATE = "KernAid-USB-PRIVATE-RC23-P97-x64.img"
 KEYLESS = "KernAid-USB-RC23-P97-x64.img"
 
 

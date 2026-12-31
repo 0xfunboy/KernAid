@@ -15,6 +15,7 @@ import struct
 import zlib
 
 import usb
+from rescue_paths import RC23_LAB, RC23_RELEASE
 from usb import require, sha
 from usb_single import LAYOUT
 from rc10_media import (SO, TAG, INDEX, CORE, DOC, RUNTIME, USB_TEMPLATE,
@@ -197,9 +198,11 @@ def inspect_release(description, lab, build_prefix, private_name, keyless_name, 
         reports = [verify(lab / args.build / private_name, args.private_sha256, True)]
     else:
         root = usb.ordinary(args.final, directory=True)
-        require(root == lab.with_name(lab.name.removesuffix("-Lab")) and args.keyless_sha256,
+        expected = RC23_RELEASE if lab == RC23_LAB else lab.with_name(lab.name.removesuffix("-Lab"))
+        require(root == expected and args.keyless_sha256,
                 "supply the matching release folder and both independent SHA256 pins")
-        reports = [verify(root / "Laboratorio-PRIVATO" / private_name, args.private_sha256, True, root / "Prove"),
+        docs = root / "Documentazione" if lab == RC23_LAB else root
+        reports = [verify(root / "Laboratorio-PRIVATO" / private_name, args.private_sha256, True, docs / "Prove"),
                    verify(root / "Senza-chiave" / keyless_name, args.keyless_sha256, False)]
         require(reports[0]["wof"] == reports[1]["wof"], "different WOF payloads")
     print(json.dumps(reports, indent=2))

@@ -91,7 +91,7 @@ def fixture(plan, before, after):
     else:
         job.update(saw_link_down=not plan.undo, specialists=False, observations=[] if plan.undo else ["system"])
     geometry = dict(block_bytes=32 << 20, logical_sector_bytes=512)
-    proof = dict(bench=ev.rb.LAB.name, build=build, step="undo" if plan.undo else "apply", attempt=1,
+    proof = dict(ev.common.bench.identity(ev.rb.LAB), build=build, step="undo" if plan.undo else "apply", attempt=1,
                  prefix=plan.prefix, cut=plan.cut, pending_write=plan.pending, before=before, after=after,
                  usb_sha256=ev.common.bench.O4_SHA256 if build == "O4" else "e" * 64, io_samples=samples,
                  geometry=geometry, shutdown=stop, exercise=job)
@@ -477,7 +477,7 @@ class SectorProofs(unittest.TestCase):
         proof["bench"] = ev.common.bench.RC22.name
         with self.assertRaises(ValueError):
             ev.verify("obs0", labels)
-        proof["bench"] = ev.common.bench.RC23.name
+        proof.update(ev.common.bench.identity(ev.common.bench.RC23))
         proof["usb_sha256"] = ev.common.bench.RC22_BUILDS["R1"]
         with self.assertRaises(ValueError):
             ev.verify("obs0", labels)

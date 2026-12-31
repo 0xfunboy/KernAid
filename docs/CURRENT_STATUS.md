@@ -16,14 +16,27 @@ Windows 11 ha raggiunto la schermata di blocco in QEMU UEFI. Il fotogramma verif
 
 Durante la serie sono scomparsi dal banco il disco collegato a Hyper-V e il profilo PowerShell Direct di RC21. Il numero dei checkpoint è passato da nove a quattro. La serie è proseguita in QEMU sulla copia RC23 verificata. L’avvio non dimostra l’effettiva stampa di un documento, l’indicizzazione di un file, la connettività della scheda Hyper-V o la ricerca online di aggiornamenti. Per ripetere queste prove servono il banco Windows con il suo profilo originale oppure una nuova installazione separata e qualificata.
 
+### Dove trovare la chiavetta e il client
+
+La cartella `D:\ailab\KernAid` contiene soltanto i due prodotti correnti. Per le prove in negozio usa le edizioni private. Custodisci i file come una credenziale. Le edizioni `Senza-chiave` non includono il profilo di test.
+
+| Materiale | Percorso sotto `D:\ailab\KernAid` |
+| --- | --- |
+| Immagine da scrivere con Rufus | `Chiavetta\Laboratorio-PRIVATO\KernAid-USB-PRIVATE-RC23-P97-x64.img` |
+| Client Windows portatile | `Windows\Privata\KernAid.exe` |
+| Guida e impronte | `Chiavetta\INIZIA-QUI.html` e `Chiavetta\SHA256SUMS.txt` |
+| Verbale, schermate, manifesti e sorgenti | `Chiavetta\Documentazione` |
+
 ### Materiale mantenuto per le prossime build
 
-Dopo la pulizia del laboratorio, `KernAid-LAB` conserva la configurazione Hyper-V, senza dischi collegati né checkpoint. Il percorso RC21 non esiste più. Prima di usare un controller Hyper-V occorre verificare di nuovo l’installazione, l’accesso e le identità del banco. I vecchi riferimenti a snapshot nei controller storici non identificano un banco pronto.
+Conserva i file di lavoro in `D:\ailab\TestData\KernAid`. Le uscite temporanee vanno nel banco, separate dai prodotti. Non creare in radice nuove cartelle per le revisioni.
 
-- `D:\ailab\KernAid-RC23` contiene le due edizioni della chiavetta. Per ricostruire RC23 con `tools/rescue-core/rc23.py` usare `--assets-from-rc23` con l’immagine verificata della stessa edizione e una destinazione nuova. Il controllo completo dell’immagine precede il riutilizzo dei file di avvio, dei firmware Wi-Fi e degli strumenti GPU. Entrambe le ricostruzioni hanno riprodotto le impronte del verbale senza dipendere da RC19 o RC22.
-- `KernAid-Windows-P97` conserva i launcher firmati, i componenti dell’antivirus, i sorgenti di distribuzione e l’archivio pubblico per la build successiva. Le due edizioni dell’EXE si trovano sotto `Singolo`. La copia ZIP privata era già incorporata nell’eseguibile.
-- `KernAid-RC23-Lab\Work.vhdx` è il disco dell’ultima riparazione verificata in QEMU. Conservarlo scollegato, usare un disco differenziale per l’avvio e verificare la serie prima di ogni prova. `Observed` e `Prove` permettono di ricontrollare le ricevute. Le immagini temporanee usate durante gli avvii sono state eliminate.
-- Le cartelle con nomi storici `KernAid-USB-RC6-P91`, `KernAid-USB-RC8-P91` e `TestData\KernAid-0.2.0` contengono ancora dipendenze di compilazione e di test, tra cui l’ISO Linux di base, i pacchetti, gli strumenti di firma, QEMU e le immagini di test WinPE e WinRE. L’ISO di Windows 11 è condivisa con un altro laboratorio.
+- `Linux` contiene pacchetti, Python, Cargo e musl. Per riprodurre esattamente i binari R2 usa `--remap-path-prefix=D:\ailab\TestData\KernAid\Linux\cargo=D:\ailab\KernAid-USB-RC6-P91\cargo` nelle opzioni di Rust per il target musl. La parte destra identifica solo le stringhe dei sorgenti incorporate nel binario. Non occorre ricreare quella cartella.
+- Con `tools/rescue-core/rc23.py` indica in `--assets-from-rc23` l’immagine verificata della stessa edizione e una destinazione nuova. Le due ricostruzioni coincidono con le impronte del verbale. La verifica finale usa `rc23_media.py --final D:\ailab\KernAid\Chiavetta` con le due impronte indipendenti.
+- `Windows` conserva i componenti firmati, le definizioni, i sorgenti di distribuzione e lo ZIP pubblico. `tools/windows-lab/rc12-integrity/Build-P97.ps1 -Mode Check` verifica il launcher pubblico, lo ZIP e i 54 componenti del pacchetto antivirus, ricompila la coppia Windows e rimuove la propria compilazione temporanea riuscita. La procedura di firma storica è separata.
+- `Laboratorio\Work.vhdx` è il solo disco di lavoro Windows conservato. Resta scollegato. Per l’avvio QEMU usa una copia differenziale dopo avere verificato la serie in `Observed` e `Prove`. Il nome storico del banco nelle ricevute è immutabile.
+- `WinPE` conserva i supporti WinPE e WinRE per Windows 10. `Scripts` e `Reports` sono riservati ai controlli del banco. `D:\ailab\TestData\KernAid-0.2.0` mantiene le dipendenze vincolate ai percorsi di QEMU, firma, ISO Linux e supporti di Hyper-V.
+- `D:\ailab\VMs\KernAid-LAB` contiene la configurazione Hyper-V e la nuova sede `Checkpoints`. La VM è spenta, senza dischi collegati né checkpoint. I vecchi riferimenti a snapshot nei controller storici non identificano un banco pronto. Prima di un avvio Hyper-V occorre verificare nuovamente installazione, accesso e identità del banco. L’ISO di Windows 11 rimane nella cartella condivisa `D:\ailab\ISO`.
 
 ## RC22 R1 e P97
 

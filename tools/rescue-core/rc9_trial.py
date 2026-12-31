@@ -21,6 +21,7 @@ from PIL import Image, ImageChops
 from rc7_trial import base, live_review, network_stays_down
 from rc8_win10_boot import CODE, VARS, QEMU, IMG, PINS, firmware, digest, guest, tool
 from rc9_fixture import ROOT, SERVICES, check_regular, location, require, readback, verify
+from rescue_paths import AILAB
 
 CHAT = "ripara servizio di stampa"
 UNDO = "annulla riparazione servizio di stampa"
@@ -223,11 +224,11 @@ def medium(build, keyless=False):
     series = "KernAid-RC10" if build.startswith("D") else "KernAid-RC9"
     if build.startswith("D"):
         name = name.replace("RC9-", "RC10-")
-    staging = ROOT.parents[1] / "KernAid-RC10-Lab" if build.startswith("D") else ROOT.parent
+    staging = AILAB / "KernAid-RC10-Lab" if build.startswith("D") else ROOT.parent
     candidate = staging / (build + ("key" if keyless else "")) / name
     if not candidate.exists():
         edition = "Senza-chiave" if keyless else "Laboratorio-PRIVATO"
-        candidate = ROOT.parents[1] / series / edition / name
+        candidate = AILAB / series / edition / name
     check_regular(candidate)
     return candidate
 
@@ -267,7 +268,7 @@ def refusal_trial(build, pin, attempt, reason):
     require(digest(master) == pin, "USB hash mismatch")
     baseline = location("Both") / "fixture.img"
     before = readback(baseline, "fault", "Both")
-    out = ROOT.parents[1] / "KernAid-RC10-Lab" / "Prove" if build.startswith("D") else ROOT
+    out = AILAB / "KernAid-RC10-Lab" / "Prove" if build.startswith("D") else ROOT
     check_regular(out, folder=True)
     work = out / f"{build}-{attempt}-refuse-{reason}"
     work.mkdir()

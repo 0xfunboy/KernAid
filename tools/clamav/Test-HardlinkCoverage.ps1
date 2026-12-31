@@ -4,10 +4,10 @@ param()
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 
-# Current sources and a private copy of the pinned P91 seed. No scan path
+# Current sources and a private copy of the pinned P97 seed. No scan path
 # or update is accepted from the command line.
-$lab='D:\ailab\KernAid-USB-RC8-P91\tmp'
-$seed='D:\ailab\KernAid-Windows-P91\Antivirus'
+$lab='D:\ailab\TestData\KernAid\WinPE\tmp'
+$seed='D:\ailab\TestData\KernAid\Windows\Antivirus'
 $src=[IO.Path]::GetFullPath("$PSScriptRoot\..\..\apps\portable-windows")
 $work=Join-Path $lab ('Links-'+[guid]::NewGuid().ToString('N'))
 
@@ -108,7 +108,7 @@ internal sealed class Probe
     static int Main(string[] args)
     {
         string work=AppDomain.CurrentDomain.BaseDirectory;
-        if(args.Length!=1 || !System.Text.RegularExpressions.Regex.IsMatch(work,@"\AD:\\ailab\\KernAid-USB-RC8-P91\\tmp\\Links-[0-9a-f]{32}\\\z") ||
+        if(args.Length!=1 || !System.Text.RegularExpressions.Regex.IsMatch(work,@"\AD:\\ailab\\TestData\\KernAid\\WinPE\\tmp\\Links-[0-9a-f]{32}\\\z") ||
            Path.GetTempPath().TrimEnd('\\')!=Path.Combine(work,"Scratch") ||
            Array.IndexOf(new[]{"Pair","Unicode","Ext","Twins","Sensitive","Ancestor","Scope","Mixed","N16","N17","Batch","Single"},args[0])<0)
             return 2;

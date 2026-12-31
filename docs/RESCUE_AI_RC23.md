@@ -50,7 +50,7 @@ Durante la serie sono scomparsi dal banco il disco collegato a Hyper-V e il prof
 
 ## Come verificare le prove
 
-`Prove/serie.json` nel pacchetto contiene le impronte delle immagini, i passaggi in ordine e l’esito di ogni lettura. Il campo `pending_sectors` conta i settori ancora diversi dal backup, non le scritture eseguite nell’ultimo avvio. Il campo `media_trial` isola la serie conclusiva sulla stessa immagine. Le ricevute originali, i file di registro e i dati del laboratorio restano separati dalla distribuzione.
+`Documentazione/Prove/serie.json` nel pacchetto contiene le impronte delle immagini, i passaggi in ordine e l’esito di ogni lettura. Il campo `pending_sectors` conta i settori ancora diversi dal backup, non le scritture eseguite nell’ultimo avvio. Il campo `media_trial` isola la serie conclusiva sulla stessa immagine. Le ricevute originali, i file di registro e i dati del laboratorio restano separati dalla distribuzione.
 
 La verifica completa richiede gli oggetti privati conservati sul banco. Eseguire dalla radice del progetto con il Python del laboratorio.
 

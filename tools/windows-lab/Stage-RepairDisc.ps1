@@ -28,7 +28,7 @@ function Get-RepairDiscState([switch]$ExpectOff,[string]$RecoveryHash) {
     $vm=Get-VM -Id $vmId
     if($vm.Id -ne $vmId -or $vm.Name -cne 'KernAid-LAB' -or [string]$vm.State -cne $requiredState -or
        $vm.Generation -ne 2 -or $vm.Path -ne "$root\VMs\KernAid-LAB\Config\KernAid-LAB" -or
-       $vm.SnapshotFileLocation -ne "$root\Checkpoints\KernAid-LAB" -or
+       $vm.SnapshotFileLocation -ne "$root\VMs\KernAid-LAB\Checkpoints" -or
        $vm.SmartPagingFilePath -ne "$root\VMs\KernAid-LAB\Paging" -or
        $vm.AutomaticStartAction -ne 'Nothing' -or $vm.AutomaticCheckpointsEnabled -or
        (Get-VMFirmware -VM $vm).SecureBoot -ne 'On' -or !(Get-VMSecurity -VM $vm).TpmEnabled){

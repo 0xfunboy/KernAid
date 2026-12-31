@@ -23,6 +23,7 @@ import rc20_media
 import rc21_media
 import rc22_media
 import rc23_media
+from rescue_paths import RC23_LAB, RC23_RELEASE
 
 RAM_MIB = 1280
 USB_BYTES = 128_000_000_000
@@ -116,11 +117,13 @@ def run(pin, attempt, *, rc18=False, rc19=False, rc20=False, rc21=False, rc22=Fa
     else:
         media, release, tag = rc17_media, "KernAid-RC17", "L3key"
     lab = media.LAB
-    require(lab == Path("D:/ailab") / (release + "-Lab"), "unexpected lab directory")
+    expected = RC23_LAB if rc23 else Path("D:/ailab") / (release + "-Lab")
+    require(lab == expected, "unexpected lab directory")
     check_regular(lab, folder=True)
     master = lab / tag / media.KEYLESS
     if not master.exists():
-        master = lab.parent / release / "Senza-chiave" / media.KEYLESS
+        bundle = RC23_RELEASE if rc23 else lab.parent / release
+        master = bundle / "Senza-chiave" / media.KEYLESS
     check_regular(master)
     for folder in (lab / "tmp", lab / "Prove"):
         folder.mkdir(exist_ok=True)

@@ -6,7 +6,7 @@ $ErrorActionPreference='Stop'
 
 # This test only exercises Sandbox. It never invokes a scanner or updater.
 # Keep rejected workspaces as evidence, including the synthetic links.
-$lab='D:\ailab\KernAid-USB-RC8-P91\tmp'
+$lab='D:\ailab\TestData\KernAid\WinPE\tmp'
 $work="$lab\Refresh-$([guid]::NewGuid().ToString('N'))"
 $src=[IO.Path]::GetFullPath("$PSScriptRoot\..\..\apps\portable-windows")
 function Assert-PlainDirectory([string]$Path) {
@@ -71,7 +71,7 @@ namespace KernAid.Portable
                 string work=Path.GetDirectoryName(typeof(ClamScanner).Assembly.Location);
                 string scratch=Path.Combine(work,"Scratch");
                 Require(args.Length==1 && (args[0]=="Restart" || args[0]=="Dispose") &&
-                    Regex.IsMatch(work,@"\AD:\\ailab\\KernAid-USB-RC8-P91\\tmp\\Refresh-[0-9a-f]{32}\z") &&
+                    Regex.IsMatch(work,@"\AD:\\ailab\\TestData\\KernAid\\WinPE\\tmp\\Refresh-[0-9a-f]{32}\z") &&
                     Path.GetTempPath().TrimEnd('\\')==scratch);
                 using(var user=WindowsIdentity.GetCurrent())
                     Require(!new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator));

@@ -10,12 +10,16 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
-if(!$IsWindows -or [IO.Path]::GetFullPath($Folder) -cne $Folder -or
-   $Folder -cnotmatch '\AD:\\ailab\\(?:[a-zA-Z0-9_-]+\\)*KernAid-Windows-P([1-9][0-9]{1,4})\z'){
-    throw 'Select an existing protected KernAid-Windows-Pnn release directory under D:\ailab.'
+if(!$IsWindows -or [IO.Path]::GetFullPath($Folder) -cne $Folder){throw 'Expected a canonical Windows path.'}
+if($Folder -ceq 'D:\ailab\TestData\KernAid\Windows'){
+    if($PrivateTesting){throw 'Use the separate controlled reference to package the private edition.'}
+    $release='P97'
+}elseif($Folder -cmatch '\AD:\\ailab\\(?:[a-zA-Z0-9_-]+\\)*KernAid-Windows-P([1-9][0-9]{1,4})\z'){
+    $release='P'+$Matches[1]
+    if([int]$Matches[1] -lt 57){throw 'A flat layout requires P57 or later.'}
+}else{
+    throw 'Select an existing protected KernAid Windows release directory under D:\ailab.'
 }
-$release='P'+$Matches[1]
-if([int]$Matches[1] -lt 57){throw 'A flat layout requires P57 or later.'}
 $edition=if($PrivateTesting){'PRIVATA'}else{'SENZA-CHIAVE'}
 $output=Join-Path $Folder "KernAid-Windows-$release-$edition.zip"
 $app=[IO.Path]::GetFullPath("$PSScriptRoot\..\..\apps\portable-windows")

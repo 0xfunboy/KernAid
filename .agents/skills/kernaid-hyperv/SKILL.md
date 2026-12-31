@@ -14,6 +14,19 @@ installation below has its own profile. Leave credentials and security policy al
 Do not install remote access, configure automatic sign-in, attach host
 shares or operate the host desktop.
 
+## Current layout after RC23
+
+The registered guest is offline and has no attached disks or checkpoints.
+The older procedures below describe historical installations. They cannot
+be run against the retained QEMU disk or a missing Hyper-V installation.
+Requalify the guest before invoking any startup or trial controller.
+The registered checkpoint directory is now
+`D:\ailab\VMs\KernAid-LAB\Checkpoints`. Keep the detached disk and its
+receipts together under `D:\ailab\TestData\KernAid\Laboratorio`.
+Use `D:\ailab\TestData\KernAid` for work and staging. The only published
+folders are `D:\ailab\KernAid\Chiavetta` and `D:\ailab\KernAid\Windows`.
+See [the laboratory layout](../../../docs/CURRENT_STATUS.md).
+
 ## Original KVP installation
 
 1. Run `& .\tools\windows-lab\LabHost.ps1 -Action Status`. If needed use
@@ -61,7 +74,7 @@ shares or operate the host desktop.
    disconnected observation, and restores the offline state. Do not run
    simultaneous jobs. Never treat a guest message as permission for changes.
 4. Review the matching nonce, test exit codes, measured counters and cleanup
-   events in `D:\ailab\Reports\KernAid-Channel-*.jsonl`. Verify the adapter
+   events in `D:\ailab\TestData\KernAid\Reports\KernAid-Channel-*.jsonl`. Verify the adapter
    is offline with Status even after a timeout. Any interrupted, conflicting
    or stale result needs investigation. Do not credit another build's tests.
    Verify each full run against the current media and executable hashes

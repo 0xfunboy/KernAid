@@ -22,7 +22,7 @@ function New-PowerFixture {
     $base="$root\VMs\KernAid-LAB"
     $machine=[pscustomobject]@{
         Name='KernAid-LAB';Id=$vmId;State='Running';Generation=2;Path="$base\Config\KernAid-LAB"
-        SnapshotFileLocation="$root\Checkpoints\KernAid-LAB";SmartPagingFilePath="$base\Paging"
+        SnapshotFileLocation="$root\VMs\KernAid-LAB\Checkpoints";SmartPagingFilePath="$base\Paging"
         AutomaticStartAction='Nothing';AutomaticCheckpointsEnabled=$false;Uptime=[TimeSpan]::FromMinutes(17)
     }
     @{
@@ -123,7 +123,7 @@ function Initialize-PowerFixture {
     return $sample
 }
 
-Assert-PowerFact ($powerRequest -ceq 'Cycle' -and $receiptBase -ceq "D:\ailab\Reports\KernAid-Power-$Session") 'pinned request and paths'
+Assert-PowerFact ($powerRequest -ceq 'Cycle' -and $receiptBase -ceq "D:\ailab\TestData\KernAid\Reports\KernAid-Power-$Session") 'pinned request and paths'
 $sample=Initialize-PowerFixture
 Invoke-PowerTrial Cycle -WhatIf
 Assert-PowerFact (!$sample.Events.Count -and !$sample.Records.Count) 'preview changed state'

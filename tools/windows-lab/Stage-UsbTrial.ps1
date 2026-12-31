@@ -79,7 +79,7 @@ function Get-UsbTrialState([IO.FileStream]$Lease) {
     $homeDir="$root\VMs\KernAid-LAB"
     if($vm.Id -ne $vmId -or $vm.Name -cne 'KernAid-LAB' -or $vm.State -ne 'Running' -or
        $vm.Generation -ne 2 -or $vm.Path -ne "$homeDir\Config\KernAid-LAB" -or
-       $vm.SnapshotFileLocation -ne "$root\Checkpoints\KernAid-LAB" -or $vm.SmartPagingFilePath -ne "$homeDir\Paging" -or
+       $vm.SnapshotFileLocation -ne "$root\VMs\KernAid-LAB\Checkpoints" -or $vm.SmartPagingFilePath -ne "$homeDir\Paging" -or
        $vm.AutomaticStartAction -ne 'Nothing' -or $vm.AutomaticCheckpointsEnabled -or
        (Get-VMFirmware -VM $vm).SecureBoot -ne 'On' -or !(Get-VMSecurity -VM $vm).TpmEnabled){
         throw 'Unexpected guest, startup policy or state.'

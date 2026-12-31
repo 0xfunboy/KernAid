@@ -5,12 +5,14 @@ name or effective USB pin comes from guest evidence.
 """
 from pathlib import Path
 import re
+from rescue_paths import RC23_LAB, RC23_RELEASE
 
 RC20 = Path("D:/ailab/KernAid-RC20-Lab")
 RC21 = Path("D:/ailab/KernAid-RC21-Lab")
 RC22 = Path("D:/ailab/KernAid-RC22-Lab")
-RC23 = Path("D:/ailab/KernAid-RC23-Lab")
+RC23 = RC23_LAB
 RC23_IMAGE = "KernAid-USB-PRIVATE-RC23-P97-x64.img"
+RC23_PRIVATE = RC23_RELEASE / "Laboratorio-PRIVATO" / RC23_IMAGE
 RC23_BUILDS = {
     "R1": "bd647e6a6c38bd89295e92e52d7fbc8d41b7adb7bad3dd8c2f34bba7d3f31f4a",
     "R2": "51836d24b93070e0a7f3310588ba894663383eb97cefd8df1cd8760e0ea03740",
@@ -63,7 +65,10 @@ def check_receipt(lab, build, receipt):
 def identity(lab):
     if lab == RC20:
         return {}  # Preserve original RC20 receipts and their committed hashes.
-    if lab in (RC21, RC22, RC23):
+    if lab == RC23:
+        # A receipt is bound to the installation, never a renamed folder.
+        return {"bench": "KernAid-RC23-Lab"}
+    if lab in (RC21, RC22):
         return {"bench": lab.name}
     raise ValueError("unknown Windows installation")
 

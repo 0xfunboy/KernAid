@@ -44,9 +44,13 @@ di WinRE con il computer, l'ora e i volumi previsti.
   FAT `KERNAID` con il launcher privato. Le lettere e i LUN sono vincoli
   del banco. Su un altro PC il prodotto richiede le lettere effettive.
 * In PowerShell 7.2 o successivo x64, [Build-P97.ps1](Build-P97.ps1)
-  con `-Mode Check` controlla la base P96, i componenti ClamAV e la
-  compilazione in `D:\ailab\KernAid-RC16-Lab\tmp`. La modalità `-Mode Sign`
-  prepara le due edizioni firmate in `D:\ailab\KernAid-Windows-P97`.
+  con `-Mode Check` verifica il launcher pubblico P97 e lo ZIP in
+  `D:\ailab\TestData\KernAid\Windows`, controlla i componenti ClamAV e
+  ricompila la coppia in `D:\ailab\TestData\KernAid\Laboratorio\tmp`.
+  Dopo il controllo rimuove la propria compilazione temporanea riuscita.
+  I launcher pubblicati si trovano in `D:\ailab\KernAid\Windows`.
+  La procedura storica `-Mode Sign` dipende ancora dalla base P96 e dal
+  banco RC16 dismesso. Non sovrascrive i file pubblicati.
   Verificare editore, versione `0.3.0.97`, marca temporale e SHA-256
   di launcher, chat e Manutenzione. Ricavare i due identificativi disco
   dal guest prima del lancio, indipendentemente dalle ricevute.

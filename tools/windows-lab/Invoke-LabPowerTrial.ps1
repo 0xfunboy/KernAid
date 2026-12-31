@@ -16,7 +16,7 @@ if($Session -cnotmatch '\A[a-f0-9]{32}\z'){throw 'Invalid power trial session.'}
 $powerRequest=$Action
 . "$PSScriptRoot\Stage-RepairDisc.ps1" -Mode Status -Revision $Revision -ExpectedIso $ExpectedIso
 . "$PSScriptRoot\Record-InterruptionResult.ps1" -Revision $Revision -ExpectedIso $digest -Session $Session
-$receiptBase="$root\Reports\KernAid-Power-$Session"
+$receiptBase="$root\TestData\KernAid\Reports\KernAid-Power-$Session"
 
 function Assert-PowerConsoleIdle {
     # Query focus only. Never activate, close or send input to a window.
@@ -83,7 +83,7 @@ function Read-PowerReceipt([string]$Name) {
 }
 function Write-PowerReceipt([string]$Name,[string]$Text) {
     $path=Get-PowerReportPath $Name
-    Assert-LabPath "$root\Reports"
+    Assert-LabPath "$root\TestData\KernAid\Reports"
     $file=[IO.File]::Open($path,'CreateNew','Write','None')
     try {
         $bytes=[Text.Encoding]::UTF8.GetBytes($Text)
@@ -204,6 +204,6 @@ function Invoke-PowerTrial {
 if($MyInvocation.InvocationName -eq '.'){return}
 $lockPath="$road\lab-kvp.lock"
 Assert-LabPath $lockPath
-Assert-LabPath "$root\Reports"
+Assert-LabPath "$root\TestData\KernAid\Reports"
 $lease=[IO.File]::Open($lockPath,'Open','ReadWrite','None')
 try {Invoke-PowerTrial -Request $powerRequest} finally {$lease.Dispose()}

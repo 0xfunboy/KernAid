@@ -128,8 +128,8 @@ $swapped[15] = $good[14].Replace('03:04:33','03:04:35')
 Assert-Rejected 'attachment before WAIT_NET' $swapped
 
 $name = 'KernAid-Channel-'+('a'*32)+'.jsonl'
-foreach ($bad in "C:\ailab\Reports\$name","D:\ailab\Reports\..\Reports\$name",
-    "D:\ailab\Reports\$name.extra","\\host\share\$name",'D:\ailab\Reports\*.jsonl') {
+foreach ($bad in "C:\ailab\TestData\KernAid\Reports\$name","D:\ailab\Reports\$name","D:\ailab\TestData\KernAid\Reports\..\Reports\$name",
+    "D:\ailab\TestData\KernAid\Reports\$name.extra","\\host\share\$name",'D:\ailab\TestData\KernAid\Reports\*.jsonl') {
     try {$null = & $validator -Path $bad}
     catch {
         if ($_.Exception.Message -like 'Expected a local KernAid*') {continue}

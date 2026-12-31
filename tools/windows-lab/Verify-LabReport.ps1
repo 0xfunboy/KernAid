@@ -5,9 +5,9 @@
 param([Alias('Report')][string]$Path)
 
 function Read-KernAidReportLines([string]$ReportPath) {
-    if ($ReportPath -cnotmatch '\AD:\\ailab\\Reports\\KernAid-Channel-[a-f0-9]{32}\.jsonl\z' -or
+    if ($ReportPath -cnotmatch '\AD:\\ailab\\TestData\\KernAid\\Reports\\KernAid-Channel-[a-f0-9]{32}\.jsonl\z' -or
         [IO.DriveInfo]::new('D:\').DriveType -ne [IO.DriveType]::Fixed) {
-        throw 'Expected a local KernAid channel report in D:\ailab\Reports.'
+        throw 'Expected a local KernAid channel report in D:\ailab\TestData\KernAid\Reports.'
     }
     Assert-LabPath $ReportPath
     $stream = [IO.File]::Open($ReportPath, 'Open', 'Read', 'Read')

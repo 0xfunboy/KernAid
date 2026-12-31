@@ -63,7 +63,7 @@ siano riusciti. Il tempo complessivo dei tre casi AI è limitato a 105 secondi.
 
 ## Verifica e recupero
 
-I rapporti dell'host si trovano in `D:\ailab\Reports\KernAid-Channel-*.jsonl`.
+I rapporti dell'host si trovano in `D:\ailab\TestData\KernAid\Reports\KernAid-Channel-*.jsonl`.
 Cercare il piano iniziale, `pending`, le risposte `reply` con lo stesso
 identificatore, l'eventuale ripristino della rete, `cleanup` e `verified`.
 Per Run verificare le tre sequenze distinte per Probe, Suite e Network.

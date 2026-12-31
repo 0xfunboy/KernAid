@@ -15,7 +15,7 @@ $ErrorActionPreference='Stop'
 $rc22=$PSBoundParameters.ContainsKey('RC22EvidenceSHA256')
 $rc23=$PSBoundParameters.ContainsKey('RC23EvidenceSHA256')
 if($rc22 -and $rc23){throw 'Ambiguous lab selection'}
-$root=if($rc23){'D:\ailab\KernAid-RC23-Lab'}elseif($rc22){'D:\ailab\KernAid-RC22-Lab'}else{'D:\ailab\KernAid-RC21-Lab'}
+$root=if($rc23){'D:\ailab\TestData\KernAid\Laboratorio'}elseif($rc22){'D:\ailab\KernAid-RC22-Lab'}else{'D:\ailab\KernAid-RC21-Lab'}
 $disk="$root\Work.vhdx"
 $vmId=[guid]'5ec11988-c299-459c-a80c-d6a5723bfdc2'
 $switchId=[guid]'c08cb7b8-9b3c-408e-8e30-5e16a3aeb444'
@@ -63,7 +63,7 @@ Assert-BenchOffline
 $switch=Get-VMSwitch -Id $switchId
 if($switch.Name -cne 'Default Switch' -or $switch.SwitchType -ne 'Internal'){throw 'Missing internal default switch'}
 $cross=Join-Path $PSScriptRoot 'Confirm-RepairTrial.ps1'
-if((Get-FileHash -LiteralPath $cross).Hash -cne '92A4F9FA710C59ED497190DED3FC53E553D7A69B28B22F23F3D54C1FA99D1F3A'){
+if((Get-FileHash -LiteralPath $cross).Hash -cne 'DD2F6A5A7D1591F04CD05A0432BCA8318F5EF3D8B762901C91495CAEBC084B07'){
     throw 'Unexpected functional validator'
 }
 if($rc22 -or $rc23){

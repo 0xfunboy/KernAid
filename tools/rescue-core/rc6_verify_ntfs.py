@@ -21,6 +21,7 @@ import tempfile
 import build
 import rc6_fixture as fixture
 import rc6_packages
+from rescue_paths import AILAB, WINPE
 
 # Independent fixture expectations, including original CRLF and localhost.
 BEFORE = (b"# KernAid RC6 - preserve this comment\r\n"
@@ -233,11 +234,11 @@ def run(repair_path, rollback_path, evaluation=False, rc7_live=False):
     fixture.check_regular(fixture.ROOT, folder=True)
     original_path = fixture.ROOT / ("MS-Test/fixture.img" if evaluation else "fixture.img")
     original = read_image(original_path)
-    proofs = fixture.ROOT.parent / "KernAid-USB-RC7-P91" / "Prove" if rc7_live else PROOFS
-    rc8 = fixture.ROOT.parent / "KernAid-USB-RC8-P91" / "Prove"
+    proofs = AILAB / "KernAid-USB-RC7-P91" / "Prove" if rc7_live else PROOFS
+    rc8 = WINPE / "Prove"
     if rc7_live and repair_path.absolute().is_relative_to(rc8):
         proofs = rc8
-    rc10 = fixture.ROOT.parent / "KernAid-RC10-Lab" / "Prove"
+    rc10 = AILAB / "KernAid-RC10-Lab" / "Prove"
     if rc7_live and repair_path.absolute().is_relative_to(rc10):
         proofs = rc10
     repaired, release = read_trial(repair_path, "repair-live" if rc7_live else "repair", original, proofs)

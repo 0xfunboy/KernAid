@@ -82,7 +82,7 @@ if ($d.Path -ine $path -or $d.VhdFormat -ne 'VHDX' -or $d.VhdType -ne 'Dynamic' 
     !(Test-VHD -Path $path)) { exit 1 }
 [Console]::WriteLine(('{0},{1}' -f $d.BlockSize,[int]$d.LogicalSectorSize))
 """
-    script = script.replace("KernAid-RC20-Lab", LAB.name)
+    script = script.replace(str(bench.RC20), str(LAB))
     shell = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
     result = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", script],
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -343,6 +343,8 @@ def run(build, usb_pin, disk_pin, step, attempt, *, prefix=4, cut=0, pending_wri
     check_regular(temporary, folder=True)
     os.environ["TEMP"] = os.environ["TMP"] = str(temporary)
     master = (bench.RC21 if LAB == bench.RC22 and build == "O4" else LAB) / build / image_name
+    if LAB == bench.RC23 and build == "R2" and not os.path.lexists(master):
+        master = bench.RC23_PRIVATE
     check_regular(master)
     require(all(digest(x) == PINS[x] for x in (QEMU, IMG, CODE, VARS)), "bad lab tools")
     require(master.stat().st_size == 1 << 30 and digest(master) == usb_pin, "USB changed")

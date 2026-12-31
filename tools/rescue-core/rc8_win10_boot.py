@@ -48,8 +48,8 @@ OFFSET = 2322432
 USB_SHA = "1752dc3fa6b8cefec259dc74da65c506cf5810595cccdbdb85e0ecbb41f43e77"
 USB = ROOT.parent / "B3/KernAid-USB-PRIVATE-RC8-P91-x64.img"
 FAULT_PINS = {
-    IMAGE: "612e40fd83afba5b2844474a5a01e79b2b97d457535e770a50a924e9595ea748",
-    RECOVERY_IMAGE: "fca8515628fbeef5eb1f374b6ce5c731090bce38f954a1290463e993ddd30a21",
+    IMAGE: "60de245323c7d35b2d2618e6ee357ea663c16beaf58a5dae8f31295589bd427c",
+    RECOVERY_IMAGE: "fec6d5798149141b4086012912363eca8a4aabd447da545c59d764432a059351",
 }
 RE_LAYOUT = "7d2d1840ce249dc4494e5dce989f5514046cec7c09e84edb781c19d529bc3e13"
 RE_OPTIONS = "5c0e5f01646c2e13a7be4b1446dd1cd4859127a9ad6683747f455c20df2f942e"
@@ -84,7 +84,9 @@ def overlay(parent, disk):
     require(disk.is_relative_to(ROOT) and not os.path.lexists(disk), "use a fresh lab directory")
     check_regular(parent)
     kind = "raw" if parent in (IMAGE, RECOVERY_IMAGE) else "qcow2"
-    tool([IMG, "create", "-q", "-f", "qcow2", "-F", kind, "-b", parent, disk], disk.parent)
+    # Keep a disposable BCD overlay portable with its adjacent immutable base.
+    backing = parent.name if kind == "raw" and parent.parent == disk.parent else parent
+    tool([IMG, "create", "-q", "-f", "qcow2", "-F", kind, "-b", backing, disk], disk.parent)
     confirm_disk(disk, parent)
 
 

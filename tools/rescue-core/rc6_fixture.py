@@ -20,8 +20,9 @@ import tempfile
 
 import build
 import rc6_packages
+from rescue_paths import LINUX
 
-ROOT = Path(r"D:\ailab\KernAid-USB-RC6-P91")
+ROOT = LINUX
 ROAD = Path(r"D:\ailab\TestData\KernAid-0.2.0\Roadmap")
 QEMU = ROAD / "P91-Evidence/USB-Tools/tools/qemu/qemu-system-x86_64.exe"
 ISO = ROAD / "RC5/ISO2/KernAid-Rescue-AI-0.1.0-rc.5-amd64.iso"

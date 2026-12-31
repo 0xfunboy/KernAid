@@ -65,7 +65,7 @@ try {
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
     $start.WorkingDirectory = $root
-    $start.Environment['PYTHONPATH'] = 'D:\ailab\KernAid-USB-RC6-P91\python'
+    $start.Environment['PYTHONPATH'] = 'D:\ailab\TestData\KernAid\Linux\python'
     foreach ($arg in @('-B','-S',$builder)) { $start.ArgumentList.Add($arg) }
     if ($RC21) { $start.ArgumentList.Add('--rc21') }
     $process = [Diagnostics.Process]::Start($start)

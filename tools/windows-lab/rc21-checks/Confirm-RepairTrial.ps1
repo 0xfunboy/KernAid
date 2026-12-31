@@ -9,7 +9,7 @@ param([Parameter(Mandatory)][guid]$RunId,
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 if($RC22Lab -and $RC23Lab){throw 'Ambiguous lab selection'}
-$root=if($RC23Lab){'D:\ailab\KernAid-RC23-Lab\Prove'}elseif($RC22Lab){'D:\ailab\KernAid-RC22-Lab\Prove'}else{'D:\ailab\KernAid-RC21-Lab\Prove'}
+$root=if($RC23Lab){'D:\ailab\TestData\KernAid\Laboratorio\Prove'}elseif($RC22Lab){'D:\ailab\KernAid-RC22-Lab\Prove'}else{'D:\ailab\KernAid-RC21-Lab\Prove'}
 if(!(Get-Acl -LiteralPath $root).AreAccessRulesProtected -or (Get-Item -LiteralPath $root).LinkType){
     throw 'Missing private receipts'
 }

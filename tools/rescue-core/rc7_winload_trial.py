@@ -25,6 +25,7 @@ import rc6_trial as qa
 import smoke
 import rc7_trial as review
 from usb import ordinary, require
+from rescue_paths import WINPE
 
 ROOT = Path(r"D:\ailab\KernAid-USB-RC7-P91")
 HOME = ROOT / "Winload"
@@ -374,7 +375,7 @@ def run(usb, tag, consult=False):
     delivered = ROOT.parent / "KernAid-RC7/Laboratorio-PRIVATO/KernAid-USB-PRIVATE-RC7-P91-x64.img"
     in_lab = usb.is_relative_to(ROOT) or (usb == delivered and qa.digest(usb) ==
         "e5fb516c93ec52b05e712191d56a3893e7e44e4d6656e9a03e29c2ea51a25685")
-    b3 = ROOT.parent / "KernAid-USB-RC8-P91/B3/KernAid-USB-PRIVATE-RC8-P91-x64.img"
+    b3 = WINPE / "B3/KernAid-USB-PRIVATE-RC8-P91-x64.img"
     rc8 = usb == b3 and qa.digest(usb) == "1752dc3fa6b8cefec259dc74da65c506cf5810595cccdbdb85e0ecbb41f43e77"
     require(((in_lab and usb.name == "KernAid-USB-PRIVATE-RC7-P91-x64.img") or rc8)
             and usb.stat().st_size == 1 << 30 and "," not in str(usb), "unqualified private USB image")

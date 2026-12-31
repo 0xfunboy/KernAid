@@ -1,5 +1,7 @@
 """Verify fixed lab selection and receipt isolation without opening lab files."""
 import argparse
+from contextlib import redirect_stdout
+from io import StringIO
 import os
 from pathlib import Path
 import sys
@@ -8,9 +10,53 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import rc20_bench as bench
+import rescue_paths as paths
 
 
 class BenchSelection(unittest.TestCase):
+    def test_relocated_bench_keeps_its_receipt_identity(self):
+        self.assertEqual(paths.LINUX, Path("D:/ailab/TestData/KernAid/Linux"))
+        self.assertEqual(paths.WINPE, Path("D:/ailab/TestData/KernAid/WinPE"))
+        self.assertEqual(bench.RC23, Path("D:/ailab/TestData/KernAid/Laboratorio"))
+        historical = {"bench": "KernAid-RC23-Lab", "build": "R2", "usb_sha256": bench.RC23_BUILDS["R2"]}
+        bench.check_receipt(bench.RC23, "R2", historical)
+        with self.assertRaises(ValueError):
+            bench.check_receipt(bench.RC23, "R2", dict(historical, bench=bench.RC23.name))
+        with self.assertRaises(ValueError):
+            bench.check_receipt(Path("D:/ailab/KernAid-RC23-Lab"), "R2", historical)
+
+    def test_current_media_audit_requires_only_the_published_root(self):
+        import rc23_media as media
+        root = Path("D:/ailab/KernAid/Chiavetta")
+        self.assertEqual(bench.RC23_PRIVATE, root / "Laboratorio-PRIVATO" / media.PRIVATE)
+        for folder in (root, bench.RC23, Path("D:/ailab/KernAid-RC23"), root / "other"):
+            argv = ["rc23_media.py", "--final", str(folder), "--private-sha256", "a" * 64,
+                    "--keyless-sha256", "b" * 64]
+            with self.subTest(folder=folder), patch.object(sys, "argv", argv), \
+                    patch.object(media.rc14_media.usb, "ordinary", return_value=folder), \
+                    patch.object(media, "audit", return_value={"wof": {}}) as check, redirect_stdout(StringIO()):
+                if folder != root:
+                    with self.assertRaises(ValueError):
+                        media.main()
+                    check.assert_not_called()
+                    continue
+                media.main()
+                self.assertEqual(check.call_count, 2)
+                self.assertEqual(check.call_args_list[0].args, (bench.RC23_PRIVATE, "a" * 64, True, root / "Prove"))
+                self.assertEqual(check.call_args_list[1].args, (root / "Senza-chiave" / media.KEYLESS, "b" * 64, False))
+
+    @unittest.skipUnless(os.name == "nt", "detached Windows readers")
+    def test_geometry_pins_the_nested_disk(self):
+        import rc20_trial as trial
+        disk = bench.RC23 / "Work.vhdx"
+        with patch.object(trial, "LAB", bench.RC23), patch.object(trial, "DISK", disk), \
+                patch.object(trial, "check_regular") as regular, patch.object(trial.subprocess, "run") as query:
+            query.return_value.returncode = 0
+            query.return_value.stdout = b"33554432,512"
+            trial.geometry()
+            regular.assert_called_once_with(disk)
+            self.assertIn(r"$path='D:\ailab\TestData\KernAid\Laboratorio\Work.vhdx'", query.call_args.args[0][-1])
+
     def test_cut_guest_only_accepts_exact_private_pairs(self):
         lab = bench.RC22
         pin = bench.RC22_BUILDS["R1"]

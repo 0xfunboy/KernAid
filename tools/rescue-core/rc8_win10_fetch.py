@@ -18,8 +18,9 @@ import urllib.request
 import rc7_sources as src
 from rc6_eval_fixture import require
 from rc6_fixture import check_regular
+from rescue_paths import WINPE
 
-ROOT = Path(r"D:\ailab\KernAid-USB-RC8-P91\Win10")
+ROOT = WINPE / "Win10"
 PART = ROOT / "resources.part"
 ESD = ROOT / "resources.sparse.esd"
 MANIFEST = ROOT / "ranges.json"

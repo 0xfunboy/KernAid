@@ -17,8 +17,9 @@ import subprocess as sp
 
 from rc6_eval_fixture import DLL, DLL_HASH, ITEMS, ISO_HASH, OUTPUT, require
 from rc6_fixture import check_regular, verify
+from rescue_paths import WINPE
 
-ROOT = Path(r"D:\ailab\KernAid-USB-RC8-P91\ServiceLab3")
+ROOT = WINPE / "ServiceLab3"
 BASE = OUTPUT / "fixture.img"
 SYSTEM = ROOT / "SYSTEM"
 FAILED = ROOT / "SYSTEM.failed"

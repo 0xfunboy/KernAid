@@ -55,7 +55,7 @@ if(!$valid.FoundIndexedDocument -or $valid.PdfPages -ne 1 -or $valid.RepairBindi
 $expectedRoot='D:\ailab\KernAid-RC22-Lab\Prove'
 $power=& $validator -RunId $run -RC22Lab
 if(!$power.FoundIndexedDocument -or $power.GuestBackupsVerified -ne 2){throw 'RC22 trial rejected'}
-$expectedRoot='D:\ailab\KernAid-RC23-Lab\Prove'
+$expectedRoot='D:\ailab\TestData\KernAid\Laboratorio\Prove'
 $sectors=& $validator -RunId $run -RC23Lab
 if(!$sectors.FoundIndexedDocument -or $sectors.GuestBackupsVerified -ne 2){throw 'RC23 trial rejected'}
 $failed=$false

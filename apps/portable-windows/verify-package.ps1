@@ -89,7 +89,7 @@ foreach($name in $names | Where-Object { $_.EndsWith('.exe') }){
             # The controller-enabled pair has a separate, private signing
             # reference. Reject any mix with the ordinary public tree.
             $isControlled=$dir.FullName -cmatch '\AD:\\ailab\\KernAid-RC16-Lab\\Controlled\\(?:Build-[0-9a-f]{32}\\target\\portable-windows-maintenance|KernAid-Windows-P97\\(?:Privata|Senza-chiave))\z' -or
-                $dir.FullName -ceq 'D:\ailab\KernAid-Windows-P97\Privata'
+                $dir.FullName -ceq 'D:\ailab\TestData\KernAid\Windows\Privata'
             if($isControlled){
                 $wanted=if($name -eq 'KernAid.exe'){'ControllerChat,ControllerPin,IntegrityAdvice'}else{'ControllerPin,IntegrityAuthority,IntegritySession'}
                 if($Profile -notin 'SignedCandidate','PrivateCandidate' -or ($privateTypes|Sort-Object) -join ',' -cne $wanted){
