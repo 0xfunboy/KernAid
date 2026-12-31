@@ -1,8 +1,20 @@
 # Stato di KernAid
 
-**31 dicembre 2026 · Rescue RC22 R1 e Windows P97 · x64 · collaudo privato**
+**31 dicembre 2026 · Rescue RC23 R2 e Windows P97 · x64 · collaudo privato**
 
-Il [verbale RC22](RESCUE_AI_RC22.md) indica le impronte delle due immagini, il perimetro del collaudo, i risultati e i limiti. L’app Windows è alla versione `0.3.0.97`. Le firme e le marche temporali BISP&D S.R.L. riguardano gli eseguibili Windows.
+Il [verbale RC23](RESCUE_AI_RC23.md) indica le impronte delle due immagini, il perimetro del collaudo, i risultati e i limiti. L’app Windows è alla versione `0.3.0.97`. Le firme e le marche temporali BISP&D S.R.L. riguardano gli eseguibili Windows.
+
+## RC23 R2 e P97
+
+La prova privata ha interrotto la VM durante le scritture di rete su Windows 11. Cinque tagli sulla R2 hanno coperto la modifica del proxy dopo il primo e il secondo settore, il ripristino di un lavoro completo, una nuova interruzione durante il recupero e Ethernet in attesa di chiusura. Tre rollback completi hanno ripristinato i byte di partenza. La [guida al recupero](../tools/rescue-core/INIZIA-QUI-RC23.html#interruzione) mostra cosa fare dopo ciascun riavvio.
+
+Il collaudo resta limitato a settori logici completati in QEMU e Wi-Fi virtuale. L’immagine prevede la riparazione Windows offline solo nell’edizione privata di laboratorio. Le prove fisiche e le anomalie durante la creazione del backup restano aperte.
+
+### Avvio di Windows e disponibilità del banco
+
+Windows 11 ha raggiunto la schermata di blocco in QEMU UEFI. Il fotogramma verificato è quello a 200 secondi. Il disco riparato era in sola lettura e le scritture di avvio sono rimaste in un disco differenziale separato. L’impronta del disco originale è rimasta invariata. Nessuna rete e nessun input inviato al guest durante questa prova.
+
+Durante la serie sono scomparsi dal banco il disco collegato a Hyper-V e il profilo PowerShell Direct di RC21. Il numero dei checkpoint è passato da nove a quattro. La serie è proseguita in QEMU sulla copia RC23 verificata. L’avvio non dimostra l’effettiva stampa di un documento, l’indicizzazione di un file, la connettività della scheda Hyper-V o la ricerca online di aggiornamenti. Per ripetere queste prove servono il banco Windows con il suo profilo originale oppure una nuova installazione separata e qualificata.
 
 ## RC22 R1 e P97
 
@@ -10,7 +22,7 @@ Sulla copia Windows 11 di laboratorio, la chat Linux e GemRouter hanno preparato
 
 Dopo l’ultima riparazione e due avvii di Windows, il banco ha convalidato la stampa PDF, la ricerca di un documento nell’indice, Ethernet e WinHTTP. Dopo il riavvio richiesto dalla manutenzione in sospeso, Windows Update ha trovato cinque aggiornamenti in 7,385 secondi senza avvisi. Il banco ha verificato la disconnessione.
 
-La nuova prova copre l’interruzione a scrittura completata per Spooler e Windows Search. Per la rete è stata verificata l’interruzione dopo la rilettura di Ethernet. Restano aperti i guasti nel mezzo della scrittura dei settori di rete, le prove di alimentazione e periferiche su hardware fisico e la qualificazione per la distribuzione.
+La nuova prova copre l’interruzione a scrittura completata per Spooler e Windows Search. Per la rete è stata verificata l’interruzione dopo la rilettura di Ethernet. Alla RC22 restavano aperti i guasti nel mezzo della scrittura dei settori di rete, le prove di alimentazione e periferiche su hardware fisico e la qualificazione per la distribuzione.
 
 ## RC21 O4 e P97
 

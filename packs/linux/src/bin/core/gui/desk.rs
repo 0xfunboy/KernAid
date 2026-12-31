@@ -1747,6 +1747,7 @@ impl App {
         }
         self.desk.pending = Some(Approval { task, index, token });
         self.open(Page::Confirm);
+        self.targets.clear();
         self.allow_click_after = Instant::now() + Duration::from_millis(450);
         mark(&format!("KERNAID_OFFLINE_CONFIRM action={}", task.id()));
     }
@@ -1804,7 +1805,16 @@ impl App {
     }
 
     pub(super) fn confirm_offline(&mut self) {
-        if Instant::now() < self.allow_click_after || self.offset < self.limit {
+        // The last scroll and S can arrive in one input poll. Only a
+        // rendered confirmation button proves the final page was visible.
+        if Instant::now() < self.allow_click_after
+            || self.offset < self.limit
+            || !self
+                .targets
+                .iter()
+                .any(|(_, a)| *a == Action::ConfirmOffline)
+        {
+            self.warn("Leggi tutto il piano prima di confermare.");
             return;
         }
         let Some(plan) = self.desk.pending.take() else {
@@ -1870,6 +1880,7 @@ impl Drop for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gui::Rect;
     use crate::gui::input::Event;
 
     fn selected() -> App {
@@ -3394,8 +3405,60 @@ mod tests {
     }
 
     #[test]
+    fn single_recovery_needs_a_visible_confirmation_after_the_last_scroll() {
+        for confirm in [Event::Key('s'), Event::Click(510, 410)] {
+            let mut ui = selected();
+            let area = Rect(500, 400, 248, 42);
+            ui.targets.push((area, Action::ConfirmOffline));
+            let task = Task::LinkRecovery(Link::Proxy);
+            ui.desk.task = Some(task);
+            ui.desk.intent = Intent::RestoreLink(Link::Proxy);
+            ui.offline_result(
+                task,
+                Report {
+                    lines: vec![
+                        "WinHTTP · Ripristino interrotto".into(),
+                        "Verifica il backup.".into(),
+                    ],
+                    undo: Some("proxy-undo".into()),
+                    ..Report::default()
+                },
+            );
+            assert!(ui.page == Page::Confirm && ui.targets.is_empty());
+            ui.allow_click_after = Instant::now();
+            let early = ui.event(Event::Key('s')).expect("keyboard shortcut");
+            ui.act(early);
+            assert!(ui.desk.pending.is_some() && ui.work.is_none());
+
+            // Until the next draw the area still belongs to the scroll
+            // button. Process Down and S without replacing that frame.
+            ui.limit = 1;
+            ui.targets.push((area, Action::Scroll(4)));
+            let down = ui.event(Event::Down).expect("last line");
+            ui.act(down);
+            assert_eq!(ui.offset, ui.limit);
+            let same_frame = ui.event(Event::Key('s')).expect("queued shortcut");
+            ui.act(same_frame);
+            assert!(ui.desk.pending.is_some() && ui.work.is_none());
+            assert!(ui.event(Event::Click(510, 410)) == Some(Action::Scroll(4)));
+
+            // Model the next frame's target list. No disk inventory exists
+            // in this test, so consuming the ticket cannot start a worker.
+            ui.targets.clear();
+            ui.targets.push((area, Action::ConfirmOffline));
+            assert!(ui.snapshot.is_none());
+            let visible = ui.event(confirm).expect("visible confirmation");
+            assert!(visible == Action::ConfirmOffline);
+            ui.act(visible);
+            assert!(ui.desk.pending.is_none() && ui.work.is_none());
+        }
+    }
+
+    #[test]
     fn unread_changed_and_cancelled_plans_cannot_launch_a_write() {
         let mut ui = review();
+        ui.targets
+            .push((Rect(500, 400, 248, 42), Action::ConfirmOffline));
         ui.limit = 3;
         ui.act(Action::ConfirmOffline);
         assert!(ui.desk.pending.is_some() && ui.work.is_none());

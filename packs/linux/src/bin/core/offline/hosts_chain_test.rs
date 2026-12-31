@@ -440,17 +440,32 @@ fn pending_registry_edits_only_recover_exact_prefixes() -> Result<()> {
                 }
                 let plan = inspect_kind(root, ID, kind)?;
                 assert!(plan.apply.is_none());
+                if let Kind::Link(link) = kind {
+                    let notice = pending_link_notice(root, ID, link);
+                    assert_eq!(notice[..3], plan.lines[..3]);
+                    let total = state.changes.len();
+                    assert!(notice[1].contains(&format!("{}/{total}", total - count)));
+                    assert_eq!(notice[2].starts_with("Nessun settore"), count == 0);
+                    assert_eq!(notice[0].contains("Riparazione"), history == b"A");
+                    assert_eq!(notice[0].contains("Ripristino"), history != b"A");
+                }
                 let undo = plan.undo.ok_or(STALE)?;
                 assert!(change_kind(root, ID, &undo, false, kind).is_err());
                 let mut torn = prefix.clone();
                 torn[state.changes[0].offset] ^= 0x80;
                 disk::write(&live, &torn).map_err(|_| IO)?;
                 assert!(inspect_kind(root, ID, kind).is_err());
+                if let Kind::Link(link) = kind {
+                    let warning = pending_link_notice(root, ID, link).join(" ");
+                    assert!(warning.contains("bloccato"));
+                    assert!(!warning.contains("F3"));
+                }
                 assert!(change_kind(root, ID, &undo, true, kind).is_err());
                 assert_eq!(disk::read(&live).map_err(|_| IO)?, torn);
                 assert_eq!(disk::read(&log).map_err(|_| IO)?, history);
                 disk::write(&live, &prefix).map_err(|_| IO)?;
-                change_kind(root, ID, &undo, true, kind)?;
+                let commit = commit_kind(root, ID, &undo, true, kind)?;
+                assert!(commit.confirm(root, ID)?.journal_ref.is_some());
                 let end = if history == b"AVU" {
                     b"AVUR".as_slice()
                 } else {
@@ -467,6 +482,131 @@ fn pending_registry_edits_only_recover_exact_prefixes() -> Result<()> {
                 );
             }
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn winhttp_reopens_after_each_reverse_sector_and_before_closing_the_journal() -> Result<()> {
+    let kind = Kind::Link(Link::Proxy);
+    let (temp, config, system) = setup()?;
+    let root = temp.path();
+    let original = add_proxy_fixture(&config)?;
+    let state = State::load(&Target::open(root, ID, false, kind)?)?;
+    let total = state.changes.len();
+    assert!(total >= 2);
+    stage(root, &config, kind)?;
+    let file = config.join(kind.file());
+    let log = config.join(kind.dir()).join(LOG);
+    // Drop every open descriptor after an intent or a durable sector.
+    // Only the forward projection is staged. All undo writes use the real
+    // transaction and a freshly obtained token, even when resuming U.
+    for (start, history) in (1..=total)
+        .map(|n| (n, b"A".as_slice()))
+        .chain([(total, b"AV".as_slice())])
+    {
+        disk::write(&file, state.at(start)).map_err(|_| IO)?;
+        disk::write(&log, history).map_err(|_| IO)?;
+        let token = inspect_kind(root, ID, kind)?.undo.ok_or(STALE)?;
+        drop(Transaction::begin_kind(root, ID, &token, true, kind)?);
+        assert!(change_kind(root, ID, &token, true, kind).is_err());
+        let mut interrupted = history.to_vec();
+        interrupted.push(b'U');
+        for remaining in (1..=start).rev() {
+            let undo = inspect_kind(root, ID, kind)?.undo.ok_or(STALE)?;
+            let mut tx = Transaction::begin_kind(root, ID, &undo, true, kind)?;
+            tx.edit_to(remaining - 1)?;
+            drop(tx);
+            assert_eq!(disk::read(&log).map_err(|_| IO)?, interrupted);
+            assert_eq!(disk::read(&file).map_err(|_| IO)?, state.at(remaining - 1));
+            assert!(change_kind(root, ID, &undo, true, kind).is_err());
+            assert!(reopened(root, ID, kind, true).is_err());
+        }
+        let plan = inspect_kind(root, ID, kind)?;
+        assert!(plan.lines[2].starts_with("Nessun settore"));
+        let undo = plan.undo.ok_or(STALE)?;
+        let completed = commit_kind(root, ID, &undo, true, kind)?;
+        assert!(completed.confirm(root, ID)?.journal_ref.is_some());
+        interrupted.push(b'R');
+        assert_eq!(disk::read(&log).map_err(|_| IO)?, interrupted);
+        assert_eq!(disk::read(&file).map_err(|_| IO)?, original);
+        assert_eq!(disk::read(config.join("SYSTEM")).map_err(|_| IO)?, system);
+    }
+    Ok(())
+}
+
+#[test]
+fn winhttp_rejects_noncontiguous_sectors_and_partial_edits_without_writes() -> Result<()> {
+    let kind = Kind::Link(Link::Proxy);
+    let (temp, config, _) = setup()?;
+    let root = temp.path();
+    let original = add_proxy_fixture(&config)?;
+    let state = State::load(&Target::open(root, ID, false, kind)?)?;
+    stage(root, &config, kind)?;
+    let file = config.join(kind.file());
+    let log = config.join(kind.dir()).join(LOG);
+    let mut invalid = Vec::new();
+    for (i, edit) in state.changes.iter().enumerate() {
+        let mut gap = state.at(i);
+        if i > 0 {
+            let earlier = &state.changes[i - 1];
+            assert!(earlier.offset / 512 < edit.offset / 512);
+            let region = earlier.offset..earlier.offset + earlier.bytes.len();
+            gap[region.clone()].copy_from_slice(&original[region]);
+            gap[edit.offset..edit.offset + edit.bytes.len()].copy_from_slice(&edit.bytes);
+            invalid.push(gap);
+        }
+        if edit.bytes.len() > 1 {
+            let mut torn = state.at(i);
+            torn[edit.offset] = edit.bytes[0];
+            invalid.push(torn);
+        }
+    }
+    assert!(invalid.len() >= state.changes.len());
+    for history in [b"A".as_slice(), b"AU", b"AVU"] {
+        disk::write(&log, history).map_err(|_| IO)?;
+        disk::write(&file, state.at(1)).map_err(|_| IO)?;
+        let undo = inspect_kind(root, ID, kind)?.undo.ok_or(STALE)?;
+        for bytes in &invalid {
+            disk::write(&file, bytes).map_err(|_| IO)?;
+            assert!(inspect_kind(root, ID, kind).is_err());
+            assert!(commit_kind(root, ID, &undo, true, kind).is_err());
+            assert_eq!(&disk::read(&file).map_err(|_| IO)?, bytes);
+            assert_eq!(disk::read(&log).map_err(|_| IO)?, history);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn failed_network_undo_retains_the_prefix_and_reopening_binds_the_exact_history() -> Result<()> {
+    let kind = Kind::Link(Link::Proxy);
+    let (temp, config, _) = setup()?;
+    let root = temp.path();
+    let original = add_proxy_fixture(&config)?;
+    let state = State::load(&Target::open(root, ID, false, kind)?)?;
+    stage(root, &config, kind)?;
+    let file = config.join(kind.file());
+    let log = config.join(kind.dir()).join(LOG);
+    let token = inspect_kind(root, ID, kind)?.undo.ok_or(STALE)?;
+    let mut tx = Transaction::begin_kind(root, ID, &token, true, kind)?;
+    let left = state.changes.len() - 1;
+    tx.fail_after = Some(left);
+    assert!(tx.finish(true).is_err());
+    assert_eq!(disk::read(&file).map_err(|_| IO)?, state.at(left));
+    assert_eq!(disk::read(&log).map_err(|_| IO)?, b"AVU");
+    let resume = inspect_kind(root, ID, kind)?.undo.ok_or(STALE)?;
+    let completed = commit_kind(root, ID, &resume, true, kind)?;
+    assert_eq!(disk::read(&file).map_err(|_| IO)?, original);
+    disk::write(&log, b"AVURAVUR").map_err(|_| IO)?;
+    assert!(completed.confirm(root, ID).is_err());
+    // Invalid journal capacity must not strand U without room for R.
+    let full = [b"AVUR".repeat(63), b"ARA".to_vec()].concat();
+    for history in [full.clone(), [full, b"U".to_vec()].concat()] {
+        disk::write(&log, &history).map_err(|_| IO)?;
+        assert!(inspect_kind(root, ID, kind).is_err());
+        assert_eq!(disk::read(&log).map_err(|_| IO)?, history);
+        assert_eq!(disk::read(&file).map_err(|_| IO)?, original);
     }
     Ok(())
 }

@@ -5,11 +5,11 @@ KernAid aiuta il tecnico a diagnosticare un guasto, controllare le prove e verif
 | Situazione | Come iniziare | Cosa puoi verificare |
 | --- | --- | --- |
 | Windows si avvia | Apri **KernAid.exe** dal volume USB come utente normale. Per P97 serve .NET Framework 4.8. | Servizi, rete, Windows Update, driver, salvataggi, ClamAV e riparazioni DISM e SFC con immagine di sistema. |
-| Windows non si avvia | Avvia **Rescue RC22** dalla chiavetta. Premi **F3**, descrivi il problema e seleziona il volume. | File di avvio sulla EFI, installazione NTFS accessibile, stampa e ricerca, configurazione di rete, WinHTTP, blocchi in `hosts` e scansioni in lettura. L’edizione privata aggiunge copia selettiva e quarantena assistita. |
+| Windows non si avvia | Avvia **Rescue RC23** dalla chiavetta. Premi **F3**, descrivi il problema e seleziona il volume. | File di avvio sulla EFI, installazione NTFS accessibile, stampa e ricerca, configurazione di rete, WinHTTP, blocchi in `hosts` e scansioni in lettura. L’edizione privata aggiunge copia selettiva e quarantena assistita. |
 
-**RC22 e Windows P97 sono versioni di laboratorio.** Usa macchine di prova ripristinabili e una copia indipendente del disco. La versione 1.0 richiede ancora [verifiche su hardware reale](docs/CURRENT_STATUS.md).
+**RC23 e Windows P97 sono versioni di laboratorio.** Usa macchine di prova ripristinabili e una copia indipendente del disco. La versione 1.0 richiede ancora [verifiche su hardware reale](docs/CURRENT_STATUS.md).
 
-[Guida del tecnico](tools/rescue-core/INIZIA-QUI-RC22.html) · [Risultati e impronte SHA-256](docs/RESCUE_AI_RC22.md) · [Indice della documentazione](docs/PROJECT_MAP.md)
+[Guida del tecnico](tools/rescue-core/INIZIA-QUI-RC23.html) · [Risultati e impronte SHA-256](docs/RESCUE_AI_RC23.md) · [Indice della documentazione](docs/PROJECT_MAP.md)
 
 ## Consultare GemRouter senza cavo
 
@@ -29,12 +29,12 @@ Per intervenire separatamente usa **1** per la stampa, **2** per la ricerca e **
 
 Prima che parta Windows, torna in Rescue dalla chiavetta privata. Con **F3** ripeti la richiesta completa, scegli lo stesso volume e premi **U** nell’elenco. Puoi farlo anche senza rete. Se leggi **Ripristino parziale**, controlla i nomi e i backup. **S** annulla in ordine inverso soltanto i passaggi elencati. Il ripristino riporta anche i guasti iniziali.
 
-Se una scrittura è rimasta in sospeso, recupera prima il componente indicato seguendo la [guida](tools/rescue-core/INIZIA-QUI-RC22.html#interruzione). Poi ripeti il controllo collettivo. Se il disco risulta cambiato o il backup non è verificabile, conserva le copie e interrompi le modifiche.
+Se una scrittura è rimasta in sospeso, recupera prima il componente indicato seguendo la [guida](tools/rescue-core/INIZIA-QUI-RC23.html#interruzione). Se WinHTTP mostra **2/3 conformi al backup**, resta da ripristinare un settore. A **3/3** può essere necessario soltanto chiudere l’operazione. Attendi che appaia il pulsante di conferma. Poi ripeti il controllo collettivo. Se il disco risulta cambiato o il backup non è verificabile, conserva le copie e interrompi le modifiche.
 
 ## Preparare la chiavetta
 
 1. Scegli l’immagine raw x64 da 1 GiB. La versione **Senza-chiave** permette la diagnosi in Rescue. **Laboratorio-PRIVATO** abilita i piani offline supportati e contiene un profilo GemRouter di test riutilizzabile da chi accede al supporto. Tienila in laboratorio.
-2. Confronta lo SHA-256 del file `.img` con quello della stessa edizione nel [verbale RC22](docs/RESCUE_AI_RC22.md). Usa una chiavetta dedicata e verifica con attenzione l’unità selezionata. **La scrittura cancella il contenuto della chiavetta.**
+2. Confronta lo SHA-256 del file `.img` con quello della stessa edizione nel [verbale RC23](docs/RESCUE_AI_RC23.md). Usa una chiavetta dedicata e verifica con attenzione l’unità selezionata. **La scrittura cancella il contenuto della chiavetta.**
 3. Seleziona l’immagine in Rufus, premi **Avvia** e, se compare la scelta, seleziona **Immagine DD**. L’eseguibile Windows è già incluso. Non occorre copiare altre cartelle.
 
 ## Diagnostica hardware in Rescue

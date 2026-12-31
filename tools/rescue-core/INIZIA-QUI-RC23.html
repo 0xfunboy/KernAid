@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>KernAid RC23 · Guida del tecnico</title>
+<style>
+:root{
+  --paper:#f0f5f6;--surface:#fff;--ink:#122c40;--muted:#425d6e;--accent:#006960;
+  --line:#cbdcdf;--wash:#e6f7f3;--warn:#7b390e;--caution:#fff4e2;
+  --navy:#10283b;--mint:#69ebd4;--shadow:0 6px 22px #18344208
+}
+@media(prefers-color-scheme:dark){
+  :root{--paper:#0e1923;--surface:#152635;--ink:#eff8fa;--muted:#b7cbd4;--accent:#74e6d3;
+    --line:#365365;--wash:#143c3f;--warn:#ffcca0;--caution:#392c24;--navy:#102f40;--shadow:none}
+}
+*{box-sizing:border-box}
+html{scroll-padding-top:1rem}
+body{margin:0;color:var(--ink);background:var(--paper);font:17px/1.53 system-ui,"Segoe UI",sans-serif}
+header,main,footer{max-width:65rem;margin:auto;padding-inline:clamp(1rem,4vw,2.4rem)}
+h1,h2,h3,p,ul,ol{margin:0}
+h1,h2,h3{line-height:1.2;text-wrap:balance}
+h1{font-size:clamp(1.95rem,4.6vw,3rem);letter-spacing:-.04em}
+h2{font-size:clamp(1.3rem,3vw,1.66rem);letter-spacing:-.02em}
+h3{font-size:1.07rem}
+a{color:var(--accent);text-underline-offset:.2em;font-weight:650}
+a:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:4px}
+code,kbd{font-family:ui-monospace,Consolas,monospace;font-size:.92em;overflow-wrap:anywhere}
+kbd{white-space:nowrap;display:inline-block;line-height:1.25;color:var(--accent);font-weight:750;
+  border:1px solid var(--line);border-bottom-width:2px;border-radius:.32em;padding:.1em .38em;background:var(--surface)}
+.brand,.brand div,.row,nav,footer{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap}
+.brand,footer{justify-content:space-between;color:var(--muted);font-size:.91rem;padding-block:1.1rem}
+.brand b{color:var(--ink);font-size:1.45rem;letter-spacing:-.045em}
+.brand svg{height:2.4rem;width:2.4rem}
+.hero{background:var(--navy);color:#fff;border-radius:1.25rem;padding:clamp(1.35rem,4vw,2.4rem)}
+.eyebrow,.tag{font-weight:750;color:var(--accent);font-size:.8rem;letter-spacing:.065em;text-transform:uppercase}
+.eyebrow{color:var(--mint);margin-bottom:.55rem}
+.hero p:last-child{max-width:50rem;color:#d7e9ef;margin-top:.7rem}
+nav{padding:1rem .15rem;gap:.55rem 1.4rem;font-size:.93rem}
+main{display:grid;gap:1rem}
+section,article,.card{min-width:0;padding:clamp(1.1rem,3vw,1.65rem);background:var(--surface);
+  border:1px solid var(--line);border-radius:1rem;box-shadow:var(--shadow)}
+section>*,article>*,.card>*{margin-bottom:.72rem}
+section>:last-child,article>:last-child,.card>:last-child{margin-bottom:0}
+section:target{border-color:var(--accent)}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
+.path{border-top:4px solid var(--accent)}
+.path p:not(.tag,.warn,.tip){color:var(--muted)}
+.row{gap:.65rem}
+.n{display:inline-grid;place-items:center;min-width:2.1rem;height:2.1rem;background:var(--wash);color:var(--accent);
+  border-radius:50%;font-weight:800;font-size:.85rem}
+.row h2{flex:1}
+ul,ol{padding-left:1.45rem}
+li+li{margin-top:.55rem}
+li::marker{font-weight:750;color:var(--accent)}
+.tip,.warn{font-size:.96rem;padding:.85rem 1rem;border-radius:.55rem;background:var(--wash)}
+.warn{background:var(--caution);color:var(--warn)}
+.prompt{font-weight:650;color:var(--accent)}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.75rem}
+.grid p{padding:.75rem .9rem;border:1px solid var(--line);border-radius:.7rem;font-size:.95rem}
+.grid b{display:block;margin-bottom:.3rem}
+hr{border:0;border-top:1px solid var(--line);margin-block:1.1rem}
+table{width:100%;border-collapse:collapse;font-size:.96rem}
+th,td{text-align:left;vertical-align:top;padding:.7rem .55rem;border-bottom:1px solid var(--line)}
+thead th{color:var(--accent);font-size:.88rem}
+tbody th{width:34%}
+td:last-child{width:23%}
+small{font-size:.89rem;color:var(--muted)}
+footer{padding-bottom:2.1rem}
+@media(max-width:720px){
+  body{font-size:16px}.pair,.grid{grid-template-columns:1fr}
+  table,tbody,tr,th,td{display:block}thead{display:none}
+  tbody th,td:last-child{width:auto}tbody th,td{border:0;padding:.24rem 0}
+  tr{padding:.65rem 0;border-top:1px solid var(--line)}
+  td:last-child::before{content:"Piano / recupero  ";font-size:.85rem;font-weight:650}
+  nav{gap:.5rem 1rem}
+}
+@media print{
+  :root{--paper:white;--surface:white;--ink:#111;--muted:#222;--accent:#004941;--line:#aaa;--warn:#462000;--wash:white;--caution:white;--shadow:none}
+  body{font-size:10pt}header,main,footer{padding:0}nav,footer>a{display:none}
+  .hero{padding:.4rem 0;background:white}.hero,.hero p:last-child,.eyebrow{color:#111}
+  h1{font-size:20pt}h2{font-size:14pt}main,.pair,.grid{gap:.6rem}
+  section,article{padding:.65rem}.tip,.warn{border-left:3px solid var(--accent)}
+  h2,h3,.row{break-after:avoid}
+  article,.grid,li,tr,.tip,.warn{break-inside:avoid}
+  thead{display:table-header-group}
+}
+</style>
+</head>
+<body>
+<header id="inizio">
+  <div class="brand">
+    <div><svg viewBox="0 0 42 42" aria-hidden="true"><rect width="42" height="42" rx="12" fill="#69e6d1"/><path d="M5 22h7l5-13 8 24 4-11h8" stroke="#10283b" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><b>KernAid</b></div>
+    <span>Rescue RC23 &nbsp;·&nbsp; Windows P97 &nbsp;·&nbsp; x64</span>
+  </div>
+  <div class="hero">
+    <p class="eyebrow">Guida del tecnico &nbsp; / &nbsp; Laboratorio</p>
+    <h1>Windows si avvia?</h1>
+    <p>Scegli da dove iniziare. Usa una macchina di prova ripristinabile e conserva una copia indipendente del disco. Questa versione è riservata al collaudo.</p>
+  </div>
+  <nav aria-label="Vai alla sezione">
+    <a href="#supporto">Chiavetta</a><a href="#comandi">Comandi</a><a href="#interruzione">Dopo un’interruzione</a><a href="#dati">Salva i dati</a>
+    <a href="#antivirus">Antivirus</a><a href="#guasti">Avvio e guasti</a><a href="#integrita">SFC e DISM</a><a href="#rapporto">Rapporto</a>
+  </nav>
+</header>
+<main>
+  <div class="pair">
+    <article class="path">
+      <p class="tag">Sì &nbsp; / &nbsp; Windows P97</p>
+      <h2>Apri KernAid.exe</h2>
+      <p>Avvialo dalla chiavetta come utente normale su Windows x64 con .NET Framework 4.8. Windows può chiederti i privilegi per la manutenzione.</p>
+      <p>Controlla <b>Privacy</b> prima di scrivere. Con un profilo attivo l’invio a GemRouter può essere automatico. Seleziona <b>Diagnosi</b> per raccogliere misure, <b>Assistita</b> per scegliere i passi.</p>
+      <p class="warn"><b>Full Auto</b> è la modalità iniziale con Manutenzione. Una richiesta esplicita può avviare subito gli interventi supportati. Per leggere prima i piani attiva <b>Chiedi conferma</b>.</p>
+    </article>
+    <article class="path">
+      <p class="tag">No &nbsp; / &nbsp; Rescue Linux RC23</p>
+      <h2>Avvia il PC dalla chiavetta</h2>
+      <p>Dal menu di avvio del PC scegli la USB. Nella schermata di Rescue premi <kbd>F3</kbd>, scrivi <span class="prompt">«Windows non parte»</span> e premi <kbd>Invio</kbd>.</p>
+      <p>Controlla numero del disco, tipo e dimensione del volume. Scegli <b>EFI</b> per Windows Boot Manager e BCD, <b>NTFS</b> per il sistema Windows e i dati.</p>
+      <p class="tip">Se il disco dà errori di lettura, la destinazione è incerta o il volume è cifrato, fermati. L’accesso alla EFI lascia BitLocker bloccato. Tieni la chiave di recupero fuori dalla chat.</p>
+    </article>
+  </div>
+
+  <section id="supporto">
+    <div class="row"><span class="n">01</span><h2>Prepara la chiavetta</h2></div>
+    <p>Controlla l’impronta dell’immagine con <a href="SHA256SUMS.txt">SHA256SUMS.txt</a>. In Rufus seleziona il file <code>.img</code> e verifica il dispositivo USB. Premi <b>Avvia</b> e scegli <b>modalità DD</b> se compare la richiesta.</p>
+    <p class="warn"><b>La scrittura cancella i dati della chiavetta selezionata.</b> Scollega i dischi estranei alla preparazione. L’immagine include l’app Windows, Rescue e gli strumenti. Non devi copiare altre cartelle.</p>
+    <ul>
+      <li><b>Senza-chiave</b> · <code>KernAid-USB-RC23-P97-x64.img</code><br>Rescue offre diagnosi, inventario e scansioni in sola lettura. L’analisi remota richiede una credenziale autorizzata. I limiti di scrittura di Rescue restano attivi anche inserendo una chiave.</li>
+      <li><b>Laboratorio-PRIVATO</b> · <code>KernAid-USB-PRIVATE-RC23-P97-x64.img</code><br>Rescue abilita anche copia selettiva, quarantena e piani di riparazione sperimentali. La chiave GemRouter di test è riutilizzabile da chi accede al supporto. Tieni sotto controllo chiavetta, immagine ed eseguibile.</li>
+    </ul>
+  </section>
+
+  <section id="comandi">
+    <div class="row"><span class="n">02</span><h2>Come lavorare in Rescue</h2></div>
+    <h3>Usare GemRouter senza cavo</h3>
+    <ol>
+      <li>Con una sola scheda Wi-Fi compatibile, premi <kbd>F4</kbd> e poi <kbd>W</kbd>. Scegli una rete fidata WPA2 o WPA3 Personal.</li>
+      <li>Scrivi il nome esatto della rete, rispettando le maiuscole. Premi <kbd>Invio</kbd>, digita la password nel <a href="Prove/wifi-masked.png">campo mascherato</a> e premi di nuovo <kbd>Invio</kbd>. La tastiera usa il layout italiano. Inserisci la password solo qui.</li>
+      <li>Quando appare <a href="Prove/wifi-connected.png">Wi-Fi connesso</a>, premi <kbd>F3</kbd>. Scrivi «Cerca sul web driver» e verifica l’anteprima. Conferma l’invio per provare <a href="Prove/wifi-answer-RC19.png">GemRouter (esempio RC19)</a>. DHCP attivo indica solo che la rete ha assegnato un indirizzo.</li>
+      <li>Per scollegarti premi <kbd>F4</kbd>, <kbd>W</kbd>, <kbd>D</kbd>. <kbd>Esc</kbd> annulla un tentativo in corso. Se sei già connesso, uscire dal pannello mantiene la connessione.</li>
+    </ol>
+    <p class="tip">Se la password viene rifiutata, verifica il layout e riprova. La password resta nella sessione in memoria. Dopo un riavvio devi inserirla di nuovo. Per le reti aziendali con autenticazione individuale o per i portali di accesso usa Ethernet o un hotspot personale. La modalità di emergenza lascia disattivata la rete.</p>
+    <h3>Full Auto per più guasti su un solo volume</h3>
+    <p>Nell’edizione privata premi <kbd>F3</kbd> e scrivi <span class="prompt">«Ripara la stampa, la ricerca di Windows, la rete e Windows Update»</span>. Seleziona il volume NTFS dell’installazione dopo aver verificato disco e dimensione.</p>
+    <ol>
+      <li>Nella <a href="Prove/lista.png">lista degli interventi</a> premi <kbd>A</kbd>. Rescue prepara il <a href="Prove/controllo.png">piano in sola lettura</a>. Se una delle voci richieste è già corretta o manca una condizione, esamina i componenti singolarmente con <kbd>1</kbd>, <kbd>2</kbd> o <kbd>3</kbd>.</li>
+      <li>Con <kbd>G</kbd> e <kbd>Invio</kbd> controlla i dati da inviare. <kbd>S</kbd> avvia il <a href="Prove/consulto.png">consulto con GemRouter</a>. Il modello valuta le misure e i rischi. Questa scelta riguarda solo la condivisione dei dati.</li>
+      <li>Premi <kbd>P</kbd> per <a href="Prove/piano.png">esaminare il piano</a>. Puoi farlo anche direttamente, senza consulto. Se i servizi devono restare disabilitati o la rete richiede un proxy, annulla con <kbd>Esc</kbd>.</li>
+      <li>Scorri fino alla fine, verifica i backup previsti e conferma con <kbd>S</kbd> una sola volta. Attendi tutte le <a href="Prove/ricevute.png">ricevute</a>. Controlla in Windows le funzioni dopo il riavvio.</li>
+    </ol>
+    <p class="tip"><b>Per annullare prima di avviare Windows</b> torna all’elenco con <kbd>L</kbd> e premi <kbd>U</kbd>. Esamina il piano inverso e conferma con <kbd>S</kbd>. Il <a href="Prove/annullato.png">ripristino</a> riporta anche i guasti iniziali.</p>
+    <h3 id="interruzione">È mancata la corrente durante Full Auto?</h3>
+    <p>Stabilizza l’alimentazione e avvia di nuovo <b>Rescue dalla chiavetta privata</b> prima che parta Windows. Puoi controllare i backup anche senza rete. La conferma precedente è scaduta.</p>
+    <ol>
+      <li>Con <kbd>F3</kbd> ripeti la richiesta originale, con tutti i componenti. Verifica disco e volume NTFS. Nell’elenco premi <kbd>U</kbd> per <b>Verifica ripristino</b>. Questo controllo è in sola lettura.</li>
+      <li>Se appare <b>Ripristino parziale</b>, confronta il numero, i nomi e i backup. Per esempio, se la corrente è mancata dopo stampa e ricerca, il piano indica <b>2 di 4</b> e annulla prima la ricerca e poi la stampa. Ethernet e WinHTTP restano invariati.</li>
+      <li>Se il piano corrisponde al lavoro svolto, scorri fino in fondo e premi <kbd>S</kbd> per <b>Ripristina i passaggi indicati</b>. Attendi le ricevute e annota i riferimenti <code>KA-…</code>. Se si interrompe anche il ripristino, riparti dal primo punto. Rescue rilegge quali modifiche sono ancora attive.</li>
+    </ol>
+    <details>
+      <summary>Compare «Operazione interrotta» con il nome di un componente</summary>
+      <p>La scrittura di quel componente può essere rimasta a metà. Prima recupera il singolo componente indicato. Premi <kbd>F3</kbd> e usa solo la frase corrispondente.</p>
+      <ul>
+        <li><b>Stampa</b> · «Annulla riparazione servizio di stampa»</li>
+        <li><b>Ricerca</b> · «Annulla riparazione servizio di ricerca»</li>
+        <li><b>Ethernet</b> · «Annulla riparazione scheda Ethernet»</li>
+        <li><b>WinHTTP</b> · «Annulla riparazione proxy WinHTTP»</li>
+      </ul>
+      <p>Scegli lo stesso volume e premi <kbd>U</kbd>. Controlla il backup, leggi il piano e conferma con <kbd>S</kbd>. Dopo la verifica ripeti la richiesta completa e premi <kbd>U</kbd> nell’elenco per controllare i passi precedenti.</p>
+    </details>
+    <h3 id="rete-interrotta">Se la corrente è mancata durante il ripristino della rete</h3>
+    <p>Resta in Rescue. Evita di avviare Windows o di collegarlo alla rete mentre il proxy è in uno stato intermedio. In <kbd>F3</kbd> scegli il componente indicato e usa <kbd>U</kbd> per controllare i dati riletti. Non serve il collegamento a GemRouter per recuperare un intervento.</p>
+    <div class="grid">
+      <p><b>Riparazione interrotta</b> Può essere stata modificata solo una parte delle impostazioni. Per tornare alla situazione precedente chiedi «Annulla riparazione proxy WinHTTP» oppure «Annulla riparazione scheda Ethernet».</p>
+      <p><b>Ripristino interrotto</b> Ripeti la stessa richiesta di annullamento per quel componente. Rescue confronta ogni settore con il backup prima di indicare quello che resta da fare.</p>
+    </div>
+    <p>Se leggi <b>2/3 conformi al backup</b>, resta da ripristinare un solo settore. Se sono tutti conformi, può restare da chiudere il registro delle operazioni. Controlla il volume, la configurazione iniziale e il backup. Scorri fino in fondo e attendi che compaia <b>Confermo il ripristino</b>. Premi <kbd>S</kbd> solo se vuoi tornare a quella configurazione. Il ripristino può riportare anche il problema di connessione iniziale.</p>
+    <p>Dopo la verifica torna all’elenco degli interventi. Ripeti il controllo dei passaggi rimanenti. Una volta concluso il recupero puoi preparare una nuova riparazione con una nuova verifica. In Windows prova la rete e la ricerca degli aggiornamenti.</p>
+    <details>
+      <summary>Schermate della RC23 durante il recupero del proxy</summary>
+      <p><b>Primo avvio di recupero.</b> Il piano indica 1 settore su 3 conforme al backup. Ne restano 2.</p>
+      <a href="Prove/proxy-interrotto.png"><img src="Prove/proxy-interrotto.png" alt="Riparazione del proxy interrotta e settori residui" loading="lazy" style="max-width:100%;height:auto"></a>
+      <p><b>Dopo una seconda interruzione.</b> La nuova verifica indica 2 settori su 3 conformi al backup. Ne resta 1.</p>
+      <a href="Prove/proxy-ripresa.png"><img src="Prove/proxy-ripresa.png" alt="Ripresa del ripristino interrotto" loading="lazy" style="max-width:100%;height:auto"></a>
+    </details>
+    <p class="warn"><b>Fermati se il volume è incerto o il registro è cambiato.</b> Se una ricevuta è incoerente o il backup non è verificabile, conserva insieme registri, log e backup sul volume. Annota il messaggio. Evita di forzare l’accesso in scrittura o di sostituire i file a mano. «Nessuna modifica verificata da ripristinare» indica che Rescue non ha trovato passi attivi verificati nella selezione. Controlla la diagnosi prima di proseguire.</p>
+    <details>
+      <summary>Esempi di ripristino parziale e di servizio interrotto nella RC22</summary>
+      <p><b>Ripristino parziale.</b> Se la verifica si è conclusa, controlla il numero degli interventi rimasti e il loro ordine.</p>
+      <a href="Prove/ripristino-parziale.png"><img src="Prove/ripristino-parziale.png" alt="Ripristino di 2 passaggi su 4, prima Windows Search e poi lo spooler" width="1280" height="800" loading="lazy" style="max-width:100%;height:auto"></a>
+      <p><b>Operazione interrotta.</b> Se manca la verifica, controlla il componente che Rescue ha individuato e il suo backup prima di procedere.</p>
+      <a href="Prove/ricerca-interrotta.png"><img src="Prove/ricerca-interrotta.png" alt="Windows Search con operazione interrotta, percorso del backup e piano da confermare" width="1280" height="800" loading="lazy" style="max-width:100%;height:auto"></a>
+    </details>
+    <h3>Comandi rapidi</h3>
+    <p>Le schermate illustrano anche prove di versioni precedenti. Il collaudo Wi-Fi usa radio simulate. Le prove hardware su PC reali richiedono una verifica separata.</p>
+    <div class="grid">
+      <p><b><kbd>F2</kbd> Dischi</b>Identifica la sorgente. <kbd>F5</kbd> apre Windows offline per i controlli manuali.</p>
+      <p><b><kbd>F3</kbd> Assistente</b>Scrivi una richiesta alla volta. Se resta la bozza precedente, cancellala prima di scrivere.</p>
+      <p><b><kbd>F4</kbd> Rete e driver</b>Premi <kbd>W</kbd> per collegare Rescue al Wi-Fi. Le impostazioni di Windows sul disco restano invariate.</p>
+      <p><b><kbd>F6</kbd> Hardware</b>Controlla CPU, un campione di RAM e i sensori disponibili. <kbd>R</kbd> ripete il controllo.</p>
+    </div>
+    <details open>
+      <summary>Prove hardware da avvio Linux</summary>
+      <p><kbd>M</kbd> apre la <a href="Prove/ram-selection.png">scelta della RAM</a>. <kbd>1</kbd> prova 64 MiB. <kbd>Invio</kbd> usa fino a metà della memoria libera. <kbd>3</kbd> estende la prova fino a 16 GiB. Controlla <a href="Prove/ram-pass.png">campione e cicli completati</a>. <kbd>Esc</kbd> interrompe il test.</p>
+      <p><kbd>G</kbd> apre la <a href="Prove/gpu-selection.png">prova GPU e memoria video</a>. Serve la voce di avvio <b>Diagnostica GPU Intel / AMD</b>. Premi <kbd>Invio</kbd>. Con una GPU integrata il risultato riguarda la memoria condivisa. Se il display rimane nero, riavvia con la prima voce.</p>
+      <p><kbd>W</kbd> apre la <a href="Prove/wifi-selection.png">misura del segnale Wi-Fi</a>. Con una sola radio compatibile inattiva premi <kbd>Invio</kbd>. Attendi il ritorno allo stato iniziale. Per collegarti, torna a <kbd>F4</kbd> e premi <kbd>W</kbd>.</p>
+      <p>Apri il <a href="Prove/hardware.png">rapporto F6</a>. Una misura assente resta sconosciuta. Il firmware è in sola lettura.</p>
+      <p><kbd>V</kbd> apre la prova video. Con <kbd>Invio</kbd> passa dalla <a href="Prove/griglia.png">griglia</a> ai gradienti e ai colori pieni. Cerca righe, pixel bloccati e difetti di uniformità. <kbd>Esc</kbd> torna al rapporto. La prova non misura la stabilità 3D.</p>
+      <p><kbd>S</kbd> apre la scelta del disco. Verifica l’identità prima della selezione. Se SMART è attendibile e il disco è idoneo, KernAid <a href="Prove/ssd.png">legge un campione di 4 MiB</a>. Se hai già indizi di guasto, dai priorità al recupero dei dati. Vedi la <a href="HARDWARE.md">scheda di collaudo</a>.</p>
+    </details>
+    <p>Seleziona il volume con il numero mostrato oppure con <kbd>↑</kbd> <kbd>↓</kbd> e <kbd>Invio</kbd>. Nell’elenco <kbd>R</kbd> aggiorna i volumi. Nella scheda <kbd>D</kbd> ripete il controllo previsto.</p>
+    <p><b>Consulto facoltativo.</b> Se compare <kbd>G</kbd>, prepara la domanda e premi <kbd>Invio</kbd>. Controlla l’anteprima. Con rete disponibile <kbd>S</kbd> autorizza l’invio, <kbd>L</kbd> usa la guida locale. Senza profilo può comparire la richiesta di chiave. Dalla risposta <kbd>W</kbd> torna al volume quando indicato. Per le prove di riparazione scollega la rete dopo il consulto.</p>
+    <p class="tip"><b>Ogni piano ha una conferma distinta.</b> Scorri fino in fondo con <kbd>↓</kbd>. Controlla disco, azione, rischi, backup e ripristino. <kbd>S</kbd> conferma solo quel piano. <kbd>Esc</kbd> lo annulla. Durante la scrittura lascia alimentazione e supporti collegati.</p>
+  </section>
+
+  <section id="dati">
+    <div class="row"><span class="n">03</span><h2>Salva i dati prima di intervenire</h2></div>
+    <p><b>Conferma prima il perimetro con il cliente.</b> Il salvataggio per categoria riguarda tutti i profili locali. Se il cliente indica soltanto un utente, un periodo, un percorso o un formato particolare, non estendere il consenso agli altri dati. Un filtro non riconosciuto può bloccare la copia.</p>
+    <p>Per conoscere quantità e dimensioni, usa <kbd>F3</kbd> e scrivi <span class="prompt">«Conta i PDF e le foto»</span>. Il risultato è una stima per estensione. <b>Il conteggio da solo non salva alcun file.</b></p>
+    <h3>Copia selettiva · Solo Rescue privato</h3>
+    <ol>
+      <li>Collega <b>un secondo disco fisico dedicato</b>, distinto dalla sorgente e dalla chiavetta di avvio. Deve avere una sola partizione NTFS con etichetta esatta <code>KERNAIDDATA</code>, spazio libero sufficiente e nessuna cartella <code>Windows</code> o <code>Users</code> nella radice. Collega un solo disco con questa etichetta.</li>
+      <li>Premi <kbd>F3</kbd>, scrivi <span class="prompt">«Salva i PDF e le foto»</span> e scegli il <b>volume NTFS di origine</b>. Controlla il conteggio e le esclusioni. Se l’inventario è incompleto o vuoto, il piano resta bloccato.</li>
+      <li>Apri il piano con <kbd>P</kbd>. Confronta la destinazione proposta con il disco collegato. Leggi fino in fondo e premi <kbd>S</kbd> se corrisponde. Attendi <b>«Copia selettiva verificata»</b>. Rescue riapre la destinazione in sola lettura e confronta gli SHA-256 dei file.</li>
+      <li>Annota la cartella <code>KA-DATI-…</code>. Conserva la struttura <code>Users</code>, il manifesto <code>PLAN.JSON</code> e il sigillo <code>DONE.TXT</code>. Verifica la possibilità di ripristinare i dati necessari e controlla a parte le esclusioni.</li>
+    </ol>
+    <p><b>Ambito.</b> Puoi combinare PDF, foto, video, documenti, audio, archivi e posta locale. La selezione riguarda tutti i profili locali idonei nelle cartelle Desktop, Documenti, Download, Immagini, Musica e Video. AppData, percorsi personalizzati, cartelle cloud dedicate, autorizzazioni e flussi alternativi richiedono una verifica separata. Il limite di laboratorio è 16.384 file selezionati.</p>
+    <p><b>Se si interrompe</b>, conserva entrambi i dischi. Richiedi la stessa copia con le stesse categorie. Rescue può riprendere dai file mancanti se il piano coincide e i file presenti superano la verifica. Se un file è parziale o diverso, fermati e usa un altro supporto. La sola presenza del sigillo non conferma la rilettura finale.</p>
+    <p class="warn"><b>I dati esportati e i percorsi nel manifesto sono in chiaro.</b> Custodisci il disco e non inviare il manifesto in chat. La richiesta di salvataggio sospende riparazioni e quarantena per tutta la sessione, anche dopo la copia. Avvia una nuova sessione solo dopo aver verificato i dati e messo al sicuro il disco di destinazione.</p>
+  </section>
+
+  <section id="antivirus">
+    <div class="row"><span class="n">04</span><h2>Scansione e quarantena</h2></div>
+    <p>In Rescue usa <kbd>F3</kbd> con <span class="prompt">«Controlla se ci sono virus»</span> e scegli il volume NTFS. Le scansioni di entrambe le edizioni lasciano i file al loro posto.</p>
+    <div class="grid">
+      <p><b><kbd>A</kbd> Firme online</b>Aggiorna le firme ufficiali ClamAV in RAM con la rete disponibile. Valgono fino al riavvio.</p>
+      <p><b><kbd>V</kbd> Rapida</b>Controlla le cartelle accessibili dei temporanei di Windows, delle attività e dell’avvio automatico comune.</p>
+      <p><b><kbd>C</kbd> Volume</b>Analizza i file accessibili fino a 64 MiB ciascuno. I collegamenti sono esclusi. <kbd>Esc</kbd> richiede l’arresto della scansione.</p>
+    </div>
+    <p>Leggi avvisi, errori e copertura. Un archivio cifrato o un limite di scansione superato può produrre un avviso. Un controllo incompleto lascia aperta la verifica.</p>
+    <h3>Isola un file in Download · Solo Rescue privato</h3>
+    <ol>
+      <li>In una sessione senza blocco per la copia, premi <kbd>F3</kbd>, scrivi <span class="prompt">«Metti in quarantena i virus»</span> e scegli il volume. Parte un controllo dedicato. Dalla scheda Antivirus puoi avviarlo anche con <kbd>P</kbd>.</li>
+      <li>Il controllo riguarda <b>solo file direttamente in Download</b> dei profili idonei, fino a 256 file, da 1 byte a 64 MiB ciascuno. Non entra nelle sottocartelle. Occorre un solo rilevamento idoneo e nessun errore. Più avvisi, firme euristiche o una quarantena già attiva impediscono il nuovo isolamento.</li>
+      <li>Leggi il percorso esatto, la firma e l’hash. Con <kbd>S</kbd> autorizzi la rimozione del nome originale da Download dopo backup e verifica. Attendi l’esito di rilettura.</li>
+      <li>Per tornare indietro usa <kbd>F3</kbd> con <span class="prompt">«Ripristina dalla quarantena»</span> e lo stesso volume, oppure <kbd>U</kbd> dopo l’isolamento o nella scheda Antivirus. Il recupero richiede il file isolato e la stessa rilevazione di ClamAV. Controlla il piano e conferma con <kbd>S</kbd> solo se occorre ripristinare il file. Se il percorso è occupato da un file diverso o la verifica fallisce, conserva lo stato e interrompi la prova.</li>
+    </ol>
+    <p class="warn"><b>Il file resta potenzialmente pericoloso.</b> La cartella <code>KA-QUARANTINE-…</code> contiene il piano e i file <code>.KAQ</code> in chiaro sullo stesso volume. Non aprirli né rinominarli. Dopo il ripristino resta una copia di sicurezza. Mantieni la macchina isolata.</p>
+    <p><b>In Windows P97</b> la quarantena è separata. In Full Auto scegliere una cartella per ClamAV può autorizzare l’isolamento dei rilevamenti idonei. Per la sola scansione scegli Diagnosi. Per il recupero usa Quarantena sullo stesso PC con lo stesso account Windows.</p>
+  </section>
+
+  <section id="guasti">
+    <div class="row"><span class="n">05</span><h2>Avvio, rete e servizi Windows</h2></div>
+    <p>Per cercare la documentazione in Rescue con la rete attiva, premi <kbd>F3</kbd> e scrivi, ad esempio, <span class="prompt">«Cerca sul web driver»</span>. Controlla l’anteprima. La ricerca usa un argomento predefinito su Microsoft Learn. Il tecnico vede i riferimenti sopra la diagnosi e deve verificare la compatibilità con il dispositivo.</p>
+    <p>Con Windows spento, usa <kbd>F3</kbd> e scegli il volume indicato. I tasti di intervento si riferiscono all’edizione privata di Rescue, su copie di prova riconosciute. Leggi sempre il componente e il difetto indicati nel piano.</p>
+    <table aria-label="Richieste di laboratorio e tasti di Rescue">
+      <thead><tr><th>Richiesta in chat</th><th>Volume e controllo</th><th>Piano / recupero</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">«Windows non parte, controlla il BCD»</th><td>EFI di Windows. Verifica l’archivio di avvio BCD.</td><td><kbd>T</kbd> / <kbd>B</kbd></td></tr>
+        <tr><th scope="row">«Ripara avvio Windows»</th><td>EFI per Boot Manager. NTFS per <code>winload.efi</code>. Il piano richiede una corrispondenza riconosciuta.</td><td><kbd>T</kbd> / <kbd>B</kbd></td></tr>
+        <tr><th scope="row">«Ripara la rete e Windows Update»</th><td>NTFS. Verifica Ethernet e proxy WinHTTP. Un piano per volta, con nuova lettura dopo ogni intervento.</td><td><kbd>P</kbd> / <kbd>U</kbd></td></tr>
+        <tr><th scope="row">«Ripara Windows Update»</th><td>NTFS. Cerca i blocchi locali riconosciuti nel file <code>hosts</code>.</td><td><kbd>P</kbd> / <kbd>U</kbd></td></tr>
+        <tr><th scope="row">«Ripara servizio di stampa»<br>oppure «Ripara servizio di ricerca»</th><td>NTFS. Controlla l’avvio di Spooler o Windows Search. Per gestirli insieme scrivi «Ripara la stampa e la ricerca di Windows».</td><td><kbd>P</kbd> / <kbd>U</kbd></td></tr>
+      </tbody>
+    </table>
+    <p><b>Controlli singoli su Windows 11 nella RC19.</b> Guarda la <a href="Prove/diagnosis.png">diagnosi</a> e gli esiti delle due operazioni su <a href="Prove/ethernet-apply-result.png">Ethernet</a> e <a href="Prove/proxy-apply-result.png">WinHTTP</a>. Controlla la rete e la ricerca aggiornamenti dopo il riavvio.</p>
+    <p><b>Rete.</b> Per la sola diagnosi scrivi <span class="prompt">«Non va la rete e Windows Update»</span>. La riattivazione Ethernet è stata provata sulla scheda virtuale Hyper-V. Sulle schede fisiche limita il lavoro alla diagnosi. Prima di scegliere l’accesso diretto WinHTTP verifica se servono proxy, VPN o filtri aziendali. Da Linux non puoi sapere se il proxy locale sarà in ascolto in Windows.</p>
+    <p><b>Intervento singolo.</b> Se il piano corrisponde alla richiesta, scorri fino in fondo e premi <kbd>S</kbd>. Nel lavoro congiunto leggi il nuovo esito. Se compare un secondo piano, usa di nuovo <kbd>P</kbd> e <kbd>S</kbd>. Il consulto AI rimane facoltativo.</p>
+    <p><b>Annullamento.</b> Prima di avviare Windows torna sullo stesso volume e parti dall’ultima modifica. Per la rete scrivi <span class="prompt">«Annulla riparazione rete e Windows Update»</span>. Per un servizio scrivi, ad esempio, <span class="prompt">«Annulla riparazione servizio di stampa»</span>. Usa il tasto di recupero della tabella, leggi il piano e conferma ogni ripristino con <kbd>S</kbd>. Può ripresentarsi il guasto iniziale.</p>
+    <p class="tip">Se Rescue segnala un’operazione interrotta o un registro cambiato, conserva i backup e segui le indicazioni di recupero sul volume. Lascia insieme <code>SYSTEM</code>, <code>SOFTWARE</code> e i rispettivi file <code>.LOG1</code> e <code>.LOG2</code>. Se la verifica dei registri si ferma, conserva i file originali e annota la fase indicata da Rescue. Un backup sulla stessa unità non protegge da un guasto fisico.</p>
+  </section>
+
+  <section id="integrita">
+    <div class="row"><span class="n">06</span><h2>File di sistema, SFC e DISM</h2></div>
+    <p>In Rescue scrivi <span class="prompt">«Controlla i file di sistema con SFC e DISM»</span> e scegli il volume Windows NTFS. Leggi lo stato dei componenti, le operazioni in sospeso e il campione dei registri CBS e DISM. Gli errori possono essere storici. <kbd>D</kbd> ripete il controllo e <kbd>G</kbd> prepara un consulto quando disponibile.</p>
+    <p><b>Se Windows si avvia</b>, esegui <code>KernAid.exe</code> dalla chiavetta. Scrivi <span class="prompt">«Ripara Windows con DISM e SFC»</span>. Se compare il piano combinato, aprilo e conferma l’elevazione di Windows. Si può anche scegliere un solo strumento.</p>
+    <ol>
+      <li>Verifica che WinRE offra il ripristino da immagine e che sul volume di Windows ci siano almeno 8 GiB liberi. Collega un <b>secondo disco USB dedicato</b>, vuoto, di tipo fisso, GPT e NTFS, già cifrato con BitLocker e sbloccato. Conserva la chiave di recupero altrove. Lascia libero almeno lo spazio pari alla capacità del disco di Windows più il maggiore fra 8 GiB e il 10%.</li>
+      <li>In Manutenzione indica la lettera del disco di backup. Per DISM puoi indicare un DVD o una ISO Microsoft montata con <code>sources\install.wim</code> corrispondente a versione, revisione, lingua, architettura ed edizione di Windows.</li>
+      <li>Controlla computer, origine e destinazione. In <b>Full Auto</b> premi <b>Avvia con backup</b>. Per esaminare e approvare il piano prima dell’intervento scegli <b>Assistita</b>. In entrambe le modalità KernAid verifica il danno, crea l’immagine e la rilegge prima della riparazione. Mantieni alimentazione e dischi collegati.</li>
+      <li>Se è richiesto un riavvio, attendi il termine delle operazioni e scegli <b>Start → Riavvia</b>. Rientra con lo stesso account, sblocca il disco e apri <b>Integrità → Riprendi o ripristina</b>. Indica la lettera attuale del disco e scegli <b>Verifica e mostra il ripristino</b>. Conserva la copia anche in caso di errore.</li>
+    </ol>
+    <p class="tip"><b>Se il backup si ferma</b> annota il codice e conserva immagine e ricevute. <code>IMG-01</code> riguarda la creazione, <code>IMG-02</code> e <code>IMG-03</code> il catalogo, <code>IMG-04</code> la copertura dei volumi, <code>IMG-05</code> la rilettura dei file. <code>IMG-06</code> e <code>IMG-07</code> riguardano le ricevute, <code>IMG-08</code> indica che il piano o lo stato del PC è cambiato. Prima di scollegare il disco assicurati che Windows abbia finito. Evita di rilanciare il comando.</p>
+    <p class="warn"><b>Ripristino completo</b> · Prima salva separatamente il lavoro successivo alla copia. In WinRE apri <b>Risoluzione dei problemi → Opzioni avanzate</b>. Se necessario scegli <a href="Prove/opzioni-k1.png">Vedi altre opzioni di ripristino</a> per trovare <a href="Prove/winre-k1.png">Ripristino immagine del sistema</a>. Verifica computer, data, fuso orario e dischi. Le lettere delle unità possono cambiare. Il ripristino sovrascrive i dati successivi sul sistema. Fermati se compare un disco inatteso. Leggi la <a href="INTEGRITA.md">procedura di recupero</a> prima delle prove. Rescue Linux esegue la diagnosi offline. SFC e DISM richiedono Windows avviato.</p>
+    <details>
+      <summary>Guarda la prova precedente su Windows 11 con P97 e WinRE</summary>
+      <p>Prova di laboratorio in Full Auto. Il consulto e la riparazione locale sono distinti. Il ripristino WinRE è una decisione separata.</p>
+      <ol>
+        <li>La <a href="Prove/chat-k1.png">chat con GemRouter</a> ha aperto il piano combinato. Dopo l’indicazione del disco e dell’origine, l'app ha proceduto senza una seconda approvazione.</li>
+        <li>Dopo la copia cifrata, DISM ha riparato una risorsa di Pulizia disco e <a href="Prove/sfc-k1.png">SFC</a> quella di Mappa caratteri.</li>
+        <li>Dopo il riavvio, <a href="Prove/ripresa-k1.png">Riprendi o ripristina</a> ha verificato il piano. <a href="Prove/mappa-caratteri-k1.png">Mappa caratteri</a> si è aperta in italiano.</li>
+        <li>WinRE ha trovato il <a href="Prove/immagine-k1.png">backup</a> su D anziché G. Ho verificato i <a href="Prove/volumi-k1.png">volumi</a> e il <a href="Prove/esito-k1.png">ripristino</a>. I <a href="Prove/K1-validation.json">controlli dopo l’avvio</a> hanno confermato il ritorno allo stato guasto precedente.</li>
+      </ol>
+    </details>
+  </section>
+
+  <section id="rapporto">
+    <div class="row"><span class="n">07</span><h2>Chiudi la prova</h2></div>
+    <ol>
+      <li>Quando disponibile, premi <kbd>H</kbd> per il rapporto. Al suo interno <kbd>C</kbd> mostra la versione cliente e <kbd>T</kbd> torna a quella tecnica. Annota gli esiti e i codici <code>KA-…</code> prima di cambiare volume, ripetere l’inventario dei dischi o spegnere.</li>
+      <li>Se mantieni la modifica, attendi la fine di tutte le operazioni. Con <kbd>F9</kbd> apri Sistema e spegni. Rimuovi i supporti esterni a PC spento. Controlla che si avvii Windows o l’ambiente di ripristino previsto.</li>
+      <li>In Windows apri KernAid e scegli <b>Pratica → Da Rescue</b>. Confronta i riferimenti dei registri riconosciuti e leggibili. Verifica il sintomo con una prova reale, ad esempio una stampa, la ricerca di un documento noto, una connessione HTTPS o una ricerca di aggiornamenti.</li>
+    </ol>
+    <h3>Verifica il risultato dopo il riavvio di Windows</h3>
+    <p>Le ricevute di Rescue confermano la configurazione sul disco. Per chiudere la pratica, annota separatamente l’esito di ogni prova richiesta.</p>
+    <ul>
+      <li><b>Stampa.</b> Stampa una pagina di prova e controlla che la coda si svuoti. Se usi Microsoft Print to PDF, riapri il PDF e verifica il contenuto. Resta da provare la stampante fisica.</li>
+      <li><b>Ricerca.</b> Crea un documento di prova con un nome univoco in una cartella indicizzata. Cerca quel nome in Windows e apri il risultato. Se l’indicizzazione è ancora in corso, annotalo e riprova al termine.</li>
+      <li><b>Rete.</b> Verifica la connessione sulla scheda interessata e apri una pagina HTTPS del sito previsto. Il collegamento Wi-Fi della chiavetta riguarda solo Rescue.</li>
+      <li><b>Windows Update.</b> Controlla se l’ultima ricerca online è terminata e annota l’ora o il codice di errore. Distingui la ricerca riuscita dall’installazione degli aggiornamenti.</li>
+    </ul>
+    <h3>Prova rapida su fisso e portatile</h3>
+    <p>Usa un PC di prova senza dati cliente. Per i primi controlli lascia il cavo Ethernet scollegato. Bastano una rete personale di prova e una chiavetta dedicata. Se la macchina non ha una radio compatibile, annota «non verificato».</p>
+    <ol>
+      <li>Avvia Rescue e controlla che appaia RC23. Con <kbd>F4</kbd> → <kbd>W</kbd> prova la connessione. Se la tastiera non corrisponde al layout previsto, annota solo il tipo di tastiera.</li>
+      <li>Con <kbd>F3</kbd> chiedi «Cerca sul web driver». Controlla se ricevi una risposta con riferimenti. Apri la richiesta per i quattro guasti e verifica che compaia la lista sul volume NTFS. Per questa prova fermati alla diagnosi.</li>
+      <li>Disconnettiti da <kbd>F4</kbd> → <kbd>W</kbd> → <kbd>D</kbd>. Prova il ritorno a Ethernet. Al riavvio controlla che Rescue non abbia memorizzato la rete Wi-Fi.</li>
+      <li>Riferisci modello del PC e della scheda, tipo di avvio, fase raggiunta ed eventuale messaggio. Ometti SSID, credenziali, indirizzi, numeri di serie e dati personali.</li>
+    </ol>
+    <p>Leggi il <a href="COLLAUDO-RC23.md">verbale COLLAUDO-RC23.md</a> prima di estendere la prova. Riporta le edizioni, i casi verificati e i limiti ancora aperti.</p>
+  </section>
+</main>
+<footer><span>KernAid &nbsp;·&nbsp; RC23 / P97 &nbsp;·&nbsp; Guida consultabile offline</span><a href="#inizio">Torna all’inizio ↑</a></footer>
+</body>
+</html>

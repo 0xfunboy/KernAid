@@ -74,7 +74,8 @@ class ServiceMonitor:
     def __init__(self, m, service, undo, samples):
         self.monitor, self.samples, self.undo = m, samples, undo
         self.serial = m.work / "serial.log"
-        prefix = "search" if service == "WSearch" else "service"
+        prefix = {"Spooler": "service", "WSearch": "search", "ethernet": "ethernet",
+                  "proxy": "proxy"}[service]
         self.plan = prefix + ("-recovery" if undo else "-plan")
         self.action = prefix + ("-undo" if undo else "-apply")
         self.down = self.authorized = None

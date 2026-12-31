@@ -39,12 +39,17 @@ def serial(plan, following=False):
     if not plan.undo:
         rows.append(ev.common.DIRECT.decode())
     for action in plan.actions:
-        rows += ["KERNAID_BATCH_STEP action=" + action, ev.common.READ.decode(), "KA_RC6_WRITER",
-                 ev.common.WRITE.decode()]
+        rows += ["KERNAID_BATCH_STEP action=" + action, ev.common.READ.decode(), "KA_RC6_WRITER"]
+        if ev.RC23:
+            rows.append("KERNAID_NTFS_PROBE code=0")
+        rows.append(ev.common.WRITE.decode())
         if action in plan.done:
+            if ev.RC23:
+                n = plan.proxy_sectors if action.startswith("proxy-") else 1
+                rows.extend([ev.DURABLE.decode()] * n)
             rows += [ev.common.READ.decode(), "KERNAID_BATCH_VERIFIED action=" + action]
         else:
-            rows.append(ev.DURABLE.decode())
+            rows.extend([ev.DURABLE.decode()] * (plan.cut_sector if ev.RC23 else 1))
     if not plan.cut:
         rows.append("KERNAID_BATCH_DONE" + suffix)
     if following:
@@ -59,6 +64,8 @@ def stats(step):
 
 def fixture(plan, before, after):
     build = "R1" if plan.undo or plan.pending else "O4"
+    if ev.RC23:
+        build = "R2" if plan.undo else "R1"
     raw = serial(plan)
     phases = ([] if plan.undo else ["live"]) + ["before-confirmation"]
     phases.extend(k + "-after" for k in plan.done)
@@ -95,19 +102,28 @@ def fixture(plan, before, after):
                                         actions=plan.actions, undo=plan.undo, single_approval=True,
                                         pre_cut_serial_size=len(raw), pre_cut_serial_sha256=sha256(raw).hexdigest(),
                                         block_stats=samples[-1]["fixture"])
+    if ev.RC23:
+        proof["cut_sector"] = plan.cut_sector
+        proof["usb_sha256"] = ("f" if build == "R2" else "e") * 64
+        if plan.cut:
+            files["cut-intent.json"]["cut_sector"] = plan.cut_sector
     return files
 
 
-def recovery(prefix, phase):
-    kind, scope = (("service", "stampa"), ("search", "ricerca"))[prefix - 1]
+def recovery(prefix, phase, sectors=None, cut_sector=0):
+    kind, scope = (("service", "servizio di stampa"), ("search", "servizio di ricerca"),
+                   ("ethernet", "scheda ethernet"), ("proxy", "proxy winhttp"))[prefix - 1]
     action = kind + "-undo"
-    n = int(phase == "A")
-    files = fixture(ev.Plan(True, prefix, 0, False, [action]), "b" * 64, "c" * 64)
+    n = cut_sector or (int(phase == "A") if sectors is None else sectors)
+    plan = ev.Plan(True, prefix, int(bool(cut_sector)), bool(cut_sector), [action], cut_sector, 3)
+    files = fixture(plan, "b" * 64, "c" * 64)
     proof = files["result.json"]
     proof["single_recovery"] = True
-    for row, name in zip(proof["io_samples"], ("before-plan", "before-confirmation", "after-verification")):
+    last = action + "-pending" if cut_sector else "after-verification"
+    proof["io_samples"][:] = [dict(proof["io_samples"][0])] + proof["io_samples"][-2:]
+    for row, name in zip(proof["io_samples"], ("before-plan", "before-confirmation", last)):
         row["phase"] = name
-        row["fixture"] = stats(int(name == "after-verification"))
+        row["fixture"] = stats(int(name == last))
     lines = ["KERNAID_GUI_READY mode=uefi", "KERNAID_NET state=no-device", "KERNAID_AI_PREVIEW",
              "KERNAID_OFFLINE_TARGETS count=3", "KERNAID_OFFLINE_SELECTED index=1",
              f"KERNAID_OFFLINE_START action={kind}-recovery", ev.common.READ.decode(),
@@ -115,12 +131,17 @@ def recovery(prefix, phase):
              f"KERNAID_OFFLINE_CONFIRM action={action}", f"KERNAID_OFFLINE_START action={action}",
              "KA_RC6_WRITER", ev.common.READ.decode(), "KERNAID_NTFS_PROBE code=0", ev.common.WRITE.decode()]
     lines += [ev.DURABLE.decode()] * n
-    lines += [ev.common.READ.decode(), f"KERNAID_{kind.upper()}_UNDO_OK",
-              f"KERNAID_OFFLINE_REPORT action={action} apply=0 undo=0"]
+    if not cut_sector:
+        lines += [ev.common.READ.decode(), f"KERNAID_{kind.upper()}_UNDO_OK",
+                  f"KERNAID_OFFLINE_REPORT action={action} apply=0 undo=0"]
     raw = files["serial.log"] = ("\n".join(lines) + "\n").encode()
-    proof["exercise"].update(local_chat="annulla riparazione servizio di " + scope, full_auto=False,
-                             reviewed=False, verified_action=action, registry_writes=n,
+    proof["exercise"].update(local_chat="annulla riparazione " + scope, full_auto=False,
+                             reviewed=False, verified_action=None if cut_sector else action, registry_writes=n,
                              serial_sha256=sha256(raw).hexdigest())
+    if cut_sector:
+        proof["exercise"].update(saw_link_down=False, specialists=False, observations=[])
+        files["cut-intent.json"].update(pre_cut_serial_sha256=sha256(raw).hexdigest(),
+                                        pre_cut_serial_size=len(raw))
     return files
 
 
@@ -279,6 +300,241 @@ class Proofs(unittest.TestCase):
             with self.subTest(extra=extra), self.assertRaises(ValueError):
                 ev.single_recovery(files["result.json"], State(0, "U"), State(0), files["io.json"],
                                    files["serial.log"] + extra + b"\n")
+
+
+class SectorProofs(unittest.TestCase):
+    """Keep the CLI's RC23 profile separate from RC22 and all other tests."""
+    read = Proofs.read
+
+    def setUp(self):
+        self.addCleanup(patch.stopall)
+        reader = ev.rb.cap.load("rc22_readback")
+        with patch.dict(sys.modules, {"rc22_readback": reader}):
+            profile = ev.rb.cap.load("rc22_evidence")
+        patch.object(sys.modules[__name__], "ev", profile).start()
+        ev.select_rc23()
+        self.work = {}
+        self.private = {"Work-pre.sha256": b"a" * 64}
+        patch.object(ev.common.bench, "RC23_BUILDS", {"R1": "e" * 64, "R2": "f" * 64}).start()
+        patch.object(ev.common, "read_private", self.read).start()
+        patch.object(ev.check, "read_json", self.read).start()
+        patch.object(Path, "exists", lambda p: p.name in self.work[p.parent.name]).start()
+
+    def chain(self, states, total=3):
+        """Only disk readback is stubbed. Build independent retained summary commitments."""
+        passes, prior, steps, deltas = [], ev.rb.State(0), [], {}
+        chain = sha256(ev.rb.DOMAIN)
+        for i, state in enumerate([prior, *states]):
+            name = "obs" + str(i)
+            if i:
+                before, after = chr(96 + i) * 64, chr(97 + i) * 64
+                if prior.phase:
+                    cut_sector = prior.sectors - state.sectors if state.phase else 0
+                    files = recovery(prior.count + 1, prior.phase, prior.sectors, cut_sector)
+                else:
+                    undo = prior.count != 0
+                    prefix = prior.count if undo else 4
+                    count = prior.count - state.count if undo else state.count + bool(state.phase)
+                    order = ev.common.ACTIONS[:prefix][::-1] if undo else ev.common.ACTIONS
+                    actions = [key + ("-undo" if undo else "-apply") for key in order[:count]]
+                    sectors = 1 if state.count == 2 else total
+                    cut = (sectors - state.sectors if undo else state.sectors) if state.phase else 0
+                    plan = ev.Plan(undo, prefix, count if state.phase else 0, bool(state.phase),
+                                   actions, cut, total)
+                    files = fixture(plan, before, after)
+                proof = files["result.json"]
+                proof.update(before=before, after=after, attempt=i)
+                trial = f"{proof['build']}-{proof['step']}-{i}"
+                self.work[trial] = files
+                passes.append(f"{trial}:{name}:{state.label}")
+            chain.update((state.label + "\0").encode())
+            self.work[name] = {"readback.json": {"name": name}, "objects.json": {"obs": i}}
+            for value in self.work[name].values():
+                chain.update(json.dumps(value, sort_keys=True).encode())
+            size = None if not state.phase else (1 if state.count == 2 else total)
+            side = None if not state.phase else (
+                "before" if state.sectors == 0 else "after" if state.sectors == size else "partial")
+            for key in ev.rb.ORDER[:state.count + (side == "after")]:
+                deltas[key] = dict(changed_sectors=total if key == "proxy" else 1)
+            steps.append(dict(name=name, active=ev.rb.ORDER[:state.count], pending=state.pending,
+                              pending_side=side, pending_sectors=state.sectors, total_sectors=size,
+                              phases={}, registry={}, live_compared={}, restored=i > 0 and state.count == 0,
+                              pending_resolved=prior.pending if state.pending != prior.pending else None))
+            summary = dict(steps=steps, chain_sha256=chain.hexdigest(), pending=state.pending,
+                           checked_deltas=deltas, windows_function_tested=False, interruption_proven=False,
+                           complete_rollbacks=int(steps[-1]["restored"]), verified_rollback=steps[-1]["restored"])
+            self.private[name + ".json"] = json.dumps(summary).encode()
+            prior = state
+        patch.object(ev.rb, "verify", lambda items: summary).start()
+        return passes
+
+    def test_partial_apply_recovery_and_prefix_rollback(self):
+        for count, sectors in ((3, 1), (3, 2), (3, 3), (2, 1)):
+            with self.subTest(count=count, sectors=sectors):
+                labels = self.chain([State(count, "A", sectors), State(count), State(0)])
+                summary = ev.verify("obs0", labels)
+                cut, single, batch = summary["passes"]
+                self.assertEqual(cut["cut_sector"], sectors)
+                self.assertEqual(cut["pending_sectors"], sectors)
+                self.assertEqual(single["recovery_registry_writes"], sectors)
+                self.assertEqual(single["rechecked"], ["proxy-undo" if count == 3 else "ethernet-undo"])
+                self.assertEqual(len(batch["rechecked"]), count)
+                self.assertTrue(summary["verified_rollback"])
+
+    def test_inverse_cut_counts_and_full_proxy_delta(self):
+        for count, left in ((3, 2), (3, 1), (3, 0), (2, 0)):
+            with self.subTest(count=count, left=left):
+                labels = self.chain([State(4), State(count, "U", left), State(count)])
+                summary = ev.verify("obs0", labels)
+                _, cut, single = summary["passes"]
+                self.assertEqual(cut["cut_sector"], (3 if count == 3 else 1) - left)
+                self.assertEqual(single["recovery_registry_writes"], left)
+                if count == 2:
+                    # The complete WinHTTP undo must precede the Ethernet cut.
+                    files = self.work["R2-undo-2"]
+                    raw = files["serial.log"].replace(ev.DURABLE + b"\r\n", b"", 1)
+                    plan = ev.plan_for(files["result.json"], State(4), State(2, "U", 0), 3)
+                    with self.assertRaisesRegex(ValueError, "durable write count"):
+                        ev.transcript(raw, files["result.json"]["exercise"], plan, 2)
+
+    def test_second_interruption_in_single_recovery_then_finish(self):
+        for prior in ([State(3, "A", 2)], [State(4), State(3, "U", 2)]):
+            with self.subTest(prior=prior):
+                labels = self.chain([*prior, State(3, "U", 1), State(3), State(0)])
+                result = ev.verify("obs0", labels)
+                again, last = result["passes"][-3:-1]
+                self.assertEqual(result["power_cuts"], 2)
+                self.assertTrue(again["single_recovery"] and again["power_cut"])
+                self.assertEqual(again["rechecked"], [])
+                self.assertEqual(again["pending_action"], "proxy-undo")
+                self.assertEqual(last["recovery_registry_writes"], 1)
+                intent = self.work[again["name"]]["cut-intent.json"]
+                intent["cut_sector"] = 2
+                with self.assertRaisesRegex(ValueError, "cut intent"):
+                    ev.verify("obs0", labels)
+
+    def test_pending_label_and_commitment_are_checked_before_recovery(self):
+        labels = self.chain([State(3, "A", 1)])
+        summary = ev.verify("obs0", labels)
+        self.assertEqual((summary["pending"], summary["pending_sectors"], summary["total_sectors"]),
+                         ("proxy", 1, 3))
+        with self.assertRaises(ValueError):
+            ev.verify("obs0", [labels[0][:-1] + "2"])
+        files = self.work["R1-apply-1"]
+        for sector in (False, True, 0, 2, 4, None):
+            files["result.json"]["cut_sector"] = sector
+            with self.assertRaises(ValueError):
+                ev.verify("obs0", labels)
+        files["result.json"]["cut_sector"] = 1
+        saved = json.loads(self.private["obs1.json"])
+        saved["steps"][1]["pending_sectors"] = 2
+        self.private["obs1.json"] = json.dumps(saved).encode()
+        with self.assertRaisesRegex(ValueError, "readback summary"):
+            ev.verify("obs0", labels)
+
+    def test_completed_proxy_counts_come_from_projection_in_both_directions(self):
+        labels = self.chain([State(4), State(0)], total=5)
+        self.assertTrue(ev.verify("obs0", labels)["verified_rollback"])
+        for name, old, new in (("R1-apply-1", State(0), State(4)), ("R2-undo-2", State(4), State(0))):
+            proof = self.work[name]["result.json"]
+            raw = self.work[name]["serial.log"]
+            plan = ev.plan_for(proof, old, new, 5)
+            for n in (4, 6):
+                marker = ev.DURABLE + b"\r\n"
+                altered = raw.replace(marker * 5, marker * n)
+                self.assertNotEqual(altered, raw)
+                with self.assertRaisesRegex(ValueError, "durable write count"):
+                    ev.transcript(altered, proof["exercise"], plan, proof["attempt"])
+            proof["cut_sector"] = 1
+            with self.assertRaisesRegex(ValueError, "cut sector"):
+                ev.plan_for(proof, old, new, 5)
+
+    def test_single_cut_has_one_intent_without_false_readback(self):
+        files = recovery(4, "A", 2, 1)
+        proof, raw = files["result.json"], files["serial.log"]
+        args = (proof, State(3, "A", 2), State(3, "U", 1), files["io.json"])
+        plan = ev.single_recovery(*args, raw)
+        for extra in (ev.common.READ, ev.DURABLE, b"KERNAID_PROXY_UNDO_OK",
+                      b"KERNAID_OFFLINE_CONFIRM action=proxy-undo"):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                ev.single_recovery(*args, raw + extra + b"\n")
+        # A self-consistent pin which ends before the durable signal is insufficient.
+        early = raw[:raw.index(ev.DURABLE)]
+        record = dict(files["cut-intent.json"], pre_cut_serial_size=len(early),
+                      pre_cut_serial_sha256=sha256(early).hexdigest())
+        with self.assertRaisesRegex(ValueError, "recovery order"):
+            ev.verify_intent(record, proof, raw, plan)
+        proof["exercise"]["verified_action"] = "proxy-undo"
+        with self.assertRaisesRegex(ValueError, "invalid local"):
+            ev.single_recovery(*args, raw)
+
+    def test_wrong_lab_and_cross_profile_media_are_rejected(self):
+        for wrong in ("O4-apply-1:bad:3A1", "R1-apply-1:bad:3A", "R2-undo-1:bad:2U"):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                ev.parse("obs0", [wrong])
+        labels = self.chain([State(3, "A", 1)])
+        proof = self.work["R1-apply-1"]["result.json"]
+        proof["bench"] = ev.common.bench.RC22.name
+        with self.assertRaises(ValueError):
+            ev.verify("obs0", labels)
+        proof["bench"] = ev.common.bench.RC23.name
+        proof["usb_sha256"] = ev.common.bench.RC22_BUILDS["R1"]
+        with self.assertRaises(ValueError):
+            ev.verify("obs0", labels)
+
+
+class FinalMediaTests(unittest.TestCase):
+    pin = "f" * 64
+
+    def coverage(self):
+        def step(**kwargs):
+            defaults = dict(usb_sha256=self.pin, full_auto=False, gemrouter=False, power_cut=False,
+                            restored=False, pending=None, pending_action=None, single_recovery=False,
+                            rechecked=[], recovery_registry_writes=None)
+            return {**defaults, **kwargs}
+
+        def proxy(n, apply=False, retry=False):
+            return step(pending="proxy", pending_side="partial", pending_sectors=n, total_sectors=3,
+                        pending_action="proxy-apply" if apply else "proxy-undo", single_recovery=retry,
+                        power_cut=True, full_auto=not retry, gemrouter=apply)
+
+        def finish(n):
+            return step(single_recovery=True, rechecked=["proxy-undo"], recovery_registry_writes=n)
+
+        def repair():
+            return step(full_auto=True, gemrouter=True, rechecked=[a + "-apply" for a in ev.common.ACTIONS])
+
+        return dict(passes=[
+            proxy(2, apply=True), proxy(1, retry=True), finish(1),
+            step(pending="ethernet", pending_action="ethernet-undo", power_cut=True, pending_sectors=0),
+            step(single_recovery=True, rechecked=["ethernet-undo"], recovery_registry_writes=0),
+            step(restored=True), repair(), proxy(2), finish(2), step(restored=True),
+            proxy(1, apply=True), finish(1), step(restored=True), repair(),
+        ])
+
+    def test_require_the_whole_matrix_on_the_final_usb(self):
+        series = self.coverage()
+        valid = ev.qualify_media(series, self.pin)
+        self.assertEqual((valid["apply_after"], valid["power_cuts"], valid["proxy_recovery_writes"]),
+                         ([1, 2], 5, [1, 2, 1]))
+        series["passes"] = self.coverage()["passes"][:6] + series["passes"]
+        for trial in series["passes"][:6]:
+            trial["usb_sha256"] = "e" * 64
+        self.assertEqual(valid, ev.qualify_media(series, self.pin))
+        for trial in series["passes"][6:12]:
+            trial["usb_sha256"] = "e" * 64
+        with self.assertRaises(ValueError):
+            ev.qualify_media(series, self.pin)
+
+    def test_reject_incomplete_or_repeated_sector_recovery(self):
+        for index, field, value in [(0, "gemrouter", False), (1, "pending_sectors", 2),
+                                    (2, "recovery_registry_writes", 2), (4, "recovery_registry_writes", 1),
+                                    (8, "single_recovery", False), (-1, "rechecked", [])]:
+            with self.subTest(index=index, field=field):
+                series = self.coverage()
+                series["passes"][index][field] = value
+                with self.assertRaises(ValueError):
+                    ev.qualify_media(series, self.pin)
 
 
 if __name__ == "__main__":

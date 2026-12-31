@@ -14,15 +14,14 @@ const ORDER: &str =
     "La sequenza dei backup non coincide. Annulla prima l’ultima modifica verificata.";
 const INTERRUPTED: &str = "Registro operazioni incompleto. Verifica prima il singolo backup.";
 
-fn require_settled(root: &Path) -> Result<()> {
+fn require_settled(root: &Path, identity: &str) -> Result<()> {
     let Some(pending) = pending_service(root)? else {
         return Ok(());
     };
     let name = match pending {
         Kind::Spooler => "lo spooler di stampa",
         Kind::Search => "Windows Search",
-        NIC => "Ethernet",
-        PROXY => "WinHTTP",
+        Kind::Link(link) => return Err(pending_link_notice(root, identity, link).join("\n")),
         _ => return Err(INTERRUPTED.into()),
     };
     Err(format!(
@@ -382,7 +381,7 @@ impl BatchPlan {
         let kind = *self.steps.get(index).ok_or(STALE)?;
         let boundary = index + usize::from(after);
         let expected = self.frames.get(boundary).ok_or(STALE)?;
-        require_settled(root)?;
+        require_settled(root, identity)?;
         for (slot, (representative, bits)) in HIVES.into_iter().enumerate() {
             if self.mask & bits == 0 {
                 continue;
@@ -408,7 +407,7 @@ impl BatchPlan {
 // can exercise projections on synthetic data without fake executable pins.
 fn project(root: &Path, identity: &str, mask: u8, undo: bool) -> Result<BatchPlan> {
     let mut steps = selected(mask, undo)?;
-    require_settled(root)?;
+    require_settled(root, identity)?;
     let mut frames = vec![[String::new(), String::new()]; steps.len() + 1];
     let mut expected = Vec::with_capacity(steps.len());
     // At most one hive is retained. The proxy uses SOFTWARE and is always

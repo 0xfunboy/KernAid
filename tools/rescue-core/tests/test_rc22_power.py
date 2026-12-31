@@ -94,7 +94,22 @@ class Cut(unittest.TestCase):
                     if count == 4:
                         rows.insert(rows.index(rc.WRITTEN), rc.WRITTEN)
                     rc.validate_cut(serial(rows).replace(b"\r\n", b"\n"), plan,
-                                    undo=True, pending=pending)
+                                    undo=True, pending=pending, sector=2 if count == 4 and size == 1 else 1)
+
+    def test_exact_sector_boundary_for_network_writes(self):
+        for undo in (False, True):
+            actions = ["proxy-undo"] if undo else [kind + "-apply" for kind in rc.ORDER]
+            for sectors in range(1, 9):
+                rows = trace(actions, undo=undo, count=4, pending=True)
+                raw = serial(rows + [rc.WRITTEN] * (sectors - 1))
+                report = serial(MOUNTS + [rc.WRITTEN] * sectors)
+                rc.validate_step(report, BEFORE, AFTER, pending=True, sector=sectors)
+                rc.validate_cut(raw, actions, undo=undo, pending=True, sector=sectors)
+                for other in (0, sectors - 1, sectors + 1):
+                    with self.assertRaises(ValueError):
+                        rc.validate_step(report, BEFORE, AFTER, pending=True, sector=other)
+                    with self.assertRaises(ValueError):
+                        rc.validate_cut(raw, actions, undo=undo, pending=True, sector=other)
 
     def test_invalid_order_or_direction_even_if_receipts_match(self):
         for actions in [[], self.actions[::-1], ["search-apply"], ["other-apply"],

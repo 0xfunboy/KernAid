@@ -1,11 +1,14 @@
-"""Verify interrupted offline Windows repairs on the detached RC22 Work.vhdx.
+"""Verify interrupted offline Windows repairs on the detached RC22/RC23 Work.vhdx.
 
 python -B rc22_readback.py --test fault22 --expect fault22:0
 python -B rc22_readback.py --test cut3a --expect fault22:0 cut3a:2A
 python -B rc22_readback.py --test undo3a --expect fault22:0 cut3a:2A undo3a:0
+python -B rc22_readback.py --rc23-lab --test cut23 --expect fault23:0 cut23:3A1
 
 The number counts verified repairs in order (Spooler, WSearch, Ethernet,
 WinHTTP). A or U means the *next* repair is pending application or undo.
+RC23 requires the exact number of modified sectors still present for any
+pending Ethernet or WinHTTP operation, including zero on the last undo.
 Without --test, only retained receipts and objects are read. Keep these
 private. Record the chain digest separately. This establishes disk state,
 not the cause of an interruption, chat origin or Windows functionality.
@@ -34,13 +37,40 @@ require, same = check.require, check.same
 DOMAIN = b"KernAid.RC22.interruption-receipts.v1\0"
 
 
+def select_rc23():
+    """Explicit opt-in only. Do not mix the two object stores or digests."""
+    global LAB, DOMAIN
+    LAB = evidence.LAB = cap.LAB = reader.LAB = io.LAB = check.LAB = evidence.bench.RC23
+    evidence.PROOFS = LAB / "Prove"
+    reader.BLOBS = "rc23-objects"
+    DOMAIN = b"KernAid.RC23.interruption-receipts.v1\0"
+
+
+def rc23():
+    return LAB == getattr(evidence.bench, "RC23", None)
+
+
 class State(NamedTuple):
     count: int
     phase: str = ""
+    sectors: int | None = None
 
     @property
     def pending(self):
         return ORDER[self.count] if self.phase else None
+
+    @property
+    def label(self):
+        return f"{self.count}{self.phase}" + (str(self.sectors) if self.sectors is not None else "")
+
+    def validate(self):
+        require(check.integer(self.count, 0, 4) and self.phase in ("", "A", "U")
+                and (self.count < 4 or not self.phase), "invalid observation state")
+        if rc23() and self.pending in ("ethernet", "proxy"):
+            require(check.integer(self.sectors, 0, 1 if self.count == 2 else 8),
+                    "expected sector count for pending network operation")
+        else:
+            require(self.sectors is None, "sector count outside RC23 pending network operation")
 
 
 def parse(labels, test=None):
@@ -51,8 +81,10 @@ def parse(labels, test=None):
         require(re.fullmatch(r"[a-z0-9]{1,63}", name) and name not in seen, "invalid or repeated name")
         reader.named(name)
         seen.add(name)
-        require(re.fullmatch(r"[0-3][AU]?|4", state), "expected verified count 0..4 and optional A/U")
-        pairs.append((name, State(int(state[0]), state[1:])))
+        require(re.fullmatch(r"[0-3](?:[AU][0-8]?)?|4", state), "invalid state label")
+        item = State(int(state[0]), state[1:2], int(state[2]) if len(state) == 3 else None)
+        item.validate()
+        pairs.append((name, item))
     require(pairs[0][1] == State(0), "need initial fault without journals")
     require(test is None or test == pairs[-1][0], "--test must identify the last observation")
     return pairs
@@ -65,6 +97,8 @@ def validate_phase(history):
 
 def progress(old, new, previous, phases):
     """Reconstruct only the requested steps, rejecting hidden cycles and lost journals."""
+    old.validate()
+    new.validate()
     for history in phases.values():
         validate_phase(history)
     if old == new:
@@ -78,8 +112,14 @@ def progress(old, new, previous, phases):
     if old.pending:
         require(new.count <= old.count and new.phase != "A", "recover pending operation first")
         if old.count == new.count and new.phase == "U":
-            require(old.phase == "A", "invalid pending transition")
-            append(old.pending, "U")
+            if old.sectors is not None:
+                require(new.sectors < old.sectors, "undo did not reduce the pending sector prefix")
+            if old.phase == "A":
+                append(old.pending, "U")
+            else:
+                # The remaining changes of a second interrupted recovery
+                # are undone under the existing durable U intent.
+                require(old.sectors is not None and old.phase == "U", "invalid pending transition")
             require(expected == phases, "pending undo history mismatch")
             return
         # A may be closed directly when the target already equals its backup.
@@ -164,6 +204,72 @@ def validate_receipt(key, row, report, index, reference, fault):
     require(same(reference.setdefault(key, receipt), receipt), "different plan, backup or projection")
 
 
+class ProxyValues:
+    """Re-open only the two binary values using cells in the retained hive.
+
+    The producer uses Microsoft Offreg. This second check works directly
+    on memory and never loads a hive or creates a scratch file on replay.
+    """
+    def __init__(self, data):
+        self.cells = reader.link.Cells(data)
+
+    def value(self, path, field, kind):
+        require(kind == 3 and field == "WinHttpSettings" and path in reader.link.VIEWS.values(),
+                "unexpected WinHTTP field")
+        _, vk = self.cells.value(path, field)
+        record = self.cells.cell(vk)
+        size = reader.link.number(record, 4)
+        data = self.cells.cell(reader.link.number(record, 8))
+        require(reader.link.number(record, 12) == kind and size in (20, 35) and size <= len(data),
+                "invalid WinHTTP record")
+        return bytes(data[:size])
+
+
+def proxy_prefix(row, entry, count):
+    """Recompute every eligible edit from the original, in disk-sector order.
+
+    A rollback removes sectors from the end of the sequence. Therefore the
+    same prefix identifies the exact permitted bytes during A and during U.
+    Two registry fields in one sector always change together, regardless of
+    how the value list was laid out by Windows.
+    """
+    backup = row["files"]["SOFTWARE.before"]
+    data = bytearray(legacy.retained(backup).read_bytes())
+    require(len(data) == entry["bytes"] and io.digest(data) == row["before_sha256"],
+            "WinHTTP backup changed")
+    values = ProxyValues(data)
+    prior, changes = reader.link.proxy_changes(values.cells, values)
+    require(same(prior, row["before_state"]), "WinHTTP backup does not match the observed views")
+    edits, touched = {}, set()
+    for pos, part in changes:
+        for i, byte in enumerate(part, pos):
+            require(0 <= i < len(data) and i not in touched, "overlapping WinHTTP edits")
+            touched.add(i)
+            if data[i] != byte:
+                edits.setdefault(i // 512, []).append((i, byte))
+    sectors = sorted(edits)
+    changed = sum(len(v) for v in edits.values())
+    require(1 <= len(sectors) <= 8 and check.integer(count, 0, len(sectors))
+            and changed == 38 + int(prior["winhttp"]["version"] != 24)
+            and same(row["projection"], dict(changed_bytes=changed, changed_sectors=len(sectors))),
+            "wrong WinHTTP sector count or projection")
+    for sector in sectors[:count]:
+        for pos, byte in edits[sector]:
+            data[pos] = byte
+    require(io.digest(data) == entry["sha256"], "not the declared WinHTTP sector prefix")
+    with legacy.retained(entry).open("rb") as stream:
+        view = memoryview(data)
+        for start in range(0, len(data), io.MIB):
+            require(stream.read(io.MIB) == view[start:start + io.MIB], "WinHTTP prefix bytes differ")
+        require(not stream.read(1), "long WinHTTP prefix")
+    current, _ = reader.link.views(values)
+    for sector in sectors[count:]:
+        for pos, byte in edits[sector]:
+            data[pos] = byte
+    require(io.digest(data) == row["after_sha256"], "wrong final WinHTTP projection")
+    return current
+
+
 def layers(state, rows, reg, original):
     """Follow every retained backup, including layers hidden by later edits.
 
@@ -173,7 +279,7 @@ def layers(state, rows, reg, original):
     require(set(rows) == set(ORDER[:len(rows)]) and len(rows) >= state.count + bool(state.phase),
             "missing journal layer")
     require(len({row["parent"] for row in rows.values()}) <= 1, "inconsistent volume or config directory")
-    target, side = {}, None
+    target, side, pending_views = {}, None, {}
     tip = {h: original[h]["sha256"] for h in HIVES}
     expected = tip.copy()
     seen = set(tip.values())
@@ -188,15 +294,25 @@ def layers(state, rows, reg, original):
         require(row["phases"].endswith(phase), "journal status differs from expected layer")
         if key == state.pending:
             current = reg[hive]["sha256"]
-            require(current in (before, after), "pending hive outside exact endpoints")
-            side = "before" if current == before else "after"
+            if state.sectors is not None:
+                if key == "proxy":
+                    pending_views = proxy_prefix(row, reg[hive], state.sectors)
+                else:
+                    require(key == "ethernet" and same(row["projection"], dict(changed_bytes=1, changed_sectors=1))
+                            and current == (after if state.sectors else before),
+                            "not the declared Ethernet sector prefix")
+                side = ("before" if state.sectors == 0 else
+                        "after" if state.sectors == row["projection"]["changed_sectors"] else "partial")
+            else:
+                require(current in (before, after), "pending hive outside exact endpoints")
+                side = "before" if current == before else "after"
             expected[hive] = current
         elif i < state.count:
             expected[hive] = after
     require(len(set(target.values())) == len(target), "distinct hives share an identity")
     require(all(reg[h]["sha256"] == expected[h] and reg[h]["bytes"] == original[h]["bytes"]
                 for h in HIVES), "unexpected registry contents")
-    return side
+    return side, pending_views
 
 
 def verify(pairs):
@@ -206,7 +322,7 @@ def verify(pairs):
     observed_change = False
     for name, state in pairs:
         folder = reader.named(name)
-        chain.update(f"{state.count}{state.phase}\0".encode("ascii"))
+        chain.update(state.label.encode("ascii") + b"\0")
         report = check.read_json(folder / "readback.json", chain)
         index = check.read_json(folder / "objects.json", chain)
         rows, reg = report["journals"], report["registry"]
@@ -220,7 +336,7 @@ def verify(pairs):
                 and set(reg) == set(fault["registry"]), "changed hosts, binaries or registry logs")
         for key, row in rows.items():
             validate_receipt(key, row, report, index, reference, fault)
-        side = layers(state, rows, reg, fault["registry"])
+        side, pending_views = layers(state, rows, reg, fault["registry"])
         if state.pending and state == previous:
             require(side == steps[-1]["pending_side"], "pending content changed during recheck")
         effective = ORDER[:state.count + int(side == "after")]
@@ -241,6 +357,7 @@ def verify(pairs):
             network["ethernet"] = direct["ethernet"]
         if "proxy" in effective:
             network.update({v: direct[v] for v in reader.link.VIEWS})
+        network.update(pending_views)
         require(same(report["service"], service) and same(report["network"], network),
                 "wrong combined service or network state")
         hashes = {h: reg[h]["sha256"] for h in HIVES}
@@ -260,6 +377,9 @@ def verify(pairs):
         steps.append(dict(name=name, active=ORDER[:state.count], pending=state.pending, pending_side=side,
                           phases=observed, registry=hashes, live_compared=matches, restored=restored,
                           pending_resolved=recovered))
+        if rc23():
+            total = rows[state.pending]["projection"]["changed_sectors"] if state.sectors is not None else None
+            steps[-1].update(pending_sectors=state.sectors, total_sectors=total)
         previous, phases = state, observed
     return dict(chain_sha256=chain.hexdigest(), steps=steps, checked_deltas=transitions,
                 complete_rollbacks=sum(s["restored"] for s in steps), pending=previous.pending,
@@ -270,10 +390,13 @@ def verify(pairs):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     cli.add_argument("--test", help="capture this new observation from detached Work.vhdx")
-    cli.add_argument("--expect", nargs="+", required=True, metavar="NAME:COUNT[AU]")
+    cli.add_argument("--rc23-lab", action="store_true", help="use only the RC23 sector-interruption lab")
+    cli.add_argument("--expect", nargs="+", required=True, metavar="NAME:COUNT[AU[SECTORS]]")
     cli.add_argument("--chain-sha256", help="recheck against an independently recorded digest")
     args = cli.parse_args()
     try:
+        if args.rc23_lab:
+            select_rc23()
         pairs = parse(args.expect, args.test)
         if args.test:
             capture(args.test)
@@ -282,5 +405,5 @@ if __name__ == "__main__":
             require(args.chain_sha256 == summary["chain_sha256"], "unexpected chain digest")
         print(json.dumps(summary, indent=2, sort_keys=True))
     except (OSError, ValueError, KeyError, TypeError, IndexError, struct.error) as error:
-        raise SystemExit("RC22 readback failed: " +
+        raise SystemExit(("RC23" if args.rc23_lab else "RC22") + " readback failed: " +
                          (str(error) if type(error) is ValueError else type(error).__name__))

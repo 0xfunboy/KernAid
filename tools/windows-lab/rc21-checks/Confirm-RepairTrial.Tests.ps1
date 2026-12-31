@@ -55,6 +55,13 @@ if(!$valid.FoundIndexedDocument -or $valid.PdfPages -ne 1 -or $valid.RepairBindi
 $expectedRoot='D:\ailab\KernAid-RC22-Lab\Prove'
 $power=& $validator -RunId $run -RC22Lab
 if(!$power.FoundIndexedDocument -or $power.GuestBackupsVerified -ne 2){throw 'RC22 trial rejected'}
+$expectedRoot='D:\ailab\KernAid-RC23-Lab\Prove'
+$sectors=& $validator -RunId $run -RC23Lab
+if(!$sectors.FoundIndexedDocument -or $sectors.GuestBackupsVerified -ne 2){throw 'RC23 trial rejected'}
+$failed=$false
+try {& $validator -RunId $run -RC22Lab -RC23Lab |Out-Null}
+catch {$failed=$_.Exception.Message -ceq 'Ambiguous lab selection'}
+if(!$failed){throw 'Accepted conflicting lab selectors'}
 $expectedRoot='D:\ailab\KernAid-RC21-Lab\Prove'
 $base=ConvertTo-Json -InputObject $rows -Depth 9
 $tests=@(

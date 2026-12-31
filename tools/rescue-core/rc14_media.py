@@ -31,8 +31,8 @@ def release_version(*flags):
     return selected[0] if selected else 14
 
 
-def initrd(image, private, *, rc15=False, rc16=False, rc17=False, rc18=False, rc19=False, rc20=False, rc21=False, rc22=False):
-    version = release_version(rc15, rc16, rc17, rc18, rc19, rc20, rc21, rc22)
+def initrd(image, private, *, rc15=False, rc16=False, rc17=False, rc18=False, rc19=False, rc20=False, rc21=False, rc22=False, rc23=False):
+    version = release_version(rc15, rc16, rc17, rc18, rc19, rc20, rc21, rc22, rc23)
     start, size = usb.INITRD
     gz = zlib.decompressobj(31)
     archive = gz.decompress(image[start:start+size], 192 << 20)
@@ -120,8 +120,8 @@ def initrd(image, private, *, rc15=False, rc16=False, rc17=False, rc18=False, rc
     return files
 
 
-def scan(image, digest, private, proofs=None, *, rc15=False, rc16=False, rc17=False, rc18=False, rc19=False, rc20=False, rc21=False, rc22=False):
-    version = release_version(rc15, rc16, rc17, rc18, rc19, rc20, rc21, rc22)
+def scan(image, digest, private, proofs=None, *, rc15=False, rc16=False, rc17=False, rc18=False, rc19=False, rc20=False, rc21=False, rc22=False, rc23=False):
+    version = release_version(rc15, rc16, rc17, rc18, rc19, rc20, rc21, rc22, rc23)
     require(len(image) == 1 << 30 and sha(image) == digest, "wrong USB SHA256 or length")
     fixed, previous = hashlib.sha256(), 0
     for offset, length in usb.MUTABLE:
@@ -149,7 +149,7 @@ def scan(image, digest, private, proofs=None, *, rc15=False, rc16=False, rc17=Fa
     # Walk both FATs and every root and EFI cluster chain, checking against
     # the contiguous extents the boot agent actually consumes.
     usb.verify_fat16(volume, files, LAYOUT)
-    staged = initrd(image, private, rc15=rc15, rc16=rc16, rc17=rc17, rc18=rc18, rc19=rc19, rc20=rc20, rc21=rc21, rc22=rc22)
+    staged = initrd(image, private, rc15=rc15, rc16=rc16, rc17=rc17, rc18=rc18, rc19=rc19, rc20=rc20, rc21=rc21, rc22=rc22, rc23=rc23)
     offset, entries = json.loads(staged[INDEX])
     require(offset == offsets[usb.RESCUE_TOOLS], "wrong initramfs rescue tools offset")
     defs = definitions()
@@ -172,13 +172,13 @@ def scan(image, digest, private, proofs=None, *, rc15=False, rc16=False, rc17=Fa
     return report
 
 
-def audit(path, digest, private, proofs=None, *, rc15=False, rc16=False, rc17=False, rc18=False, rc19=False, rc20=False, rc21=False, rc22=False):
+def audit(path, digest, private, proofs=None, *, rc15=False, rc16=False, rc17=False, rc18=False, rc19=False, rc20=False, rc21=False, rc22=False, rc23=False):
     require(re.fullmatch("[0-9a-fA-F]{64}", digest), "missing trusted SHA256")
     with usb.ordinary(path).open("rb") as stream:
         require(stream.seek(0, 2) == 1 << 30, "unexpected image size")
         image = mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ)
         report = scan(memoryview(image), digest.lower(), private, proofs, rc15=rc15, rc16=rc16,
-                      rc17=rc17, rc18=rc18, rc19=rc19, rc20=rc20, rc21=rc21, rc22=rc22)
+                      rc17=rc17, rc18=rc18, rc19=rc19, rc20=rc20, rc21=rc21, rc22=rc22, rc23=rc23)
         image.close()
         return report
 

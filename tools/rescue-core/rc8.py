@@ -2,14 +2,21 @@
 import argparse
 import os,json
 from pathlib import Path
-import build,usb,rc6,rc7_fat
+import usb
 from usb import require,sha
 from usb_single import LAYOUT,signed_launcher
 
-from rc7 import library
-
-
-RELEASES = {f"0.1.0-rc.{version}": version for version in range(8, 23)}
+RELEASES = {f"0.1.0-rc.{version}": version for version in range(8, 24)}
+ASSET_PINS = {
+    19: {
+        "private": "d984a909356d7fa9d18a101725d24e7df1f350666a35d1a88b6510b0f267aa61",
+        "public": "c90a7b20966dc3af6e0a4d6c0108f2eed9467f77cd32770be661acc37f38c17a",
+    },
+    22: {
+        "private": "bc3c1711ce83eba18b3c96f266a8d20d4c7db4f7e46effbd507b5fe2799a2473",
+        "public": "2d36d169847c8b7f9a93ed8885a167add96cb1a34aaa5b070253ec582fa7bdf1",
+    },
+}
 
 
 def verify_release(app, private, release):
@@ -49,25 +56,38 @@ def verify_release(app, private, release):
 
 
 def pinned_rc19_assets(path, private, files, windows):
-    """Reuse pinned WOF, GPU, radio and boot payloads of the same edition."""
+    return _pinned_assets(19, path, private, files, windows)
+
+
+def pinned_rc22_assets(path, private, files, windows):
+    return _pinned_assets(22, path, private, files, windows)
+
+
+def _pinned_assets(source_rc, path, private, files, windows):
+    """Audit the whole source before staging the same-edition asset allowlist."""
     import rc14_media as media
-    digest = ("d984a909356d7fa9d18a101725d24e7df1f350666a35d1a88b6510b0f267aa61" if private else
-              "c90a7b20966dc3af6e0a4d6c0108f2eed9467f77cd32770be661acc37f38c17a")
+    require(source_rc in ASSET_PINS and type(private) is bool, "unknown asset source or edition")
+    digest = ASSET_PINS[source_rc]["private" if private else "public"]
+    version = {f"rc{source_rc}": True}
     image = memoryview(usb.read_file(path, 1 << 30))
-    report = media.scan(image, digest, private, rc19=True)
-    staged = media.initrd(image, private, rc19=True)
+    report = media.scan(image, digest, private, **version)
+    require(report["private"] is private and report["sha256"] == digest, "unexpected asset source")
+    staged = media.initrd(image, private, **version)
+    assets, extents = {}, {}
     for name in (media.SO, media.TAG, *(media.DOC + f for f in
                  ("BUILD.txt", "README.md", "COPYING", "config.h", "sources.json"))):
         require(name not in files, "duplicate WOF asset")
-        files[name] = staged[name]
+        assets[name] = staged[name]
     import rc17_payload, rc18_payload
     for name, tool, section in ((usb.GPU_TOOLS, rc17_payload, "gpu"),
                                 (usb.WIFI_TOOLS, rc18_payload, "wifi")):
-        files[tool.INDEX] = staged[tool.INDEX]
+        require(tool.INDEX not in files and name not in windows, "duplicate auxiliary pack")
+        assets[tool.INDEX] = staged[tool.INDEX]
         at = usb.ISO_SIZE + tool.OFFSET
         data = bytes(image[at:at+report[section]["bytes"]])
-        require(sha(data) == report[section]["sha256"], "changed auxiliary pack")
-        windows[name] = data
+        require(len(data) == report[section]["bytes"] and sha(data) == report[section]["sha256"],
+                "changed auxiliary pack")
+        extents[name] = data
     offset, entries = json.loads(staged[media.INDEX])
     start = usb.ISO_SIZE + offset
     pos = start + 512
@@ -75,26 +95,45 @@ def pinned_rc19_assets(path, private, files, windows):
     for name, length, expected in entries:
         if name.startswith("run/rescue/boot/"):
             data = bytes(image[pos:pos+length])
-            require(sha(data) == expected, "changed boot reference")
+            require(name not in boot and len(data) == length and sha(data) == expected, "changed boot reference")
             boot[name] = data
         pos += length
     require(sha(image[start:pos]) == report["linux"]["sha256"] and len(boot) == (11 if private else 0),
             "wrong boot partition or references")
+    files.update(assets)
+    windows.update(extents)
     return boot
+
+
+def arguments(rc, argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("source", "cache", "launcher", "definitions", "binary", "out"):
+        parser.add_argument("--"+name, type=Path, required=True)
+    parser.add_argument("--private-profile", type=Path)
+    assets = parser.add_mutually_exclusive_group()
+    assets.add_argument("--assets-from-rc19", type=Path)
+    assets.add_argument("--assets-from-rc22", type=Path, help="RC23 only, matching pinned RC22 edition")
+    parser.add_argument("--win10-iso")
+    parser.add_argument("--win10-esd")
+    parser.add_argument("--win10-index",type=int)
+    args = parser.parse_args(argv)
+    if args.assets_from_rc19 is not None or args.assets_from_rc22 is not None:
+        require(args.win10_iso is None and args.win10_esd is None and args.win10_index is None,
+                "pinned assets cannot be combined with other Windows media")
+        if args.assets_from_rc22 is not None:
+            require(rc == 23, "pinned RC22 assets require RC23")
+        else:
+            require(rc in (20, 21, 22, 23), "pinned RC19 assets require RC20, RC21, RC22 or RC23")
+    return args
 
 
 def main(release="0.1.0-rc.8"):
     require(release in RELEASES, "unknown image version")
     rc = RELEASES[release]
-    parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("source", "cache", "launcher", "definitions", "binary", "out"):
-        parser.add_argument("--"+name, type=Path, required=True)
-    parser.add_argument("--private-profile", type=Path)
-    parser.add_argument("--assets-from-rc19", type=Path)
-    parser.add_argument("--win10-iso")
-    parser.add_argument("--win10-esd")
-    parser.add_argument("--win10-index",type=int)
-    args = parser.parse_args()
+    args = arguments(rc)
+    pinned = args.assets_from_rc19 is not None or args.assets_from_rc22 is not None
+    import build, rc6, rc7_fat
+    from rc7 import library
     private = args.private_profile is not None
     out = args.out.absolute()
     require(out.suffix == ".img" and ("PRIVATE" in out.name) == private and
@@ -102,12 +141,9 @@ def main(release="0.1.0-rc.8"):
     usb.ordinary(out.parent, directory=True)
     require((args.win10_iso is None)==(args.win10_index is None) and (not args.win10_iso or private),"need explicit private profile and WIM index")
     require(not args.win10_esd or (private and not args.win10_iso), "ESD is private and exclusive")
-    if args.assets_from_rc19:
-        require(rc in (20, 21, 22) and not args.win10_iso and not args.win10_esd,
-                "pinned RC19 assets require RC20, RC21 or RC22 and no other media")
     files = rc6.baseline(args.source)
     rc7_fat.add(files)
-    if rc >= 10 and not args.assets_from_rc19:
+    if rc >= 10 and not pinned:
         import rc10_wof
         rc10_wof.add(files, args.cache)
     if rc >= 17:
@@ -119,7 +155,9 @@ def main(release="0.1.0-rc.8"):
     windows = signed_launcher(usb.ordinary(args.launcher), private,
                               p93=rc == 12, p94=rc == 13, p95=rc == 14, p96=rc == 15, p97=rc >= 16)
     extents = {}
-    if args.assets_from_rc19:
+    if args.assets_from_rc22 is not None:
+        refs = pinned_rc22_assets(args.assets_from_rc22, private, files, extents)
+    elif args.assets_from_rc19 is not None:
         refs = pinned_rc19_assets(args.assets_from_rc19, private, files, extents)
     else:
         refs = library(args) if private else None
@@ -127,12 +165,12 @@ def main(release="0.1.0-rc.8"):
     windows[usb.RESCUE_TOOLS] = pack
     windows.update(extents)  # FAT order is part of the boot contract.
     files["etc/kernaid-rescue6.json"] = pins
-    if rc >= 17 and not args.assets_from_rc19:
+    if rc >= 17 and not pinned:
         import rc17_payload
         rc17_payload.add(files, windows, args.cache)
     if rc >= 18:
         import rc18_payload
-        if not args.assets_from_rc19:
+        if not pinned:
             rc18_payload.add(files, windows, args.cache)
         for script in ("net-up", "dhcp"):
             files[script] = usb.read_file(build.HERE / script, 64 << 10).replace(b"\r\n", b"\n")

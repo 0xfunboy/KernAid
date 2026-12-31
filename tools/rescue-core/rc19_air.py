@@ -118,7 +118,7 @@ class Station:
 def station(master, usb_pin, work, args, *, sae=False, lab=LAB):
     """Append direct-boot arguments for exactly one private lab trial."""
     tmp = lab / "tmp"
-    if lab in (bench.RC20, bench.RC21, bench.RC22):
+    if lab in (bench.RC20, bench.RC21, bench.RC22, bench.RC23):
         expected = bench.check_build(lab, master.parent.name, usb_pin)
         media_lab = bench.RC21 if lab == bench.RC22 and master.parent.name == "O4" else lab
         require(work.parent == lab / "Prove" and master.parent.parent == media_lab

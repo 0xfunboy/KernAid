@@ -1,6 +1,10 @@
-"""Verify the RC22 QEMU interruption, recovery and independent disk evidence.
+"""Verify QEMU interruption, recovery and independent disk evidence for RC22 or RC23.
 
 python -B rc22_evidence.py --initial fault22 --pass O4-apply-1:cut2:2 --pass R1-undo-1:undo2:0
+python -B rc22_evidence.py --rc23-lab --initial fault23 --pass R1-apply-1:proxycut:3A1
+
+The last digit in 3A1 or 3U2 counts the changed sectors still present on
+disk. In an undo this is the total minus the durable writes before the cut.
 
 The approved list of media comes from rc20_bench. Keep each readback's
 JSON output in Prove/NAME.json and the original disk pin in Work-pre.sha256.
@@ -26,6 +30,18 @@ DURABLE = b"KERNAID_REGISTRY_WRITE_DURABLE"
 EVENT = re.compile(rb"KERNAID_BATCH_([A-Z_]+)\b([^\r\n]*)")
 SIGNALS = (b"KERNAID_BATCH_", b"KERNAID_NTFS_MOUNT", b"KERNAID_NTFS_PROBE",
            b"KA_RC6_WRITER", DURABLE, common.DIRECT)
+RC23 = False
+
+
+def select_rc23():
+    """CLI startup only. Use separate roots, readback policy and evidence domain."""
+    global RC23, ROOT, DOMAIN, TRIAL
+    rb.select_rc23()
+    require(rb.LAB == common.LAB == check.LAB == common.bench.RC23, "inconsistent RC23 lab")
+    ROOT = common.PROOFS = rb.LAB / "Prove"
+    DOMAIN = b"KernAid.RC23.power-evidence.v1\0"
+    TRIAL = re.compile(r"(R[12])-(apply|undo)-([1-9][0-9]?)")
+    RC23 = True
 
 
 class Plan(NamedTuple):
@@ -34,6 +50,8 @@ class Plan(NamedTuple):
     cut: int
     pending: bool
     actions: list
+    cut_sector: int = 0
+    proxy_sectors: int | None = None
 
     @property
     def done(self):
@@ -51,7 +69,7 @@ def parse(initial, passes):
     return trials, rb.parse(labels)
 
 
-def plan_for(proof, before, state):
+def plan_for(proof, before, state, proxy_sectors=None):
     prefix, cut, pending = proof["prefix"], proof["cut"], proof["pending_write"]
     undo = proof["step"] == "undo"
     require(check.integer(prefix, 1, 4) and check.integer(cut, 0, prefix) and type(pending) is bool
@@ -66,24 +84,42 @@ def plan_for(proof, before, state):
         require(prefix == 4 and before == rb.State(0), "apply requires the initial fault")
         order = common.ACTIONS
         expected = rb.State(attempted - int(pending), "A" if pending else "")
+    actions = [key + "-" + proof["step"] for key in order[:attempted]]
+    sector = 0
+    if RC23:
+        if any(action.startswith("proxy-") for action in actions):
+            require(check.integer(proxy_sectors, 1, 8), "missing proxy sector count from readback")
+        else:
+            proxy_sectors = None
+        sector = proof.get("cut_sector")
+        limit = proxy_sectors if actions[-1].startswith("proxy-") else 1
+        require(check.integer(sector, int(pending), limit if pending else 0), "invalid cut sector")
+        if pending and expected.count >= 2:
+            # The journal tracks a prefix of changes. Undo edits it from the
+            # end, so the number already restored is not the number left.
+            expected = rb.State(expected.count, expected.phase, limit - sector if undo else sector)
     require(state == expected, "observation does not match the execution boundary")
-    return Plan(undo, prefix, cut, pending, [key + "-" + proof["step"] for key in order[:attempted]])
+    return Plan(undo, prefix, cut, pending, actions, sector, proxy_sectors)
 
 
 def backend(proof, receipt, plan):
     if not plan.cut:
         common.backend(proof, receipt, plan.actions, plan.undo)
         return
-    shutdown = receipt["shutdown"]
-    code = shutdown["exit_code"]
-    require(type(code) is int and code != 0 and
-            same(shutdown, dict(quit_acknowledged=False, orderly=False, power_cut=True, exit_code=code)),
-            "expected forced QEMU exit without quit acknowledgement")
+    require_forced_exit(receipt)
     phases = ([] if plan.undo else ["live"]) + ["before-confirmation"]
     phases.extend(action + "-after" for action in plan.done)
     if plan.pending:
         phases.append(plan.actions[-1] + "-pending")
     check_samples(proof, receipt, phases)
+
+
+def require_forced_exit(receipt):
+    shutdown = receipt["shutdown"]
+    code = shutdown["exit_code"]
+    require(type(code) is int and code != 0 and
+            same(shutdown, dict(quit_acknowledged=False, orderly=False, power_cut=True, exit_code=code)),
+            "expected forced QEMU exit without quit acknowledgement")
 
 
 def check_samples(proof, receipt, phases):
@@ -185,8 +221,12 @@ def transcript(raw, job, plan, attempt):
                 "write already rechecked at pending cut")
         n = body.count(DURABLE)
         require(n <= (8 if action.startswith("proxy-") else 1), "excess durable markers")
+        if RC23:
+            total = plan.proxy_sectors if action.startswith("proxy-") else 1
+            require(check.integer(total, 1, 8) and n == (plan.cut_sector if pending else total)
+                    and 1 <= n <= total, "durable write count differs from readback")
         expected = [common.READ, b"KA_RC6_WRITER"]
-        if b"KERNAID_NTFS_PROBE" in body:
+        if RC23 or b"KERNAID_NTFS_PROBE" in body:
             expected.append(b"KERNAID_NTFS_PROBE code=0")
         expected.extend([common.WRITE] + [DURABLE] * n + ([] if pending else [common.READ]))
         signals = [line for line in body.splitlines() if any(tag in line for tag in SIGNALS)]
@@ -204,35 +244,61 @@ def verify_intent(intent, proof, raw, plan):
                     undo=plan.undo, single_approval=True,
                     pre_cut_serial_sha256=sha256(raw[:size]).hexdigest(), pre_cut_serial_size=size,
                     block_stats=proof["io_samples"][-1]["fixture"])
+    if RC23:
+        expected["cut_sector"] = plan.cut_sector
     require(same(intent, expected), "cut intent differs from the observed transcript or final counters")
-    transcript(raw[:size], proof["exercise"], plan, proof["attempt"])
+    if proof.get("single_recovery"):
+        single_transcript(raw[:size], "proxy", plan.cut_sector, True)
+    else:
+        transcript(raw[:size], proof["exercise"], plan, proof["attempt"])
 
 
 def single_recovery(proof, before, state, counters, raw):
-    """Reconcile the exact interrupted service first, preserving earlier layers."""
-    require(before.phase in ("A", "U") and before.count in (0, 1) and state == rb.State(before.count)
+    """Reconcile only the interrupted component, preserving earlier layers."""
+    require(before.phase in ("A", "U") and before.count in ((2, 3) if RC23 else (0, 1))
             and proof["step"] == "undo" and proof["build"] != "O4"
-            and same(proof["prefix"], before.count + 1) and same(proof["cut"], 0)
-            and proof["pending_write"] is False, "wrong target or state for service recovery")
-    kind, scope = (("service", "stampa"), ("search", "ricerca"))[before.count]
+            and same(proof["prefix"], before.count + 1), "wrong target or state for single recovery")
+    kind = common.ACTIONS[before.count]
+    request = ("annulla riparazione servizio di stampa", "annulla riparazione servizio di ricerca",
+               "annulla riparazione scheda ethernet", "annulla riparazione proxy winhttp")[before.count]
     action = kind + "-undo"
     job = proof["exercise"]
-    changes = int(before.phase == "A")
-    require(job["local_chat"] == "annulla riparazione servizio di " + scope
+    changes = before.sectors if before.count >= 2 else int(before.phase == "A")
+    require(check.integer(changes, 0, 8 if kind == "proxy" else 1), "invalid pending sector count")
+    pending = proof["pending_write"]
+    sector = proof.get("cut_sector") if RC23 else 0
+    if pending is True:
+        require(RC23 and kind == "proxy" and same(proof["cut"], 1)
+                and check.integer(sector, 1, changes - 1)
+                and state == rb.State(3, "U", changes - sector), "wrong interrupted recovery boundary")
+        changes = sector
+        require_forced_exit(counters)
+    else:
+        require(pending is False and same(proof["cut"], 0) and same(sector, 0)
+                and state == rb.State(before.count), "wrong target or state for single recovery")
+        require(same(counters["shutdown"], dict(quit_acknowledged=True, orderly=True, exit_code=0)),
+                "unclean recovery shutdown")
+    plan = Plan(True, proof["prefix"], proof["cut"], pending, [action], sector)
+    require(job["local_chat"] == request
             and job["full_auto"] is job["reviewed"] is job["gemrouter"] is job["saw_link_down"] is False
             and job["direct_confirmed"] is job["specialists"] is False
             and job["no_virtual_nic"] is True and job["radio"] is None and job["observations"] == []
-            and same(job["registry_writes"], changes) and job["verified_action"] == action
-            and job["rechecked"] == [action] and same(job["local_approvals"], 1)
+            and same(job["registry_writes"], changes) and job["verified_action"] == (None if pending else action)
+            and job.get("pending_action") == (action if pending else None)
+            and job["rechecked"] == plan.done and same(job["local_approvals"], 1)
             and same(job["keys_after_approval"], 0), "invalid local service recovery receipt")
-    require(same(counters["shutdown"], dict(quit_acknowledged=True, orderly=True, exit_code=0)),
-            "unclean recovery shutdown")
-    check_samples(proof, counters, ["before-plan", "before-confirmation", "after-verification"])
+    check_samples(proof, counters, ["before-plan", "before-confirmation",
+                                   action + "-pending" if pending else "after-verification"])
+    single_transcript(raw, kind, changes, pending)
+    return plan
+
+
+def single_transcript(raw, kind, changes, pending):
     require(set(common.STATE.findall(raw)) == {b"no-device"} and not common.REMOTE.search(raw)
             and not re.search(rb"KERNAID_(?:WIFI_|GUI_WLAN_|LAB_FAILED|OFFLINE_FAILED|BATCH_|AI_UNAVAILABLE|"
                               rb"WORKLIST_|SERVICE_RECOVERY_REQUIRED)"
                               rb"|LAB_(?:WLAN_|CARRIER_OK|ROUTE_OK)", raw),
-            "unexpected network or batch during service recovery")
+            "unexpected network or batch during single recovery")
     common.ordered(raw, b"KERNAID_GUI_READY mode=uefi", b"KERNAID_NET state=no-device", b"KERNAID_AI_PREVIEW")
     selected = SIGNALS + (b"KERNAID_AI_PREVIEW", b"KERNAID_OFFLINE_TARGETS", b"KERNAID_OFFLINE_SELECTED",
                           b"KERNAID_OFFLINE_START", b"KERNAID_OFFLINE_CONFIRM", b"KERNAID_OFFLINE_REPORT",
@@ -250,13 +316,13 @@ def single_recovery(proof, before, state, counters, raw):
                 b"KERNAID_OFFLINE_START action=" + key + b"-undo", b"KA_RC6_WRITER", common.READ,
                 b"KERNAID_NTFS_PROBE code=0", common.WRITE]
     expected.extend([DURABLE] * changes)
-    expected.extend([common.READ, b"KERNAID_" + key.upper() + b"_UNDO_OK",
-                     b"KERNAID_OFFLINE_REPORT action=" + key + b"-undo apply=0 undo=0"])
-    require(rows == expected, "wrong single-service recovery order or registry writes")
-    return Plan(True, proof["prefix"], 0, False, [action])
+    if not pending:
+        expected.extend([common.READ, b"KERNAID_" + key.upper() + b"_UNDO_OK",
+                         b"KERNAID_OFFLINE_REPORT action=" + key + b"-undo apply=0 undo=0"])
+    require(rows == expected, "wrong single recovery order or registry writes")
 
 
-def run_pass(name, previous, before, state, chain):
+def run_pass(name, previous, before, state, chain, *, proxy_sectors=None):
     build, step, attempt = TRIAL.fullmatch(name).groups()
     folder = ROOT / name
     proof = check.read_json(folder / "result.json", chain)
@@ -273,7 +339,7 @@ def run_pass(name, previous, before, state, chain):
     if single:
         plan = single_recovery(proof, before, state, counters, raw)
     else:
-        plan = plan_for(proof, before, state)
+        plan = plan_for(proof, before, state, proxy_sectors)
         require(job["local_chat"] == common.REQUEST and job["full_auto"] is True
                 and same(job["local_approvals"], 1) and same(job["keys_after_approval"], 0)
                 and same(job["rechecked"], plan.done)
@@ -286,12 +352,15 @@ def run_pass(name, previous, before, state, chain):
         verify_intent(check.read_json(intent, chain), proof, raw, plan)
     else:
         require(not intent.exists(), "unexpected cut intent on orderly pass")
-    return dict(name=name, before=previous, after=proof["after"], usb_sha256=proof["usb_sha256"],
-                gemrouter=job["gemrouter"], local_approvals=1, radio=job["radio"], rechecked=plan.done,
-                single_recovery=single, full_auto=job["full_auto"],
-                recovery_registry_writes=job["registry_writes"] if single else None,
-                pending_action=job.get("pending_action"), power_cut=bool(plan.cut), offline_execution=True,
-                written_bytes=job["written_bytes"], serial_sha256=job["serial_sha256"])
+    result = dict(name=name, before=previous, after=proof["after"], usb_sha256=proof["usb_sha256"],
+                  gemrouter=job["gemrouter"], local_approvals=1, radio=job["radio"], rechecked=plan.done,
+                  single_recovery=single, full_auto=job["full_auto"],
+                  recovery_registry_writes=job["registry_writes"] if single else None,
+                  pending_action=job.get("pending_action"), power_cut=bool(plan.cut), offline_execution=True,
+                  written_bytes=job["written_bytes"], serial_sha256=job["serial_sha256"])
+    if RC23:
+        result["cut_sector"] = plan.cut_sector
+    return result
 
 
 def readbacks(pairs, chain):
@@ -302,7 +371,7 @@ def readbacks(pairs, chain):
     prefix = sha256(rb.DOMAIN)
     seen = set()
     for i, (name, state) in enumerate(pairs):
-        prefix.update(f"{state.count}{state.phase}\0".encode("ascii"))
+        prefix.update((state.label + "\0").encode("ascii"))
         for filename in ("readback.json", "objects.json"):
             check.read_json(rb.reader.named(name) / filename, prefix)
         data = common.read_private(ROOT / (name + ".json"), 2 << 20, chain)
@@ -317,16 +386,44 @@ def readbacks(pairs, chain):
                 and saved["windows_function_tested"] is saved["interruption_proven"] is False,
                 "wrong readback chain or pending status")
         for stored, current in zip(saved["steps"], result["steps"]):
-            require(all(same(stored[k], current[k]) for k in
-                        ("name", "active", "pending", "pending_side", "phases", "registry", "restored"))
-                    and all(same(stored[k], current[k]) for k in ("live_compared", "pending_resolved")
-                            if k in stored),
+            keys = ("name", "active", "pending", "pending_side", "phases", "registry", "restored")
+            if RC23:
+                keys += ("pending_sectors", "total_sectors")
+            keys += tuple(k for k in ("live_compared", "pending_resolved") if RC23 or k in stored)
+            require(all(same(stored[k], current[k]) for k in keys),
                     "readback summary differs from retained objects")
     require(result["chain_sha256"] == prefix.hexdigest(), "readback chain changed during verification")
     return result
 
 
+def sector_evidence(state, reading, deltas, previous):
+    """Return the size of the full proxy operation, never from a guest counter."""
+    proxy = deltas.get("proxy", {}).get("changed_sectors")
+    if state.count < 2 or not state.pending:
+        require(reading["pending_sectors"] is reading["total_sectors"] is None,
+                "unexpected sector evidence outside pending network step")
+        return proxy
+    total, changed = reading["total_sectors"], reading["pending_sectors"]
+    require(check.integer(total, 1, 8 if state.count == 3 else 1)
+            and check.integer(changed, 0, total) and same(changed, state.sectors)
+            and reading["pending"] == state.pending
+            and reading["pending_side"] == ("before" if not changed else "after" if changed == total else "partial"),
+            "pending sectors differ from the observed hive")
+    if previous["pending"] == state.pending:
+        require(same(total, previous["total_sectors"]) and state.phase == "U"
+                and changed < previous["pending_sectors"], "no progress during interrupted recovery")
+    if state.pending in deltas:
+        require(same(total, deltas[state.pending]["changed_sectors"]), "network sector count changed")
+    else:
+        require(state.phase == "A" or previous["pending"] == state.pending,
+                "undo missing the fully verified network delta")
+    return total if state.count == 3 else proxy
+
+
 def verify(initial, passes, final_sha256=None):
+    lab = common.bench.RC23 if RC23 else common.bench.RC22
+    require(rb.LAB == common.LAB == check.LAB == lab and ROOT == common.PROOFS == lab / "Prove",
+            "inconsistent evidence profile")
     trials, pairs = parse(initial, passes)
     chain = sha256(DOMAIN)
     data = common.read_private(ROOT / "Work-pre.sha256", 256, chain)
@@ -336,34 +433,109 @@ def verify(initial, passes, final_sha256=None):
     executions = []
     for i, trial in enumerate(trials, 1):
         observation, state = pairs[i]
-        step = run_pass(trial, previous, pairs[i - 1][1], state, chain)
         reading = result["steps"][i]
-        if state.pending:
+        total = sector_evidence(state, reading, result["checked_deltas"], result["steps"][i - 1]) if RC23 else None
+        step = run_pass(trial, previous, pairs[i - 1][1], state, chain, proxy_sectors=total)
+        if RC23:
+            step.update(pending_side=reading["pending_side"], pending_sectors=reading["pending_sectors"],
+                        total_sectors=reading["total_sectors"])
+        if state.pending and (not RC23 or state.count < 2):
             require(reading["pending_side"] == ("after" if state.phase == "A" else "before"),
                     "durable marker does not agree with the pending hive")
         step.update(observation=observation, restored=reading["restored"], pending=state.pending)
         executions.append(step)
         previous = step["after"]
     require(final_sha256 is None or final_sha256 == previous, "wrong final VHDX digest")
-    return dict(chain_sha256=chain.hexdigest(), readback_sha256=result["chain_sha256"], passes=executions,
-                power_cuts=sum(p["power_cut"] for p in executions),
-                complete_rollbacks=result["complete_rollbacks"], final_sha256=previous,
-                pending=result["pending"], verified_rollback=result["verified_rollback"],
-                windows_function_tested=False)
+    summary = dict(chain_sha256=chain.hexdigest(), readback_sha256=result["chain_sha256"], passes=executions,
+                   power_cuts=sum(p["power_cut"] for p in executions),
+                   complete_rollbacks=result["complete_rollbacks"], final_sha256=previous,
+                   pending=result["pending"], verified_rollback=result["verified_rollback"],
+                   windows_function_tested=False)
+    if RC23:
+        last = executions[-1]
+        summary.update(pending_side=last["pending_side"], pending_sectors=last["pending_sectors"],
+                       total_sectors=last["total_sectors"])
+    return summary
+
+
+def qualify_media(summary, pin):
+    """Only credit cuts and rollbacks from the final uninterrupted run of this USB build.
+
+    Called after verify(), which already replays each action, checks the write counters,
+    verifies consecutive disk pins and reconstructs every intermediate registry image.
+    """
+    require(check.pin(pin), "invalid image digest")
+    steps = summary["passes"]
+    start = len(steps)
+    while start and steps[start - 1]["usb_sha256"] == pin:
+        start -= 1
+    require(start < len(steps) and (not start or steps[start - 1]["restored"]),
+            "final build did not start from the original fault")
+    steps = steps[start:]
+    completed = []
+    apply_cuts, recovery_cuts, rollback_cuts = set(), set(), set()
+    nic_closures = 0
+    cycles = 0
+    gemrouter_runs = 0
+    for i, step in enumerate(steps):
+        if step["full_auto"] and step["gemrouter"]:
+            gemrouter_runs += 1
+        if not step["power_cut"]:
+            if step["restored"]:
+                cycles += 1
+            continue
+        require(i + 1 < len(steps), "missing recovery")
+        following = steps[i + 1]
+        if step["pending"] == "proxy" and step["pending_side"] == "partial":
+            changed, total = step["pending_sectors"], step["total_sectors"]
+            require(0 < changed < total and following["single_recovery"], "missing partial recovery")
+            if step["pending_action"] == "proxy-apply":
+                require(step["full_auto"] and step["gemrouter"], "missing online chat")
+                apply_cuts.add(changed)
+            elif step["single_recovery"]:
+                require(i > 0 and steps[i - 1]["pending"] == "proxy"
+                        and steps[i - 1]["pending_sectors"] > changed, "recovery did not advance")
+                recovery_cuts.add(changed)
+            else:
+                rollback_cuts.add(changed)
+            if following["rechecked"] == ["proxy-undo"]:
+                require(following["recovery_registry_writes"] == changed, "wrong remaining write count")
+                completed.append(changed)
+        if (step["pending_action"] == "ethernet-undo" and step["pending_sectors"] == 0
+                and following["rechecked"] == ["ethernet-undo"] and following["single_recovery"]
+                and following["recovery_registry_writes"] == 0):
+            nic_closures += 1
+    final = steps[-1]
+    require(not final["pending"] and final["gemrouter"] and final["full_auto"]
+            and final["rechecked"] == [a + "-apply" for a in common.ACTIONS],
+            "missing final repair by chat")
+    require(len(apply_cuts) >= 2 and recovery_cuts and rollback_cuts and nic_closures
+            and cycles >= 3 and len(set(completed)) >= 2, "insufficient sector-cut coverage on final media")
+    return dict(usb_sha256=pin, boots=len(steps), power_cuts=sum(s["power_cut"] for s in steps),
+                complete_rollbacks=cycles, gemrouter_runs=gemrouter_runs, apply_after=sorted(apply_cuts),
+                remaining_after_recovery_cut=sorted(recovery_cuts), remaining_after_undo_cut=sorted(rollback_cuts),
+                proxy_recovery_writes=completed, ethernet_closures_without_rewrite=nic_closures)
 
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    cli.add_argument("--rc23-lab", action="store_true", help="use the RC23 sector-aware readback and media")
     cli.add_argument("--initial", required=True, help="first detached fault observation")
-    cli.add_argument("--pass", action="append", required=True, dest="trials", metavar="TRIAL:NAME:COUNT[AU]")
+    cli.add_argument("--pass", action="append", required=True, dest="trials", metavar="TRIAL:NAME:COUNT[AU][SECTORS]")
     cli.add_argument("--final-sha256", help="independently recorded final VHDX digest")
     cli.add_argument("--chain-sha256", help="independently recorded receipt chain digest")
+    cli.add_argument("--qualify-media", help="require the RC23 sector matrix on this final USB SHA-256")
     args = cli.parse_args()
     try:
+        if args.rc23_lab:
+            select_rc23()
         summary = verify(args.initial, args.trials, args.final_sha256)
         require(args.chain_sha256 is None or args.chain_sha256 == summary["chain_sha256"],
                 "unexpected chain digest")
+        if args.qualify_media is not None:
+            require(args.rc23_lab and args.final_sha256 is not None, "qualification requires RC23 and final VHDX pin")
+            summary["media_trial"] = qualify_media(summary, args.qualify_media)
         print(json.dumps(summary, indent=2, sort_keys=True))
     except (OSError, ValueError, KeyError, TypeError, IndexError, struct.error) as error:
-        raise SystemExit("RC22 evidence failed: " +
+        raise SystemExit(("RC23" if args.rc23_lab else "RC22") + " evidence failed: " +
                          (str(error) if type(error) is ValueError else type(error).__name__))

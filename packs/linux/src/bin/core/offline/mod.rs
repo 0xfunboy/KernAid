@@ -613,31 +613,26 @@ fn inspect(root: &Path, target: &Selected, action: &Action) -> Result<Report> {
     match hosts::pending_service(root) {
         Ok(None) => {}
         pending => {
-            let line = match pending {
+            let mut lines = vec!["Verifica il registro di Windows prima di avviare il PC.".into()];
+            match pending {
                 Ok(Some(Kind::Spooler)) => {
-                    "Stampa interrotta. F3 → annulla riparazione servizio di stampa → volume → U."
+                    lines.push("Stampa interrotta. F3 → annulla riparazione servizio di stampa → volume → U.".into());
                 }
                 Ok(Some(Kind::Search)) => {
-                    "Ricerca interrotta. F3 → annulla riparazione servizio di ricerca → volume → U."
+                    lines.push("Ricerca interrotta. F3 → annulla riparazione servizio di ricerca → volume → U.".into());
                 }
-                Ok(Some(Kind::Link(Link::Ethernet))) => {
-                    "Intervento interrotto. F3 → annulla riparazione scheda ethernet → volume → U."
-                }
-                Ok(Some(Kind::Link(Link::Proxy))) => {
-                    "Intervento interrotto. F3 → annulla riparazione proxy winhttp → volume → U."
+                Ok(Some(Kind::Link(link))) => {
+                    lines.extend(hosts::pending_link_notice(root, &target.stable, link));
                 }
                 _ => {
-                    "Registro operazioni non verificabile. Conserva i registri e i backup per il recupero."
+                    lines.push("Registro operazioni non verificabile. Conserva i registri e i backup per il recupero.".into());
                 }
-            };
+            }
+            lines.push("Nessun nuovo intervento sul registro. Volume in sola lettura.".into());
             mark("KERNAID_SERVICE_RECOVERY_REQUIRED");
             return Ok(Report {
                 service_pending: true,
-                lines: vec![
-                    "Verifica il registro di Windows prima di avviare il PC.".into(),
-                    line.into(),
-                    "Nessun nuovo intervento sul registro. Volume in sola lettura.".into(),
-                ],
+                lines,
                 ..Report::default()
             });
         }
@@ -939,20 +934,12 @@ fn execute(
     })?;
     let changed = with_volume(target, true, |root| {
         windows(root)?;
-        hosts::change_kind(root, &target.stable, token, undo, kind)
+        hosts::commit_kind(root, &target.stable, token, undo, kind)
     })?;
     let verified = with_volume(target, false, |root| {
         windows(root)?;
-        hosts::reopened(root, &target.stable, kind, undo)
+        changed.confirm(root, &target.stable)
     })?;
-    require(
-        if undo {
-            verified.undo.is_none() && changed.undo.is_none()
-        } else {
-            verified.undo.is_some() && verified.undo == changed.undo && verified.apply.is_none()
-        },
-        "Risultato non confermato dopo riapertura. Controlla il backup con U.",
-    )?;
     if kind != Kind::Hosts {
         let status = kind.status(undo);
         require(verified.lines.first().is_some_and(|s| s == status), STALE)?;

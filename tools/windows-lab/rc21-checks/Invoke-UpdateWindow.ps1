@@ -7,12 +7,15 @@ param(
     [Parameter(Mandatory)][System.IO.FileStream]$HostLock,
     [Parameter(Mandatory)][guid]$RunId,
     [ValidateSet('Initial','AfterRestart')][string]$Pass='Initial',
-    [ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$RC22EvidenceSHA256
+    [ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$RC22EvidenceSHA256,
+    [ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$RC23EvidenceSHA256
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $rc22=$PSBoundParameters.ContainsKey('RC22EvidenceSHA256')
-$root=if($rc22){'D:\ailab\KernAid-RC22-Lab'}else{'D:\ailab\KernAid-RC21-Lab'}
+$rc23=$PSBoundParameters.ContainsKey('RC23EvidenceSHA256')
+if($rc22 -and $rc23){throw 'Ambiguous lab selection'}
+$root=if($rc23){'D:\ailab\KernAid-RC23-Lab'}elseif($rc22){'D:\ailab\KernAid-RC22-Lab'}else{'D:\ailab\KernAid-RC21-Lab'}
 $disk="$root\Work.vhdx"
 $vmId=[guid]'5ec11988-c299-459c-a80c-d6a5723bfdc2'
 $switchId=[guid]'c08cb7b8-9b3c-408e-8e30-5e16a3aeb444'
@@ -60,19 +63,38 @@ Assert-BenchOffline
 $switch=Get-VMSwitch -Id $switchId
 if($switch.Name -cne 'Default Switch' -or $switch.SwitchType -ne 'Internal'){throw 'Missing internal default switch'}
 $cross=Join-Path $PSScriptRoot 'Confirm-RepairTrial.ps1'
-if((Get-FileHash -LiteralPath $cross).Hash -cne '54B511F03455751947BF52A1FA3EE134D5BBDE81ADD750D395C6696EB3AB4ED1'){
+if((Get-FileHash -LiteralPath $cross).Hash -cne '92A4F9FA710C59ED497190DED3FC53E553D7A69B28B22F23F3D54C1FA99D1F3A'){
     throw 'Unexpected functional validator'
 }
-if($rc22){
+if($rc22 -or $rc23){
+    $expected=if($rc23){$RC23EvidenceSHA256}else{$RC22EvidenceSHA256}
     # The controller verified the chain and the detached VHDX before boot.
     # Require the exact same receipt before a bounded post-repair WUA check.
     $sealed=Get-Item -LiteralPath "$root\Prove\series.json"
     if($sealed.LinkType -or $sealed.Length -gt 256KB -or
-       (Get-FileHash -LiteralPath $sealed.FullName).Hash -ine $RC22EvidenceSHA256){
+       (Get-FileHash -LiteralPath $sealed.FullName).Hash -ine $expected){
         throw 'Power-cut evidence changed'
     }
     $series=Get-Content -Raw -LiteralPath $sealed.FullName | ConvertFrom-Json
     $final=$series.passes[-1]
+    if($rc23){
+        $trial=$series.media_trial
+        if($trial.usb_sha256 -cne $final.usb_sha256 -or $trial.power_cuts -lt 5 -or
+           $trial.complete_rollbacks -lt 3 -or $trial.gemrouter_runs -lt 4 -or
+           $trial.apply_after.Count -lt 2 -or $trial.remaining_after_recovery_cut.Count -lt 1 -or
+           $trial.remaining_after_undo_cut.Count -lt 1 -or $trial.ethernet_closures_without_rewrite -lt 1){
+            throw 'Incomplete power-cut coverage on final USB'
+        }
+        $partial=@($series.passes | Where-Object {
+            $_.usb_sha256 -ceq $trial.usb_sha256 -and $_.pending -ceq 'proxy' -and $_.power_cut -and $_.pending_side -ceq 'partial' -and
+            $_.total_sectors -gt 1 -and $_.pending_sectors -gt 0 -and $_.pending_sectors -lt $_.total_sectors
+        })
+        if(!($partial | Where-Object { $_.single_recovery }) -or
+           !($partial | Where-Object { $_.full_auto -and $_.gemrouter }) -or
+           $series.complete_rollbacks -lt 3){
+            throw 'Missing interrupted proxy write, recovery or rollback'
+        }
+    }
     if($series.pending -or $series.power_cuts -lt 3 -or $series.complete_rollbacks -lt 2 -or
         $final.after -cne $series.final_sha256 -or $final.power_cut -or !$final.gemrouter -or
         !$final.offline_execution -or !$final.full_auto -or
@@ -80,7 +102,7 @@ if($rc22){
         throw 'Incomplete power-cut recovery'
     }
 }
-$repair=& $cross -RunId $RunId -Pass $Pass -RC22Lab:$rc22
+$repair=& $cross -RunId $RunId -Pass $Pass -RC22Lab:$rc22 -RC23Lab:$rc23
 $pre=@(Invoke-Command -Session $Guest -FilePath $scriptFile -ArgumentList 'Offline',$RunId)
 Save-Observation $pre Offline
 $binding=$pre[0].BindingSHA256

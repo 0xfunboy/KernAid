@@ -130,3 +130,11 @@ laboratorio restano nell'area protetta del banco.
 
 `VerifyUpdate.Tests.ps1` controlla su dati sintetici la sequenza, i limiti
 di rete, gli esiti e le ricevute. Non esegue WUA né accede alla VM.
+
+## Recupero multisettore RC23
+
+**Disponibilità del banco.** Durante la serie RC23 è venuta meno la cartella RC21 che conteneva il profilo PowerShell Direct e il disco associato a Hyper-V. La verifica interna descritta qui richiede il ripristino del profilo autentico e dei dischi corrispondenti. Non ricreare le credenziali, riutilizzare percorsi mancanti o avviare un checkpoint incompleto. La verifica in QEMU con `rc23_boot.py` usa una copia differenziale e osserva soltanto l’avvio. Non apre la rete né esegue il collaudo funzionale Windows.
+
+Il banco usa esclusivamente `D:\ailab\KernAid-RC23-Lab\Work.vhdx` e la sottocartella protetta `Prove`. Le ricevute restano separate da RC21 e RC22. La macchina si avvia in Hyper-V solo dopo la verifica della copia scollegata con `rc22_evidence.py --rc23-lab`, l’intera serie in ordine, `--final-sha256` calcolato sul VHDX e `--qualify-media` calcolato sull’immagine USB privata finale. Conservare il JSON come `Prove\series.json` e vincolarne l’impronta al controllo Windows. Il campo `media_trial` conta solo gli avvii consecutivi della build conclusiva iniziati dal guasto originale.
+
+Per le verifiche funzionali usare `Confirm-RepairTrial.ps1 -RC23Lab` e fornire a `Invoke-UpdateWindow.ps1` il parametro `-RC23EvidenceSHA256` con l’impronta del file JSON. Il controllo rifiuta prove di edizioni diverse e richiede interruzioni durante la modifica del proxy, il recupero e il rollback. Le due opzioni di selezione del banco si escludono a vicenda. La procedura per il riavvio e i vincoli sulla finestra di ricerca restano quelli descritti sopra.

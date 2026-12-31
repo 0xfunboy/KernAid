@@ -4,10 +4,12 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][guid]$RunId,
       [ValidateSet('Initial','AfterRestart')][string]$Pass='Initial',
-      [switch]$RC22Lab)
+      [switch]$RC22Lab,
+      [switch]$RC23Lab)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
-$root=if($RC22Lab){'D:\ailab\KernAid-RC22-Lab\Prove'}else{'D:\ailab\KernAid-RC21-Lab\Prove'}
+if($RC22Lab -and $RC23Lab){throw 'Ambiguous lab selection'}
+$root=if($RC23Lab){'D:\ailab\KernAid-RC23-Lab\Prove'}elseif($RC22Lab){'D:\ailab\KernAid-RC22-Lab\Prove'}else{'D:\ailab\KernAid-RC21-Lab\Prove'}
 if(!(Get-Acl -LiteralPath $root).AreAccessRulesProtected -or (Get-Item -LiteralPath $root).LinkType){
     throw 'Missing private receipts'
 }

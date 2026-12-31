@@ -879,7 +879,19 @@ impl State {
                 STALE,
             )?;
         }
-        match phase(&state.journal)? {
+        let last = phase(&state.journal)?;
+        // Never start an undo which cannot persist both intent and completion.
+        // An existing U already holds the intent, but still needs room for R.
+        let required = match last {
+            b'A' | b'V' => 2,
+            b'U' => 1,
+            _ => 0,
+        };
+        require(
+            state.journal.len() <= MAX_PHASES - required,
+            "Registro operazioni pieno. Conserva il volume e il backup.",
+        )?;
+        match last {
             b'R' => require(count == 0, STALE)?,
             b'V' => require(count > 0 && count == state.changes.len(), STALE)?,
             _ => require(!state.changes.is_empty(), STALE)?,
@@ -893,6 +905,49 @@ impl State {
             bytes[edit.offset..edit.offset + edit.bytes.len()].copy_from_slice(&edit.bytes);
         }
         bytes
+    }
+
+    fn binding(&self, undo: bool) -> String {
+        operation_token(
+            &self.manifest,
+            self.ready,
+            self.count,
+            &self.journal,
+            self.predecessors
+                .iter()
+                .map(|step| (step.seal.as_slice(), step.history.as_slice())),
+            undo,
+        )
+    }
+
+    // State::load compared the entire hive with the precise permitted prefix.
+    // Count only affected logical sectors. An interrupted apply followed by U
+    // may never have written the suffix, so do not claim we rewrote it.
+    fn interrupted_link(&self) -> Result<Vec<String>> {
+        let Kind::Link(link) = self.kind else {
+            return Err(STALE.into());
+        };
+        let title = match phase(&self.journal)? {
+            b'A' => "Riparazione interrotta",
+            b'U' => "Ripristino interrotto",
+            _ => return Err(STALE.into()),
+        };
+        let total = self.changes.len();
+        let same = total.checked_sub(self.count).ok_or(STALE)?;
+        require(self.ready && total > 0, STALE)?;
+        Ok(vec![
+            format!("{} · {title}", link.label()),
+            format!("Settori di 512 byte conformi al backup · {same}/{total}."),
+            match self.count {
+                0 => {
+                    "Nessun settore da riscrivere. Resta da chiudere il registro operazioni.".into()
+                }
+                1 => "Resta da ripristinare 1 settore, poi chiudere il registro operazioni.".into(),
+                n => format!(
+                    "Restano da ripristinare {n} settori, poi chiudere il registro operazioni."
+                ),
+            },
+        ])
     }
 
     fn plan(&self) -> Result<Plan> {
@@ -916,16 +971,7 @@ impl State {
         }
         let last = phase(&self.journal)?;
         let undo = last != b'R';
-        let token = operation_token(
-            &self.manifest,
-            self.ready,
-            self.count,
-            &self.journal,
-            self.predecessors
-                .iter()
-                .map(|step| (step.seal.as_slice(), step.history.as_slice())),
-            undo,
-        );
+        let token = self.binding(undo);
         if undo {
             plan.undo = Some(token);
         } else {
@@ -940,35 +986,39 @@ impl State {
             plan.apply = Some(token);
         }
         if let Kind::Link(link) = self.kind {
-            let interrupted = matches!(last, b'A' | b'U');
-            plan.lines = vec![
-                if interrupted {
-                    "Intervento interrotto. Ripristina la configurazione iniziale."
-                } else {
-                    link.status(self.count == 0)
-                }
-                .into(),
+            plan.lines = if matches!(last, b'A' | b'U') {
+                self.interrupted_link()?
+            } else {
+                vec![link.status(self.count == 0).into()]
+            };
+            plan.lines.extend([
                 match (link, undo) {
                     (Link::Ethernet, false) => {
                         "SYSTEM · Riabilita la sola scheda Ethernet virtuale (ConfigFlags 1 → 0)."
                     }
-                    (Link::Ethernet, true) => {
-                        "SYSTEM · Ripristina la scheda Ethernet disabilitata."
-                    }
+                    (Link::Ethernet, true) => "SYSTEM · Configurazione iniziale con scheda Ethernet disabilitata.",
                     (Link::Proxy, false) => "SOFTWARE · Ripristina WinHTTP diretto a 32 e 64 bit.",
-                    (Link::Proxy, true) => "SOFTWARE · Ripristina il proxy locale a 32 e 64 bit.",
+                    (Link::Proxy, true) => "SOFTWARE · Configurazione iniziale con proxy locale a 32 e 64 bit.",
                 }
                 .into(),
-                link.risk().into(),
+                match (link, undo) {
+                    (Link::Ethernet, true) => "Con la scheda disabilitata il PC può perdere la connessione.",
+                    (Link::Proxy, true) => "Se il proxy locale è inattivo, Windows Update può restare senza connessione.",
+                    (_, false) => link.risk(),
+                }.into(),
                 "Solo copia di laboratorio, Windows spento e registro integro.".into(),
                 format!(
                     "Backup locale in System32/config/{}/{}.",
                     self.kind.dir(),
                     self.kind.backup()
                 ),
-                "Rilettura integrale. Per annullare usa U prima di avviare Windows.".into(),
+                if undo {
+                    "Verifico tutto il registro e il backup dopo la riapertura in sola lettura."
+                } else {
+                    "Rilettura integrale. Per annullare usa U prima di avviare Windows."
+                }.into(),
                 link.verify().into(),
-            ];
+            ]);
             return Ok(plan);
         }
         if self.kind != Kind::Hosts {
@@ -1033,6 +1083,32 @@ impl State {
     }
 }
 
+// Pending A/U alone is insufficient to offer recovery. Reopen using the
+// actual component, never the outer batch representative or overview parser.
+pub(super) fn pending_link_notice(root: &Path, identity: &str, link: Link) -> Vec<String> {
+    let measured = Target::open(root, identity, false, Kind::Link(link))
+        .and_then(|target| State::load(&target))
+        .and_then(|state| state.interrupted_link());
+    let Ok(mut lines) = measured else {
+        return vec![format!(
+            "{} · Impossibile verificare il registro e il backup. Ripristino bloccato. Conserva i file per l’analisi.",
+            link.label()
+        )];
+    };
+    lines.push(
+        if cfg!(feature = "rescue-windows-offline-lab") {
+            match link {
+                Link::Ethernet => "F3 → annulla riparazione scheda ethernet → stesso volume → U.",
+                Link::Proxy => "F3 → annulla riparazione proxy winhttp → stesso volume → U.",
+            }
+        } else {
+            "Edizione diagnostica. Per il recupero usa l’edizione di laboratorio."
+        }
+        .into(),
+    );
+    lines
+}
+
 // Read-only fallback for unqualified hardware. The flexible reader is never
 // consulted by State::load, an approval, recovery or a write.
 pub(super) fn overview(root: &Path, identity: &str, link: Link) -> Result<Vec<String>> {
@@ -1063,10 +1139,23 @@ pub(super) fn inspect_kind(root: &Path, identity: &str, kind: Kind) -> Result<Pl
 
 #[cfg(any(test, feature = "rescue-windows-offline-lab"))]
 pub(super) fn reopened(root: &Path, identity: &str, kind: Kind, undo: bool) -> Result<Plan> {
+    // The batch caller already checks a complete, pre-authorized terminal frame.
+    read_completion(root, identity, kind, undo, None)
+}
+
+#[cfg(any(test, feature = "rescue-windows-offline-lab"))]
+fn read_completion(
+    root: &Path,
+    identity: &str,
+    kind: Kind,
+    undo: bool,
+    terminal: Option<&str>,
+) -> Result<Plan> {
     let state = State::load(&Target::open(root, identity, false, kind)?)?;
     require(
         state.ready
             && !state.changes.is_empty()
+            && terminal.is_none_or(|expected| state.binding(undo) == expected)
             && state.journal.last() == Some(if undo { &b'R' } else { &b'V' }),
         STALE,
     )?;
@@ -1255,18 +1344,20 @@ impl<'a> Transaction<'a> {
         self.verify()
     }
 
-    fn finish(mut self, undo: bool) -> Result<Plan> {
+    fn finish(mut self, undo: bool) -> Result<Commit> {
         let prior = self.state.count;
         let destination = if undo { 0 } else { self.state.changes.len() };
         let result = self
             .edit_to(destination)
             .and_then(|()| self.record(if undo { b'R' } else { b'V' }));
         if let Err(error) = result {
-            // Only reverse bytes just written by this operation. An unreadable
-            // history, a moved target or an unknown value must stay untouched.
-            if self.state.count != prior
+            // Reverse only an interrupted apply. A failed undo must never
+            // reactivate the change. Leave U and the measured prefix in place
+            // for a fresh inspection, including when only R remains to record.
+            if !undo
+                && self.state.count != prior
                 && self.verify().is_ok()
-                && matches!(phase(&self.state.journal), Ok(b'A' | b'U'))
+                && matches!(phase(&self.state.journal), Ok(b'A'))
                 && self.edit_to(prior).is_ok()
             {
                 if prior == 0 {
@@ -1287,8 +1378,52 @@ impl<'a> Transaction<'a> {
             ];
             plan.apply = None;
         }
-        Ok(plan)
+        Ok(Commit {
+            plan,
+            kind: self.state.kind,
+            undo,
+            terminal: self.state.binding(undo),
+        })
     }
+}
+
+// Ordinary recovery has no batch frame. Carry a full digest across the
+// read-only remount, not just the short human-readable journal reference.
+#[cfg(any(test, feature = "rescue-windows-offline-lab"))]
+pub(super) struct Commit {
+    plan: Plan,
+    kind: Kind,
+    undo: bool,
+    terminal: String,
+}
+
+#[cfg(any(test, feature = "rescue-windows-offline-lab"))]
+impl Commit {
+    pub(super) fn confirm(self, root: &Path, identity: &str) -> Result<Plan> {
+        let verified = read_completion(root, identity, self.kind, self.undo, Some(&self.terminal))?;
+        require(
+            if self.undo {
+                verified.undo.is_none() && self.plan.undo.is_none()
+            } else {
+                verified.undo.is_some()
+                    && verified.undo == self.plan.undo
+                    && verified.apply.is_none()
+            },
+            "Risultato non confermato dopo riapertura. Controlla il backup con U.",
+        )?;
+        Ok(verified)
+    }
+}
+
+#[cfg(any(test, feature = "rescue-windows-offline-lab"))]
+pub(super) fn commit_kind(
+    root: &Path,
+    identity: &str,
+    token: &str,
+    undo: bool,
+    kind: Kind,
+) -> Result<Commit> {
+    Transaction::begin_kind(root, identity, token, undo, kind)?.finish(undo)
 }
 
 #[cfg(any(test, feature = "rescue-windows-offline-lab"))]
@@ -1299,12 +1434,14 @@ pub(super) fn change_kind(
     undo: bool,
     kind: Kind,
 ) -> Result<Plan> {
-    Transaction::begin_kind(root, identity, token, undo, kind)?.finish(undo)
+    Ok(commit_kind(root, identity, token, undo, kind)?.plan)
 }
 
 #[cfg(test)]
 pub(super) fn change(root: &Path, identity: &str, token: &str, undo: bool) -> Result<Plan> {
-    Transaction::begin(root, identity, token, undo)?.finish(undo)
+    Ok(Transaction::begin(root, identity, token, undo)?
+        .finish(undo)?
+        .plan)
 }
 
 #[cfg(test)]
