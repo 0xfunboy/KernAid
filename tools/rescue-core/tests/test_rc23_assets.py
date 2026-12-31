@@ -17,8 +17,11 @@ import usb
 ARGS = [value for flag in ("source", "cache", "launcher", "definitions", "binary", "out")
         for value in ("--" + flag, flag)]
 RC22 = ["--assets-from-rc22", "rc22.img"]
+RC23 = ["--assets-from-rc23", "rc23.img"]
 RC19 = ["--assets-from-rc19", "rc19.img"]
 PINS = {
+    (23, True): "51836d24b93070e0a7f3310588ba894663383eb97cefd8df1cd8760e0ea03740",
+    (23, False): "e9de34341a7c88ff4a355862af98f0adeb3042acebc4874016c1c5b33aeca855",
     (22, True): "bc3c1711ce83eba18b3c96f266a8d20d4c7db4f7e46effbd507b5fe2799a2473",
     (22, False): "2d36d169847c8b7f9a93ed8885a167add96cb1a34aaa5b070253ec582fa7bdf1",
     (19, True): "d984a909356d7fa9d18a101725d24e7df1f350666a35d1a88b6510b0f267aa61",
@@ -29,13 +32,19 @@ PINS = {
 class AssetChoice(unittest.TestCase):
     def test_release_scope_and_legacy_paths(self):
         self.assertEqual(rc8.arguments(23, ARGS + RC22).assets_from_rc22, Path("rc22.img"))
+        rebuild = rc8.arguments(23, ARGS + RC23)
+        self.assertEqual((rebuild.asset_source, rebuild.assets_from_rc23), (23, Path("rc23.img")))
         for release in range(8, 24):
             ordinary = rc8.arguments(release, ARGS)
             self.assertIsNone(ordinary.assets_from_rc19)
             self.assertIsNone(ordinary.assets_from_rc22)
+            self.assertIsNone(ordinary.assets_from_rc23)
+            self.assertIsNone(ordinary.asset_source)
             if release < 23:
                 with self.assertRaises(ValueError):
                     rc8.arguments(release, ARGS + RC22)
+                with self.assertRaises(ValueError):
+                    rc8.arguments(release, ARGS + RC23)
             if release < 20:
                 with self.assertRaises(ValueError):
                     rc8.arguments(release, ARGS + RC19)
@@ -43,9 +52,10 @@ class AssetChoice(unittest.TestCase):
                 self.assertEqual(rc8.arguments(release, ARGS + RC19).assets_from_rc19, Path("rc19.img"))
 
     def test_rejects_mixed_inputs_before_reading_any_source(self):
-        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
-            rc8.arguments(23, ARGS + RC19 + RC22)
-        for source in (RC19, RC22):
+        for pair in (RC19 + RC22, RC19 + RC23, RC22 + RC23):
+            with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                rc8.arguments(23, ARGS + pair)
+        for source in (RC19, RC22, RC23):
             for other in (["--win10-iso", "boot.iso", "--win10-index", "1"],
                           ["--win10-index", "1"], ["--win10-esd", "install.esd"]):
                 with self.subTest(source=source, other=other), self.assertRaises(ValueError):
@@ -56,6 +66,8 @@ class AssetChoice(unittest.TestCase):
             for private in (False, True):
                 with self.assertRaisesRegex(ValueError, "SHA256 or length"):
                     rc8.pinned_rc22_assets(Path("source.img"), private, {}, {})
+                with self.assertRaisesRegex(ValueError, "SHA256 or length"):
+                    rc8.pinned_rc23_assets(Path("source.img"), private, {}, {})
             unpack.assert_not_called()
 
 
@@ -91,7 +103,7 @@ class AssetTransfer(unittest.TestCase):
 
     def transfer(self, files, windows):
         source = Path("asset.img")
-        read = rc8.pinned_rc22_assets if self.version == 22 else rc8.pinned_rc19_assets
+        read = {19: rc8.pinned_rc19_assets, 22: rc8.pinned_rc22_assets, 23: rc8.pinned_rc23_assets}[self.version]
         with patch.dict(sys.modules, self.modules), patch.object(usb, "ISO_SIZE", 512), \
                 patch.object(usb, "read_file", return_value=bytes(self.image)) as raw, \
                 patch.object(media, "scan", return_value=self.report) as audit, \
@@ -114,12 +126,12 @@ class AssetTransfer(unittest.TestCase):
                                                          (usb.GPU_TOOLS, b"gpu"), (usb.WIFI_TOOLS, b"wifi")])
 
     def test_no_cross_edition_copy_or_partial_staging(self):
-        for private in (False, True):
+        for version, private in PINS:
             for fault in ("pin", "edition", "refs", "gpu", "wifi", "linux", "boot"):
-                with self.subTest(private=private, fault=fault):
-                    self.prepare(private=private, boot_count=(0 if private else 11) if fault == "refs" else None)
+                with self.subTest(version=version, private=private, fault=fault):
+                    self.prepare(version, private, boot_count=(0 if private else 11) if fault == "refs" else None)
                     if fault == "pin":
-                        self.report["sha256"] = PINS[22, not private]
+                        self.report["sha256"] = PINS[version, not private]
                     elif fault == "edition":
                         self.report["private"] = not private
                     elif fault == "boot":
@@ -130,6 +142,13 @@ class AssetTransfer(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         self.transfer(files, windows)
                     self.assertEqual((files, windows), ({}, {}))
+
+    def test_self_rebuild_rejects_a_prior_release_even_in_the_same_edition(self):
+        for private in (False, True):
+            self.prepare(23, private)
+            self.report["sha256"] = PINS[22, private]
+            with self.assertRaisesRegex(ValueError, "unexpected asset source"):
+                self.transfer({}, {})
 
     def test_does_not_replace_preexisting_assets(self):
         self.prepare()

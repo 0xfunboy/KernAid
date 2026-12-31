@@ -16,6 +16,15 @@ Windows 11 ha raggiunto la schermata di blocco in QEMU UEFI. Il fotogramma verif
 
 Durante la serie sono scomparsi dal banco il disco collegato a Hyper-V e il profilo PowerShell Direct di RC21. Il numero dei checkpoint è passato da nove a quattro. La serie è proseguita in QEMU sulla copia RC23 verificata. L’avvio non dimostra l’effettiva stampa di un documento, l’indicizzazione di un file, la connettività della scheda Hyper-V o la ricerca online di aggiornamenti. Per ripetere queste prove servono il banco Windows con il suo profilo originale oppure una nuova installazione separata e qualificata.
 
+### Materiale mantenuto per le prossime build
+
+Dopo la pulizia del laboratorio, `KernAid-LAB` conserva la configurazione Hyper-V, senza dischi collegati né checkpoint. Il percorso RC21 non esiste più. Prima di usare un controller Hyper-V occorre verificare di nuovo l’installazione, l’accesso e le identità del banco. I vecchi riferimenti a snapshot nei controller storici non identificano un banco pronto.
+
+- `D:\ailab\KernAid-RC23` contiene le due edizioni della chiavetta. Per ricostruire RC23 con `tools/rescue-core/rc23.py` usare `--assets-from-rc23` con l’immagine verificata della stessa edizione e una destinazione nuova. Il controllo completo dell’immagine precede il riutilizzo dei file di avvio, dei firmware Wi-Fi e degli strumenti GPU. Entrambe le ricostruzioni hanno riprodotto le impronte del verbale senza dipendere da RC19 o RC22.
+- `KernAid-Windows-P97` conserva i launcher firmati, i componenti dell’antivirus, i sorgenti di distribuzione e l’archivio pubblico per la build successiva. Le due edizioni dell’EXE si trovano sotto `Singolo`. La copia ZIP privata era già incorporata nell’eseguibile.
+- `KernAid-RC23-Lab\Work.vhdx` è il disco dell’ultima riparazione verificata in QEMU. Conservarlo scollegato, usare un disco differenziale per l’avvio e verificare la serie prima di ogni prova. `Observed` e `Prove` permettono di ricontrollare le ricevute. Le immagini temporanee usate durante gli avvii sono state eliminate.
+- Le cartelle con nomi storici `KernAid-USB-RC6-P91`, `KernAid-USB-RC8-P91` e `TestData\KernAid-0.2.0` contengono ancora dipendenze di compilazione e di test, tra cui l’ISO Linux di base, i pacchetti, gli strumenti di firma, QEMU e le immagini di test WinPE e WinRE. L’ISO di Windows 11 è condivisa con un altro laboratorio.
+
 ## RC22 R1 e P97
 
 Sulla copia Windows 11 di laboratorio, la chat Linux e GemRouter hanno preparato piani di riparazione per stampa, ricerca, Ethernet e proxy WinHTTP. Cinque arresti improvvisi di QEMU hanno verificato il recupero fra interventi, durante il rollback e dopo la scrittura di un servizio prima della verifica. Tre rollback completi hanno restituito i byte iniziali di SYSTEM, SOFTWARE e dei rispettivi log. Il primo ha recuperato un lavoro della RC21. Consulta la [procedura dopo un’interruzione](../tools/rescue-core/INIZIA-QUI-RC22.html#interruzione).

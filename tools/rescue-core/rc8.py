@@ -16,6 +16,10 @@ ASSET_PINS = {
         "private": "bc3c1711ce83eba18b3c96f266a8d20d4c7db4f7e46effbd507b5fe2799a2473",
         "public": "2d36d169847c8b7f9a93ed8885a167add96cb1a34aaa5b070253ec582fa7bdf1",
     },
+    23: {
+        "private": "51836d24b93070e0a7f3310588ba894663383eb97cefd8df1cd8760e0ea03740",
+        "public": "e9de34341a7c88ff4a355862af98f0adeb3042acebc4874016c1c5b33aeca855",
+    },
 }
 
 
@@ -61,6 +65,10 @@ def pinned_rc19_assets(path, private, files, windows):
 
 def pinned_rc22_assets(path, private, files, windows):
     return _pinned_assets(22, path, private, files, windows)
+
+
+def pinned_rc23_assets(path, private, files, windows):
+    return _pinned_assets(23, path, private, files, windows)
 
 
 def _pinned_assets(source_rc, path, private, files, windows):
@@ -113,15 +121,17 @@ def arguments(rc, argv=None):
     assets = parser.add_mutually_exclusive_group()
     assets.add_argument("--assets-from-rc19", type=Path)
     assets.add_argument("--assets-from-rc22", type=Path, help="RC23 only, matching pinned RC22 edition")
+    assets.add_argument("--assets-from-rc23", type=Path, help="rebuild RC23 from the matching audited RC23 edition")
     parser.add_argument("--win10-iso")
     parser.add_argument("--win10-esd")
     parser.add_argument("--win10-index",type=int)
     args = parser.parse_args(argv)
-    if args.assets_from_rc19 is not None or args.assets_from_rc22 is not None:
+    args.asset_source = next((v for v in ASSET_PINS if getattr(args, f"assets_from_rc{v}") is not None), None)
+    if args.asset_source is not None:
         require(args.win10_iso is None and args.win10_esd is None and args.win10_index is None,
                 "pinned assets cannot be combined with other Windows media")
-        if args.assets_from_rc22 is not None:
-            require(rc == 23, "pinned RC22 assets require RC23")
+        if args.asset_source in (22, 23):
+            require(rc == 23, f"pinned RC{args.asset_source} assets require RC23")
         else:
             require(rc in (20, 21, 22, 23), "pinned RC19 assets require RC20, RC21, RC22 or RC23")
     return args
@@ -131,7 +141,7 @@ def main(release="0.1.0-rc.8"):
     require(release in RELEASES, "unknown image version")
     rc = RELEASES[release]
     args = arguments(rc)
-    pinned = args.assets_from_rc19 is not None or args.assets_from_rc22 is not None
+    pinned = args.asset_source is not None
     import build, rc6, rc7_fat
     from rc7 import library
     private = args.private_profile is not None
@@ -155,7 +165,9 @@ def main(release="0.1.0-rc.8"):
     windows = signed_launcher(usb.ordinary(args.launcher), private,
                               p93=rc == 12, p94=rc == 13, p95=rc == 14, p96=rc == 15, p97=rc >= 16)
     extents = {}
-    if args.assets_from_rc22 is not None:
+    if args.assets_from_rc23 is not None:
+        refs = pinned_rc23_assets(args.assets_from_rc23, private, files, extents)
+    elif args.assets_from_rc22 is not None:
         refs = pinned_rc22_assets(args.assets_from_rc22, private, files, extents)
     elif args.assets_from_rc19 is not None:
         refs = pinned_rc19_assets(args.assets_from_rc19, private, files, extents)
