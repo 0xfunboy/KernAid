@@ -41,13 +41,14 @@ fn action(kind: Kind, undo: bool) -> Result<&'static str> {
 }
 
 fn order(steps: &[Kind], mask: u8, undo: bool) -> bool {
-    if !matches!(mask, 3 | 13 | 14 | 15) {
+    if steps.is_empty() || !matches!(mask, 3 | 13 | 14 | 15) {
         return false;
     }
     let ordered = [1u8, 2, 4, 8].into_iter().filter(|b| mask & b != 0);
     let observed = steps.iter().copied().map(bit);
     if undo {
-        observed.eq(ordered.rev())
+        // Recovery can only undo a contiguous, verified forward prefix.
+        observed.rev().eq(ordered.take(steps.len()))
     } else {
         observed.eq(ordered)
     }
@@ -99,6 +100,13 @@ pub(crate) fn prepare(
 }
 
 impl Proposal {
+    pub(crate) fn execution_mask(&self) -> u8 {
+        self.plan
+            .steps
+            .iter()
+            .fold(0, |mask, &kind| mask | bit(kind))
+    }
+
     pub(crate) fn lines(&self) -> &[String] {
         &self.plan.lines
     }
@@ -248,7 +256,7 @@ impl Proposal {
 mod tests {
     use super::*;
     #[test]
-    fn rejects_wider_reordered_and_partial_requests() {
+    fn requires_exact_apply_or_reverse_of_nonempty_prefix() {
         let all = [
             Kind::Spooler,
             Kind::Search,
@@ -262,11 +270,24 @@ mod tests {
                 .collect::<Vec<_>>();
             let permitted = matches!(mask, 3 | 13 | 14 | 15);
             assert_eq!(order(&selected, mask, false), permitted);
+            assert!(!order(&[], mask, true));
+            for n in 1..selected.len() {
+                let mut prefix = selected[..n].to_vec();
+                assert!(!order(&prefix, mask, false));
+                prefix.reverse();
+                assert_eq!(order(&prefix, mask, true), permitted);
+                assert!(!order(&selected[n..], mask, true));
+            }
             selected.reverse();
             assert_eq!(order(&selected, mask, true), permitted);
             if permitted {
                 assert!(!order(&selected, mask, false));
-                assert!(!order(&selected[1..], mask, true));
+                assert!(!order(&selected[..selected.len() - 1], mask, true));
+                if selected.len() > 2 {
+                    let mut gap = selected.clone();
+                    gap.remove(1);
+                    assert!(!order(&gap, mask, true));
+                }
                 selected.push(Kind::Hosts);
                 assert!(!order(&selected, mask, true));
             }

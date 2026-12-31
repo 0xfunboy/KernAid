@@ -1,4 +1,4 @@
-"""Fixed identities of two independent Windows installations testing RC20/21.
+"""Fixed identities of Windows installations and power-cut copies testing RC20/21/22.
 
 The second bench can compare RC20 O3 and RC21 O4. No directory, device
 name or effective USB pin comes from guest evidence.
@@ -8,6 +8,9 @@ import re
 
 RC20 = Path("D:/ailab/KernAid-RC20-Lab")
 RC21 = Path("D:/ailab/KernAid-RC21-Lab")
+RC22 = Path("D:/ailab/KernAid-RC22-Lab")
+RC22_IMAGE = "KernAid-USB-PRIVATE-RC22-P97-x64.img"
+RC22_BUILDS = {"R1": "bc3c1711ce83eba18b3c96f266a8d20d4c7db4f7e46effbd507b5fe2799a2473"}
 O3_SHA256 = "acbeeea70a686d955ddeacda0d4318f2b769f0fc853d786aaaffe86b5b8b01fe"
 O4_SHA256 = "9442452e4dedfc456605f374b414a13bacb5b66b7c67d26d8c765bd95bfddb8a"
 RC20_IMAGE = "KernAid-USB-PRIVATE-RC20-P97-x64.img"
@@ -21,7 +24,13 @@ def add_option(cli):
 
 def check_build(lab, build, pin):
     """Return the sole eligible basename before accessing any files."""
-    if lab == RC20 and build != "O4":
+    if lab == RC22:
+        if build == "O4":
+            return check_build(RC21, build, pin)
+        if (build in RC22_BUILDS and pin == RC22_BUILDS[build]
+                and re.fullmatch("[0-9a-f]{64}", pin) and pin not in ("0" * 64, O3_SHA256, O4_SHA256)):
+            return RC22_IMAGE
+    if lab == RC20 and re.fullmatch("O[1-9][0-9]?", build) and build != "O4":
         return RC20_IMAGE
     if lab == RC21:
         if build == "O3" and pin == O3_SHA256:
@@ -42,7 +51,7 @@ def check_receipt(lab, build, receipt):
 def identity(lab):
     if lab == RC20:
         return {}  # Preserve original RC20 receipts and their committed hashes.
-    if lab == RC21:
+    if lab in (RC21, RC22):
         return {"bench": lab.name}
     raise ValueError("unknown Windows installation")
 

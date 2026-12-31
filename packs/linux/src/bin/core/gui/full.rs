@@ -26,6 +26,7 @@ pub(super) enum Phase {
 pub(super) struct Session {
     pub phase: Phase,
     pub mask: u8,
+    execution_mask: u8,
     pub undo: bool,
     pub text: String,
     saved: Option<Box<desk::Desk>>,
@@ -40,14 +41,14 @@ impl Session {
         mark(&format!(
             "KERNAID_BATCH_{event} undo={} count={}",
             u8::from(self.undo),
-            self.mask.count_ones()
+            self.execution_mask.count_ones()
         ));
     }
     fn fail(&mut self, reason: &str) {
         self.log("FAILED");
         self.phase = Phase::Failed;
         self.proposal = None;
-        self.text.push_str(&format!("\n{reason}\nControlla i singoli componenti con L. Per un ripristino parziale parti dall’ultima modifica verificata."));
+        self.text.push_str(&format!("\n{reason}\nTorna all’elenco con L. Controlla prima eventuali operazioni interrotte, poi premi U per verificare i backup."));
     }
 }
 fn selection(app: &App, desk: &desk::Desk) -> Option<(usize, u8)> {
@@ -102,6 +103,7 @@ impl App {
             phase: Phase::Reading,
             undo,
             mask,
+            execution_mask: mask,
             proposal: None,
             saved: None,
             text: String::new(),
@@ -163,6 +165,7 @@ impl App {
         };
         let current = selection(self, &self.desk).is_some_and(|(index, mask)| {
             mask == s.mask
+                && s.execution_mask == plan.execution_mask()
                 && self
                     .snapshot
                     .as_ref()
@@ -241,6 +244,16 @@ impl App {
         };
         match result {
             ResultPage::Prepared(Ok(plan)) => {
+                let execution = plan.execution_mask();
+                if s.phase != Phase::Reading
+                    || execution == 0
+                    || execution & !s.mask != 0
+                    || !s.undo && execution != s.mask
+                {
+                    s.fail("Piano diverso dalla richiesta. Ripeti il controllo.");
+                    return;
+                }
+                s.execution_mask = execution;
                 s.text = plan.lines().join("\n");
                 s.proposal = Some(plan);
                 s.phase = if s.undo { Phase::Confirm } else { Phase::Ready };
@@ -253,7 +266,12 @@ impl App {
             ResultPage::Prepared(Err(err)) => s.fail(&err),
             ResultPage::Executed(out) => {
                 s.text.clear();
-                let mut seen = 0;
+                if s.phase != Phase::Writing {
+                    s.fail("Piano non attivo. Verifica lo stato del disco.");
+                    return;
+                }
+                let mut pending = s.execution_mask;
+                let count = out.verified.len();
                 for (bit, report) in out.verified {
                     let (name, task) = match (bit, s.undo) {
                         (1, false) => ("Stampa", Task::ServiceApply),
@@ -266,13 +284,16 @@ impl App {
                         (8, true) => ("WinHTTP", Task::LinkUndo(Link::Proxy)),
                         _ => break,
                     };
-                    if seen & bit != 0 || !self.handoff.change(task, &report, false) {
+                    let order = if s.undo { [8, 4, 2, 1] } else { [1, 2, 4, 8] };
+                    if order.into_iter().find(|b| pending & b != 0) != Some(bit)
+                        || !self.handoff.change(task, &report, false)
+                    {
                         break;
                     }
                     if let Some(list) = self.desk.worklist.as_mut() {
                         list.verified(task);
                     }
-                    seen |= bit;
+                    pending &= !bit;
                     s.text.push_str(&format!(
                         "{name}   ·   Verificato su disco   ·   KA-{}\n",
                         report.journal_ref.unwrap_or_default().to_ascii_uppercase()
@@ -280,11 +301,21 @@ impl App {
                 }
                 if let Some(err) = out.error {
                     s.fail(&err);
-                } else if seen != s.mask {
+                } else if pending != 0 || count != s.execution_mask.count_ones() as usize {
                     s.fail("Ricevute incomplete. Verifica lo stato del disco.");
                 } else {
                     s.phase = Phase::Complete;
-                    s.text.push_str(if s.undo {"\nRipristinata la configurazione precedente."} else {"\nRiavvia Windows e verifica le funzioni. Per annullare prima del riavvio, torna all’elenco con L e premi U."});
+                    if s.execution_mask != s.mask {
+                        s.text.push_str(&format!(
+                            "\nRipristino verificato · {count} di {}. Gli altri componenti sono rimasti invariati.",
+                            s.mask.count_ones()
+                        ));
+                    } else if s.undo {
+                        s.text
+                            .push_str("\nRipristinata la configurazione precedente.");
+                    } else {
+                        s.text.push_str("\nRiavvia Windows e verifica le funzioni. Per annullare prima del riavvio, torna all’elenco con L e premi U.");
+                    }
                     s.log("DONE");
                 }
             }
@@ -299,12 +330,50 @@ mod tests {
         Session {
             phase,
             mask: 15,
+            execution_mask: 15,
             undo: false,
             proposal: None,
             saved: None,
             text: String::new(),
         }
     }
+    #[test]
+    fn recovery_needs_exact_receipts_in_reverse_order_and_counts_only_active_steps() {
+        for (bits, complete) in [
+            (vec![2, 1], true),
+            (vec![], false),
+            (vec![2], false),
+            (vec![1, 2], false),
+            (vec![2, 1, 1], false),
+            (vec![2, 1, 4], false),
+        ] {
+            let mut a = App::new();
+            a.open(Page::Windows);
+            let mut state = session(Phase::Writing);
+            state.undo = true;
+            state.execution_mask = 3;
+            a.full = Some(state);
+            let verified = bits
+                .into_iter()
+                .map(|bit| {
+                    let report = crate::offline::Report {
+                        journal_ref: Some("0123456789ab".into()),
+                        summary: Some("Ripristinato".into()),
+                        ..Default::default()
+                    };
+                    (bit, report)
+                })
+                .collect();
+            a.finish_batch(ResultPage::Executed(batch::Outcome {
+                verified,
+                error: None,
+            }));
+            let end = a.full.as_ref().unwrap();
+            assert_eq!(end.phase == Phase::Complete, complete);
+            assert_eq!(end.text.contains("2 di 4"), complete);
+        }
+    }
+
     #[test]
     fn only_a_frozen_consultation_can_return_to_a_batch() {
         let mut a = App::new();

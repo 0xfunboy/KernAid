@@ -429,7 +429,7 @@ fn worklist(c: &mut Canvas, app: &mut App, r: Rect) {
             app,
             Rect(left + 213, yb, 211, 40),
             Action::Batch(crate::gui::full::Command::Prepare(true)),
-            "Ripristina tutto   U",
+            "Verifica ripristino   U",
             false,
         );
         return;
@@ -537,7 +537,7 @@ fn batch_panel(c: &mut Canvas, app: &mut App, r: Rect) {
             );
         } else {
             let label = if undo {
-                "Ripristina tutto   S"
+                "Ripristina i passaggi indicati   S"
             } else if direct {
                 "Confermo piano e accesso diretto   S"
             } else {

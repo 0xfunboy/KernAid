@@ -11,6 +11,31 @@ import rc20_bench as bench
 
 
 class BenchSelection(unittest.TestCase):
+    def test_cut_guest_only_accepts_exact_private_pairs(self):
+        lab = bench.RC22
+        pin = bench.RC22_BUILDS["R1"]
+        self.assertEqual(bench.check_build(lab, "O4", bench.O4_SHA256), bench.RC21_IMAGE)
+        self.assertEqual(bench.check_build(lab, "R1", pin), bench.RC22_IMAGE)
+        for directory, label, sha in [(lab, "O4", pin), (lab, "R1", bench.O4_SHA256),
+                                      (lab, "O3", bench.O3_SHA256), (lab, "R1key", pin),
+                                      (bench.RC21, "R1", pin), (bench.RC20, "R1", pin)]:
+            with self.subTest(directory=directory, label=label), self.assertRaises(ValueError):
+                bench.check_build(directory, label, sha)
+        for bad in (bench.O4_SHA256, bench.O3_SHA256, "0" * 64, "z" * 64):
+            with patch.object(bench, "RC22_BUILDS", {"R1": bad}), self.assertRaises(ValueError):
+                bench.check_build(lab, "R1", bad)
+        for other in (bench.RC20, bench.RC21):
+            with self.assertRaises(ValueError):
+                bench.check_identity(lab, bench.identity(other))
+
+    @unittest.skipUnless(os.name == "nt", "detached Windows readers")
+    def test_controller_rejects_pending_cut_without_a_recovery_driver(self):
+        import rc20_trial as trial
+        for step, cut in (("apply", 3), ("apply", 4), ("undo", 1), ("undo", 2)):
+            with self.subTest(step=step, cut=cut), patch.object(trial, "LAB", bench.RC22), \
+                    self.assertRaisesRegex(ValueError, "pending recovery for network"):
+                trial.run("R1", bench.RC22_BUILDS["R1"], "a" * 64, step, 1, cut=cut, pending_write=True)
+
     def test_explicit_opt_in(self):
         cli = argparse.ArgumentParser(allow_abbrev=False)
         bench.add_option(cli)

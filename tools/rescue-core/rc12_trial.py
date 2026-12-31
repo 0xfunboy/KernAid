@@ -126,7 +126,7 @@ def detached_digest(expected=None):
         return pin
 
 
-def event(m, marker, offset=0, budget=180):
+def event(m, marker, offset=0, budget=180, *, poll_interval=0.12):
     """Return exactly through the completed line, retaining later events.
 
     The automatic recheck can start in the same UART flush as the result.
@@ -152,7 +152,7 @@ def event(m, marker, offset=0, budget=180):
             stop = log.find(b"\n", start)
             if stop >= 0:
                 return log[:stop+1], offset + stop + 1
-        time.sleep(0.12)
+        time.sleep(poll_interval)
     raise TimeoutError("missing serial event " + marker)
 
 

@@ -290,6 +290,14 @@ impl Kind {
             (Self::Link(link), _) => link.status(disabled),
         }
     }
+    // A verified repair to another service on this hive is part of the
+    // approved state, even when the changed byte is outside the log pages.
+    fn prior_services(self) -> impl Iterator<Item = Kind> {
+        [Kind::Spooler, Kind::Search]
+            .into_iter()
+            .filter(move |peer| self.file() == peer.file() && self != *peer)
+    }
+
     pub(super) fn test(self) -> &'static str {
         if let Self::Link(link) = self {
             link.verify()
@@ -523,73 +531,33 @@ impl Target {
         Ok(seal)
     }
 
-    fn check_hive_logs(&self, original: &[u8]) -> Result<()> {
-        let clean =
-            |hive: &[u8]| super::service_hive::logs_clean(hive, &self.logs[0], &self.logs[1]);
-        if clean(original) {
-            return Ok(());
-        }
-        // A previous KernAid change can differ from a committed log page by
-        // exactly one authorized byte. Require the previous full backup,
-        // verified terminal journal, exact same binding and identical logs.
-        let peer = if self.kind == Kind::Spooler {
-            Kind::Search
-        } else {
-            Kind::Spooler
-        };
-        require(
-            journal_phase(&self.etc, peer)? == Some(b'V'),
-            "Log SYSTEM non consolidati o non verificabili. Nessuna modifica.",
-        )?;
-        let dir = directory(&self.etc, peer.dir())?;
-        let before = data(&dir, peer.backup(), peer.limit())?;
-        require(clean(&before), STALE)?;
-        let (offset, start) =
-            super::service_hive::inspect(&before, peer.service()?).ok_or(STALE)?;
-        require(
-            start == 4 && before.get(offset..offset + 4) == Some(&4u32.to_le_bytes()[..]),
-            STALE,
-        )?;
-        let mut after = before.clone();
-        after[offset] = 2;
-        require(
-            after == original
-                && data(&dir, SEAL, 1024)?
-                    == self.service_seal(peer, &before, &after, offset)?.as_bytes(),
-            STALE,
-        )
-    }
-
-    // Ethernet shares SYSTEM with both services. Validate every active
-    // service receipt even if the changed bytes are outside all log pages.
-    // Never use a peer backup as a replacement for the Ethernet backup.
-    fn network_origin(&self, original: &[u8]) -> Result<Vec<ServiceStep>> {
+    // Trace active service receipts back to the clean hive. Never substitute
+    // a predecessor's backup for the backup of the current operation.
+    fn registry_origin(&self, original: &[u8]) -> Result<Vec<ServiceStep>> {
         let mut steps = Vec::new();
-        if self.kind == Kind::Link(Link::Ethernet) {
-            for kind in [Kind::Spooler, Kind::Search] {
-                match journal_phase(&self.etc, kind)? {
-                    None | Some(b'R') => continue,
-                    Some(b'V') => (),
-                    _ => return Err(STALE.into()),
-                }
-                let dir = directory(&self.etc, kind.dir())?;
-                let history = data(&dir, LOG, MAX_PHASES)?;
-                require(phase(&history)? == b'V', STALE)?;
-                let before = data(&dir, kind.backup(), kind.limit())?;
-                let (offset, start) =
-                    super::service_hive::inspect(&before, kind.service()?).ok_or(STALE)?;
-                require(
-                    start == 4 && before.get(offset..offset + 4) == Some(&4u32.to_le_bytes()[..]),
-                    STALE,
-                )?;
-                steps.push(ServiceStep {
-                    kind,
-                    offset,
-                    before,
-                    history,
-                    seal: data(&dir, SEAL, 1024)?,
-                });
+        for kind in self.kind.prior_services() {
+            match journal_phase(&self.etc, kind)? {
+                None | Some(b'R') => continue,
+                Some(b'V') => (),
+                _ => return Err(STALE.into()),
             }
+            let dir = directory(&self.etc, kind.dir())?;
+            let history = data(&dir, LOG, MAX_PHASES)?;
+            require(phase(&history)? == b'V', STALE)?;
+            let before = data(&dir, kind.backup(), kind.limit())?;
+            let (offset, start) =
+                super::service_hive::inspect(&before, kind.service()?).ok_or(STALE)?;
+            require(
+                start == 4 && before.get(offset..offset + 4) == Some(&4u32.to_le_bytes()[..]),
+                STALE,
+            )?;
+            steps.push(ServiceStep {
+                kind,
+                offset,
+                before,
+                history,
+                seal: data(&dir, SEAL, 1024)?,
+            });
         }
         // At most two predecessors. Discover order from exact bytes, not
         // timestamps, filenames, user input, or the order of the requests.
@@ -610,12 +578,18 @@ impl Target {
             )?;
             origin = &step.before;
         }
-        require(
-            (steps.is_empty()
-                || super::service_hive::logs_clean(origin, &self.logs[0], &self.logs[1]))
-                && super::service_hive::network_logs_clean(origin, &self.logs[0], &self.logs[1]),
-            "Registro o log incompleti. Usa il ripristino di Windows.",
-        )?;
+        if matches!(self.kind, Kind::Spooler | Kind::Search) || !steps.is_empty() {
+            require(
+                super::service_hive::logs_clean(origin, &self.logs[0], &self.logs[1]),
+                "Log SYSTEM non consolidati o non verificabili. Nessuna modifica.",
+            )?;
+        }
+        if matches!(self.kind, Kind::Link(_)) {
+            require(
+                super::service_hive::network_logs_clean(origin, &self.logs[0], &self.logs[1]),
+                "Registro o log incompleti. Usa il ripristino di Windows.",
+            )?;
+        }
         Ok(steps)
     }
 
@@ -863,11 +837,7 @@ impl State {
             (now.clone(), Vec::new(), false)
         };
         let predecessors = match kind {
-            Kind::Link(_) => t.network_origin(&original)?,
-            Kind::Spooler | Kind::Search => {
-                t.check_hive_logs(&original)?;
-                Vec::new()
-            }
+            Kind::Link(_) | Kind::Spooler | Kind::Search => t.registry_origin(&original)?,
             Kind::Hosts => Vec::new(),
         };
         let Projection {
@@ -1206,26 +1176,24 @@ impl<'a> Transaction<'a> {
         // Compare with the exact bytes approved at begin_kind. Never
         // reinterpret a changed hive, journal, backup or manifest as a new plan.
         let kind = self.target.kind;
-        if kind == Kind::Link(Link::Ethernet) {
-            for service in [Kind::Spooler, Kind::Search] {
-                let prior = self
-                    .state
-                    .predecessors
-                    .iter()
-                    .find(|step| step.kind == service);
+        for service in kind.prior_services() {
+            let prior = self
+                .state
+                .predecessors
+                .iter()
+                .find(|step| step.kind == service);
+            require(
+                (journal_phase(&fresh.etc, service)? == Some(b'V')) == prior.is_some(),
+                STALE,
+            )?;
+            if let Some(step) = prior {
+                let store = directory(&fresh.etc, service.dir())?;
                 require(
-                    (journal_phase(&fresh.etc, service)? == Some(b'V')) == prior.is_some(),
+                    data(&store, LOG, MAX_PHASES)? == step.history
+                        && data(&store, SEAL, 1024)? == step.seal
+                        && data(&store, service.backup(), service.limit())? == step.before,
                     STALE,
                 )?;
-                if let Some(step) = prior {
-                    let store = directory(&fresh.etc, service.dir())?;
-                    require(
-                        data(&store, LOG, MAX_PHASES)? == step.history
-                            && data(&store, SEAL, 1024)? == step.seal
-                            && data(&store, service.backup(), service.limit())? == step.before,
-                        STALE,
-                    )?;
-                }
             }
         }
         require(
@@ -1273,6 +1241,10 @@ impl<'a> Transaction<'a> {
                 .map_err(|_| IO)?;
             self.state.count = next;
             durable(&self.target.file)?;
+            #[cfg(feature = "rescue-windows-offline-lab")]
+            if self.target.kind != Kind::Hosts {
+                super::mark("KERNAID_REGISTRY_WRITE_DURABLE");
+            }
             self.verify()?;
             #[cfg(test)]
             require(
@@ -1407,7 +1379,7 @@ mod tests {
         raw[..4].copy_from_slice(b"regf");
         disk::write(config.join("SYSTEM.LOG1"), &raw).map_err(|_| IO)?;
         let t = Target::open(temp.path(), ID, false, Kind::Spooler)?;
-        assert!(t.check_hive_logs(&raw).is_err());
+        assert!(t.registry_origin(&raw).is_err());
         let sealed = t.service_seal(Kind::Spooler, b"a", b"b", 32)?;
         raw[144] = 1;
         disk::write(config.join("SYSTEM.LOG1"), &raw).map_err(|_| IO)?;

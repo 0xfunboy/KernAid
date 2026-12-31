@@ -9,7 +9,7 @@ from usb_single import LAYOUT,signed_launcher
 from rc7 import library
 
 
-RELEASES = {f"0.1.0-rc.{version}": version for version in range(8, 22)}
+RELEASES = {f"0.1.0-rc.{version}": version for version in range(8, 23)}
 
 
 def verify_release(app, private, release):
@@ -103,8 +103,8 @@ def main(release="0.1.0-rc.8"):
     require((args.win10_iso is None)==(args.win10_index is None) and (not args.win10_iso or private),"need explicit private profile and WIM index")
     require(not args.win10_esd or (private and not args.win10_iso), "ESD is private and exclusive")
     if args.assets_from_rc19:
-        require(rc in (20, 21) and not args.win10_iso and not args.win10_esd,
-                "pinned RC19 assets require RC20 or RC21 and no other media")
+        require(rc in (20, 21, 22) and not args.win10_iso and not args.win10_esd,
+                "pinned RC19 assets require RC20, RC21 or RC22 and no other media")
     files = rc6.baseline(args.source)
     rc7_fat.add(files)
     if rc >= 10 and not args.assets_from_rc19:

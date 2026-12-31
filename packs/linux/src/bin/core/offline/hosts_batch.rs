@@ -14,6 +14,22 @@ const ORDER: &str =
     "La sequenza dei backup non coincide. Annulla prima l’ultima modifica verificata.";
 const INTERRUPTED: &str = "Registro operazioni incompleto. Verifica prima il singolo backup.";
 
+fn require_settled(root: &Path) -> Result<()> {
+    let Some(pending) = pending_service(root)? else {
+        return Ok(());
+    };
+    let name = match pending {
+        Kind::Spooler => "lo spooler di stampa",
+        Kind::Search => "Windows Search",
+        NIC => "Ethernet",
+        PROXY => "WinHTTP",
+        _ => return Err(INTERRUPTED.into()),
+    };
+    Err(format!(
+        "Operazione interrotta. Ripristina prima {name}, poi riapri il piano per gli altri componenti."
+    ))
+}
+
 fn bit(kind: Kind) -> u8 {
     match kind {
         Kind::Spooler => 1,
@@ -217,13 +233,15 @@ impl Image {
                 ORDER,
             )?;
         }
-        // Ethernet binds active service receipts newest first, just like
-        // Target::network_origin in the ordinary transaction.
+        // Bind earlier active service receipts newest first, as in the
+        // single-component transaction. Never include the current step.
         let dependencies = self
             .records
             .values()
             .rev()
-            .filter(|r| kind == NIC && matches!(r.kind, Kind::Spooler | Kind::Search) && r.active())
+            .filter(|r| {
+                r.kind != kind && matches!(r.kind, Kind::Spooler | Kind::Search) && r.active()
+            })
             .map(|r| (r.seal.as_slice(), r.history.as_slice()));
         let token = operation_token(
             &p.manifest,
@@ -352,25 +370,28 @@ impl BatchPlan {
         // Any failed revalidation consumes this local plan. A successful
         // preflight can be repeated after remounting read-write.
         let current = self.next.replace(usize::MAX);
+        let requested = selected(self.mask, self.undo)?;
         require(
             current == index
                 && (!after || self.issued.get())
-                && self.steps == selected(self.mask, self.undo)?
+                && !self.steps.is_empty()
+                && (self.steps == requested || self.undo && requested.ends_with(&self.steps))
                 && self.token == self.digest(),
             STALE,
         )?;
         let kind = *self.steps.get(index).ok_or(STALE)?;
         let boundary = index + usize::from(after);
         let expected = self.frames.get(boundary).ok_or(STALE)?;
-        require(pending_service(root)?.is_none(), INTERRUPTED)?;
+        require_settled(root)?;
         for (slot, (representative, bits)) in HIVES.into_iter().enumerate() {
             if self.mask & bits == 0 {
                 continue;
             }
-            // Both hives at the first and last boundary. The large SOFTWARE
-            // hive is otherwise reread in full only for the WinHTTP step.
+            // Partial recovery also pins the skipped SOFTWARE hive at
+            // every boundary. Full plans check it first, last and at WinHTTP.
             if representative == PROXY
                 && kind != PROXY
+                && self.steps.len() == requested.len()
                 && boundary != 0
                 && boundary != self.steps.len()
             {
@@ -386,8 +407,8 @@ impl BatchPlan {
 // The dry run is separate from checking the pinned executables so tests
 // can exercise projections on synthetic data without fake executable pins.
 fn project(root: &Path, identity: &str, mask: u8, undo: bool) -> Result<BatchPlan> {
-    let steps = selected(mask, undo)?;
-    require(pending_service(root)?.is_none(), INTERRUPTED)?;
+    let mut steps = selected(mask, undo)?;
+    require_settled(root)?;
     let mut frames = vec![[String::new(), String::new()]; steps.len() + 1];
     let mut expected = Vec::with_capacity(steps.len());
     // At most one hive is retained. The proxy uses SOFTWARE and is always
@@ -402,15 +423,43 @@ fn project(root: &Path, identity: &str, mask: u8, undo: bool) -> Result<BatchPla
         frames[0][slot] = stamp.clone();
         for (i, &kind) in steps.iter().enumerate() {
             if bit(kind) & bits != 0 {
-                expected.push((i, image.advance(kind, undo)?));
-                stamp = image.digest();
+                if undo && !image.records.get(&bit(kind)).is_some_and(Receipt::active) {
+                    // Image::read and validate accepted only R or no record.
+                    // Also require the actual fault, not a third state or
+                    // a change whose receipt has disappeared.
+                    image.project(kind, &image.bytes)?;
+                } else {
+                    expected.push((i, image.advance(kind, undo)?));
+                    stamp = image.digest();
+                }
             }
             frames[i + 1][slot] = stamp.clone();
         }
     }
     expected.sort_by_key(|(i, _)| *i);
-    require(expected.iter().map(|(i, _)| *i).eq(0..steps.len()), STALE)?;
-    let lines = describe(&steps, undo)?;
+    // Only a contiguous verified prefix of the forward plan is reversible.
+    // In reverse order the untouched/restored suffix is at the front. Drop
+    // its duplicate frames but keep both hives and the entire requested mask
+    // in the fresh local authorization.
+    let total = steps.len();
+    let skipped = total.checked_sub(expected.len()).ok_or(STALE)?;
+    require(
+        !expected.is_empty(),
+        "Nessuna modifica verificata da ripristinare.",
+    )?;
+    require(
+        (undo || skipped == 0) && expected.iter().map(|(i, _)| *i).eq(skipped..total),
+        ORDER,
+    )?;
+    steps.drain(..skipped);
+    frames.drain(..skipped);
+    let mut lines = describe(&steps, undo)?;
+    if skipped > 0 {
+        lines.insert(0, format!(
+            "Ripristino parziale · {} di {total}. Solo i passaggi elencati hanno modifiche ancora attive.",
+            steps.len()
+        ));
+    }
     let mut plan = BatchPlan {
         token: String::new(),
         steps,
@@ -509,8 +558,18 @@ mod tests {
     }
 
     fn restore(root: &Path, mask: u8) -> Result<()> {
-        let plan = batch(root, ID, mask, true)?;
-        let mut order = REGISTRY.into_iter().filter(|k| bit(*k) & mask != 0).rev();
+        restore_prefix(root, mask, mask)
+    }
+
+    fn restore_prefix(root: &Path, requested: u8, active: u8) -> Result<()> {
+        let plan = batch(root, ID, requested, true)?;
+        assert_eq!(plan.mask, requested);
+        assert_eq!(plan.steps.len(), active.count_ones() as usize);
+        assert_eq!(
+            plan.lines[0].starts_with("Ripristino parziale"),
+            requested != active
+        );
+        let mut order = REGISTRY.into_iter().filter(|k| bit(*k) & active != 0).rev();
         for (i, &kind) in plan.steps.iter().enumerate() {
             assert_eq!(order.next(), Some(kind));
             let token = step_token(root, ID, &plan, i)?;
@@ -607,7 +666,77 @@ mod tests {
     }
 
     #[test]
-    fn recovery_after_interruption_requires_new_exact_selection() -> Result<()> {
+    fn all_interrupted_forward_prefixes_undo_only_verified_steps() -> Result<()> {
+        for requested in [3, 13, 14, 15] {
+            let mut active = 0;
+            for kind in selected(requested, false)? {
+                active |= bit(kind);
+                if active == requested {
+                    break;
+                }
+                let (temp, config, system) = setup()?;
+                let root = temp.path();
+                let software = add_proxy_fixture(&config)?;
+                assert!(batch(root, ID, requested, true).is_err());
+                stage_plan(root, &config, active)?;
+                let partial = batch(root, ID, requested, true)?;
+                let narrow = batch(root, ID, active, true)?;
+                assert_ne!(partial.token, narrow.token);
+                restore_prefix(root, requested, active)?;
+                assert!(step_token(root, ID, &partial, 0).is_err());
+                assert!(batch(root, ID, requested, true).is_err());
+                assert_eq!(disk::read(config.join("SYSTEM")).map_err(|_| IO)?, system);
+                assert_eq!(
+                    disk::read(config.join("SOFTWARE")).map_err(|_| IO)?,
+                    software
+                );
+                for k in REGISTRY {
+                    let store = config.join(k.dir());
+                    if bit(k) & active == 0 {
+                        assert!(!store.exists());
+                    } else {
+                        assert_eq!(disk::read(store.join(LOG)).map_err(|_| IO)?, b"AVUR");
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_rejects_gaps_pending_third_states_and_drift_on_skipped_hive() -> Result<()> {
+        let (temp, config, _) = setup()?;
+        let root = temp.path();
+        add_proxy_fixture(&config)?;
+        stage_plan(root, &config, 5)?;
+        assert!(batch(root, ID, 15, true).is_err());
+        let pending = config.join(NIC.dir()).join(LOG);
+        for phase in ["A", "AVU"] {
+            disk::write(&pending, phase).map_err(|_| IO)?;
+            assert!(
+                batch(root, ID, 13, true)
+                    .err()
+                    .is_some_and(|s| s.contains("Ethernet"))
+            );
+        }
+        disk::write(&pending, "AV").map_err(|_| IO)?;
+        let recovery = batch(root, ID, 13, true)?;
+        let token = step_token(root, ID, &recovery, 0)?;
+        change_kind(root, ID, &token, true, NIC)?;
+        check_step(root, ID, &recovery, 0)?;
+        let file = config.join("SOFTWARE");
+        let image = Image::read(root, ID, PROXY)?;
+        let projected = image.project(PROXY, &image.bytes)?;
+        disk::write(&file, projected.after).map_err(|_| IO)?;
+        assert!(step_token(root, ID, &recovery, 1).is_err());
+        assert!(batch(root, ID, 13, true).is_err());
+        disk::write(&file, image.bytes).map_err(|_| IO)?;
+        assert!(step_token(root, ID, &recovery, 1).is_err());
+        restore_prefix(root, 13, 1)
+    }
+
+    #[test]
+    fn second_interruption_during_undo_requires_fresh_plan_for_remaining_prefix() -> Result<()> {
         let (temp, config, _) = setup()?;
         let root = temp.path();
         add_proxy_fixture(&config)?;
@@ -616,8 +745,7 @@ mod tests {
         let token = step_token(root, ID, &old, 0)?;
         change_kind(root, ID, &token, true, PROXY)?;
         drop(old);
-        assert!(batch(root, ID, 15, true).is_err());
-        restore(root, 7)?;
+        restore_prefix(root, 15, 7)?;
         stage_plan(root, &config, 15)?;
         restore(root, 15)
     }

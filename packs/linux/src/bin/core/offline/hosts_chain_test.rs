@@ -372,6 +372,106 @@ fn ethernet_cannot_be_buried_under_another_system_change_without_log_coverage() 
 }
 
 #[test]
+fn second_service_binds_predecessor_even_without_log_coverage() -> Result<()> {
+    for [first, second] in [[Kind::Spooler, Kind::Search], [Kind::Search, Kind::Spooler]] {
+        let (temp, config, _) = setup()?;
+        let root = temp.path();
+        disk::remove_file(config.join("SYSTEM.LOG1")).map_err(|_| IO)?;
+        stage(root, &config, first)?;
+        let one = disk::read(config.join("SYSTEM")).map_err(|_| IO)?;
+        let peer = config.join(first.dir());
+        let before = State::load(&Target::open(root, ID, false, second)?)?.plan()?;
+        disk::write(peer.join(LOG), b"AVURAV").map_err(|_| IO)?;
+        let changed = State::load(&Target::open(root, ID, false, second)?)?.plan()?;
+        assert_ne!(before.apply, changed.apply);
+        disk::write(peer.join(LOG), b"AV").map_err(|_| IO)?;
+        stage(root, &config, second)?;
+        let both = disk::read(config.join("SYSTEM")).map_err(|_| IO)?;
+        let undo = inspect_kind(root, ID, second)?.undo.ok_or(STALE)?;
+        for item in [peer.join(first.backup()), peer.join(SEAL)] {
+            let valid = disk::read(&item).map_err(|_| IO)?;
+            let mut changed = valid.clone();
+            *changed.last_mut().ok_or(STALE)? ^= 1;
+            disk::write(&item, changed).map_err(|_| IO)?;
+            assert!(inspect_kind(root, ID, second).is_err());
+            disk::write(&item, valid).map_err(|_| IO)?;
+        }
+        disk::write(peer.join(LOG), b"AVURAV").map_err(|_| IO)?;
+        assert!(change_kind(root, ID, &undo, true, second).is_err());
+        disk::write(peer.join(LOG), b"AV").map_err(|_| IO)?;
+        let tx = Transaction::begin_kind(root, ID, &undo, true, second)?;
+        disk::write(peer.join(LOG), b"AVURAV").map_err(|_| IO)?;
+        assert!(tx.finish(true).is_err());
+        assert_eq!(disk::read(config.join("SYSTEM")).map_err(|_| IO)?, both);
+        assert_eq!(pending_service(root)?, Some(second));
+        disk::write(peer.join(LOG), b"AV").map_err(|_| IO)?;
+        let recover = inspect_kind(root, ID, second)?.undo.ok_or(STALE)?;
+        assert_ne!(undo, recover);
+        change_kind(root, ID, &recover, true, second)?;
+        assert_eq!(disk::read(config.join("SYSTEM")).map_err(|_| IO)?, one);
+    }
+    Ok(())
+}
+
+#[test]
+fn pending_registry_edits_only_recover_exact_prefixes() -> Result<()> {
+    for kind in REGISTRY {
+        let (temp, config, _) = setup()?;
+        let root = temp.path();
+        add_proxy_fixture(&config)?;
+        for prior in kind.prior_services() {
+            stage(root, &config, prior)?;
+        }
+        let state = State::load(&Target::open(root, ID, false, kind)?)?;
+        stage(root, &config, kind)?;
+        let store = config.join(kind.dir());
+        let live = config.join(kind.file());
+        let log = store.join(LOG);
+        // Simulate each durable prefix during apply, recovery of an interrupted
+        // apply, and undo of a previously verified change.
+        for history in [b"A".as_slice(), b"AU", b"AVU"] {
+            for count in 0..=state.changes.len() {
+                let prefix = state.at(count);
+                disk::write(&log, history).map_err(|_| IO)?;
+                disk::write(&live, &prefix).map_err(|_| IO)?;
+                assert_eq!(pending_service(root)?, Some(kind));
+                for other in REGISTRY.into_iter().filter(|k| *k != kind) {
+                    assert!(Target::open(root, ID, true, other).is_err());
+                }
+                let plan = inspect_kind(root, ID, kind)?;
+                assert!(plan.apply.is_none());
+                let undo = plan.undo.ok_or(STALE)?;
+                assert!(change_kind(root, ID, &undo, false, kind).is_err());
+                let mut torn = prefix.clone();
+                torn[state.changes[0].offset] ^= 0x80;
+                disk::write(&live, &torn).map_err(|_| IO)?;
+                assert!(inspect_kind(root, ID, kind).is_err());
+                assert!(change_kind(root, ID, &undo, true, kind).is_err());
+                assert_eq!(disk::read(&live).map_err(|_| IO)?, torn);
+                assert_eq!(disk::read(&log).map_err(|_| IO)?, history);
+                disk::write(&live, &prefix).map_err(|_| IO)?;
+                change_kind(root, ID, &undo, true, kind)?;
+                let end = if history == b"AVU" {
+                    b"AVUR".as_slice()
+                } else {
+                    b"AUR"
+                };
+                assert_eq!(disk::read(&log).map_err(|_| IO)?, end);
+                assert_eq!(pending_service(root)?, None);
+                assert!(reopened(root, ID, kind, true)?.journal_ref.is_some());
+                assert!(change_kind(root, ID, &undo, true, kind).is_err());
+                assert_eq!(disk::read(&live).map_err(|_| IO)?, state.original);
+                assert_eq!(
+                    disk::read(store.join(kind.backup())).map_err(|_| IO)?,
+                    state.original
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_changed_predecessor_cannot_be_substituted_before_or_during_undo() -> Result<()> {
     let (temp, config, _) = setup()?;
     let root = temp.path();

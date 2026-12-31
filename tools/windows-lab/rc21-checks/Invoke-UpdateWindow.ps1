@@ -6,11 +6,13 @@ param(
     [Parameter(Mandatory)][System.Management.Automation.Runspaces.PSSession]$Guest,
     [Parameter(Mandatory)][System.IO.FileStream]$HostLock,
     [Parameter(Mandatory)][guid]$RunId,
-    [ValidateSet('Initial','AfterRestart')][string]$Pass='Initial'
+    [ValidateSet('Initial','AfterRestart')][string]$Pass='Initial',
+    [ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$RC22EvidenceSHA256
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
-$root='D:\ailab\KernAid-RC21-Lab'
+$rc22=$PSBoundParameters.ContainsKey('RC22EvidenceSHA256')
+$root=if($rc22){'D:\ailab\KernAid-RC22-Lab'}else{'D:\ailab\KernAid-RC21-Lab'}
 $disk="$root\Work.vhdx"
 $vmId=[guid]'5ec11988-c299-459c-a80c-d6a5723bfdc2'
 $switchId=[guid]'c08cb7b8-9b3c-408e-8e30-5e16a3aeb444'
@@ -37,7 +39,7 @@ function Assert-BenchOffline {
        $disks.Count -ne 1 -or $disks[0].Path -ine $disk -or $vhd.ParentPath -or !$vhd.Attached -or
        $vhd.DiskIdentifier -ne '68BFADF9-F6B6-4ED1-88AA-1CDAB2835E42' -or
        (Get-VMDvdDrive -VM $vm|Where-Object Path) -or (Get-BenchNic).SwitchName){
-        throw 'Expected repaired, isolated RC21 lab'
+        throw 'Expected repaired, isolated Windows lab'
     }
     foreach($folder in $root,"$root\Prove"){
         if((Get-Item -LiteralPath $folder).Attributes -band [IO.FileAttributes]::ReparsePoint -or
@@ -58,10 +60,27 @@ Assert-BenchOffline
 $switch=Get-VMSwitch -Id $switchId
 if($switch.Name -cne 'Default Switch' -or $switch.SwitchType -ne 'Internal'){throw 'Missing internal default switch'}
 $cross=Join-Path $PSScriptRoot 'Confirm-RepairTrial.ps1'
-if((Get-FileHash -LiteralPath $cross).Hash -cne '61F69B77F8405EBB420AB814E9DD64BC4099460C7562F0B6F10D514DF7A3293F'){
+if((Get-FileHash -LiteralPath $cross).Hash -cne '54B511F03455751947BF52A1FA3EE134D5BBDE81ADD750D395C6696EB3AB4ED1'){
     throw 'Unexpected functional validator'
 }
-$repair=& $cross -RunId $RunId -Pass $Pass
+if($rc22){
+    # The controller verified the chain and the detached VHDX before boot.
+    # Require the exact same receipt before a bounded post-repair WUA check.
+    $sealed=Get-Item -LiteralPath "$root\Prove\series.json"
+    if($sealed.LinkType -or $sealed.Length -gt 256KB -or
+       (Get-FileHash -LiteralPath $sealed.FullName).Hash -ine $RC22EvidenceSHA256){
+        throw 'Power-cut evidence changed'
+    }
+    $series=Get-Content -Raw -LiteralPath $sealed.FullName | ConvertFrom-Json
+    $final=$series.passes[-1]
+    if($series.pending -or $series.power_cuts -lt 3 -or $series.complete_rollbacks -lt 2 -or
+        $final.after -cne $series.final_sha256 -or $final.power_cut -or !$final.gemrouter -or
+        !$final.offline_execution -or !$final.full_auto -or
+        ($final.rechecked -join ',') -cne 'service-apply,search-apply,ethernet-apply,proxy-apply'){
+        throw 'Incomplete power-cut recovery'
+    }
+}
+$repair=& $cross -RunId $RunId -Pass $Pass -RC22Lab:$rc22
 $pre=@(Invoke-Command -Session $Guest -FilePath $scriptFile -ArgumentList 'Offline',$RunId)
 Save-Observation $pre Offline
 $binding=$pre[0].BindingSHA256

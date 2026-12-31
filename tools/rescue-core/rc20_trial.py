@@ -3,6 +3,10 @@ r"""One full incident in one RC20 guest. Only the detached, disposable lab Work.
 python -B rc20_trial.py --build O1 --sha256 USB_SHA --disk-sha256 BEFORE_SHA --step apply --attempt 1
 Add --rc21-lab only for the fresh Windows installation with --build O3 or O4.
 
+Use --rc22-lab for the independent RC22 copy only. --interrupt-after N stops
+that guest after N verified operations. --prefix N limits undo to N leading
+repairs and must agree with the recovery plan built from disk.
+
 Use undo, then apply --attempt 2 with independently checked full disk pins and
 a readback between passes. One local choice starts all four operations.
 Wi-Fi is for consultation only. Restoration uses UEFI with no virtual NIC.
@@ -45,9 +49,16 @@ def select_rc21():
     DISK = LAB / "Work.vhdx"
 
 
+def select_rc22():
+    """Only the disposable power-cut bench is eligible for interruption."""
+    global LAB, DISK
+    LAB = storage.LAB = bench.RC22
+    DISK = LAB / "Work.vhdx"
+
+
 def geometry():
     """Cross-check the pinned copy with the native VHDX reader. No attachment."""
-    require(LAB in (bench.RC20, bench.RC21) and DISK == LAB / "Work.vhdx", "wrong lab disk")
+    require(LAB in (bench.RC20, bench.RC21, bench.RC22) and DISK == LAB / "Work.vhdx", "wrong lab disk")
     check_regular(DISK)
     script = r"""
 $ErrorActionPreference='Stop'
@@ -60,8 +71,7 @@ if ($d.Path -ine $path -or $d.VhdFormat -ne 'VHDX' -or $d.VhdType -ne 'Dynamic' 
     !(Test-VHD -Path $path)) { exit 1 }
 [Console]::WriteLine(('{0},{1}' -f $d.BlockSize,[int]$d.LogicalSectorSize))
 """
-    if LAB == bench.RC21:
-        script = script.replace("KernAid-RC20-Lab", "KernAid-RC21-Lab")
+    script = script.replace("KernAid-RC20-Lab", LAB.name)
     shell = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
     result = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", script],
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -161,7 +171,7 @@ def review(m, radio, samples):
     m.key("p")
 
 
-def preflight(m, undo, radio, samples):
+def preflight(m, undo, radio, samples, prefix=4):
     if undo:
         event(m, "KERNAID_GUI_READY mode=uefi")
         event(m, "KERNAID_NET state=no-device", budget=40)
@@ -187,6 +197,7 @@ def preflight(m, undo, radio, samples):
     suffix = f" undo={int(undo)} count=4"
     m.key("u" if undo else "a")
     _, end = milestone(m, "PREFLIGHT" + suffix, end, 20)
+    suffix = f" undo={int(undo)} count={prefix}"
     plan, end = milestone(m, "READY" + suffix, end, 350)
     require(READ in plan, "missing read-only preflight")
     pending(m)
@@ -235,14 +246,19 @@ def observe(m, actions, cursor, suffix, radio, samples):
     return written
 
 
-def scenario(m, step, radio, samples):
+def scenario(m, step, radio, samples, *, prefix, cut, pending_write, shutdown):
     m.rc12_watch = True
     undo = step == "undo"
     require(undo == (radio is None), "unexpected virtual NIC")
-    actions = [kind + "-" + step for kind in (ORDER[::-1] if undo else ORDER)]
-    suffix, start = preflight(m, undo, radio, samples)
+    actions = [kind + "-" + step for kind in (ORDER[:prefix][::-1] if undo else ORDER)]
+    suffix, start = preflight(m, undo, radio, samples, prefix)
     guard = Approval(m)
     m.key("s")
+    if cut:
+        from rc22_power import interrupt
+        return dict(local_chat=REQUEST, full_auto=True, **interrupt(
+            m, actions[:cut], start, suffix, radio, samples, guard, shutdown,
+            pending=pending_write, isolated=isolated, milestone=milestone, transcript=transcript))
     written = observe(m, actions, start, suffix, radio, samples)
     wireless = isolated(m, radio)
     log = transcript(m)
@@ -261,11 +277,31 @@ def scenario(m, step, radio, samples):
                 observations=[i.decode() for i in re.findall(rb"KERNAID_TOOL_DONE id=([a-z0-9_-]+)", log)])
 
 
-def run(build, usb_pin, disk_pin, step, attempt):
-    require(re.fullmatch(r"O[1-9][0-9]?", build) and 1 <= attempt <= 99 and step in STEPS,
+def run(build, usb_pin, disk_pin, step, attempt, *, prefix=4, cut=0, pending_write=False, recover_from=None):
+    require((LAB == bench.RC22 or (not cut and not pending_write and prefix == 4))
+            and (prefix == 4 or step == "undo") and 1 <= prefix <= 4
+            and 0 <= cut <= prefix and (cut < prefix or pending_write)
+            and (not pending_write or (cut > 0 and build != "O4")), "invalid interruption")
+    if pending_write:
+        # Only the two services have a qualified single-step recovery driver.
+        # Network cuts remain available after the verified read-only remount.
+        index = prefix - cut if step == "undo" else cut - 1
+        require(index in (0, 1), "no qualified pending recovery for network steps")
+    pattern = r"[OR][1-9][0-9]?" if LAB == bench.RC22 else r"O[1-9][0-9]?"
+    require(re.fullmatch(pattern, build) and 1 <= attempt <= 99 and step in STEPS,
             "invalid trial pass")
     require(all(re.fullmatch("[a-f0-9]{64}", s) for s in (usb_pin, disk_pin)), "bad pins")
     image_name = bench.check_build(LAB, build, usb_pin)
+    runner = scenario
+    if recover_from:
+        require(LAB == bench.RC22 and build in bench.RC22_BUILDS and step == "undo"
+                and prefix in (1, 2) and cut == 0 and not pending_write, "bad single recovery")
+        from rc22_evidence import verify as verify_history
+        from rc22_single import scenario as recover_one
+        history = verify_history("fault22", recover_from, final_sha256=disk_pin)
+        require(history["pending"] == ("Spooler" if prefix == 1 else "WSearch"),
+                "the selected service has no interrupted operation")
+        runner = recover_one
     require(DISK == LAB / "Work.vhdx"
             and LAB == DISK.parent == storage.LAB and storage.ALLOWED == ("Work.vhdx",)
             and PRIVATE == bench.RC20_IMAGE, "wrong trial")
@@ -277,7 +313,7 @@ def run(build, usb_pin, disk_pin, step, attempt):
     temporary.mkdir(exist_ok=True)
     check_regular(temporary, folder=True)
     os.environ["TEMP"] = os.environ["TMP"] = str(temporary)
-    master = LAB / build / image_name
+    master = (bench.RC21 if LAB == bench.RC22 and build == "O4" else LAB) / build / image_name
     check_regular(master)
     require(all(digest(x) == PINS[x] for x in (QEMU, IMG, CODE, VARS)), "bad lab tools")
     require(master.stat().st_size == 1 << 30 and digest(master) == usb_pin, "USB changed")
@@ -320,7 +356,8 @@ def run(build, usb_pin, disk_pin, step, attempt):
             monitor = m
             try:
                 verify(m, DISK)
-                proof = scenario(m, step, radio, samples)
+                proof = runner(m, step, radio, samples, prefix=prefix, cut=cut,
+                               pending_write=pending_write, shutdown=shutdown)
             except Exception:
                 if m.process.poll() is None:
                     m.deadline = time.monotonic() + 10
@@ -333,19 +370,28 @@ def run(build, usb_pin, disk_pin, step, attempt):
                         screenshot(m, "failure")
                 raise
             finally:
-                orderly_quit(m, shutdown)
+                if not shutdown.get("power_cut"):
+                    orderly_quit(m, shutdown)
     finally:
         if monitor is not None:
             shutdown["exit_code"] = monitor.process.poll()
         with (work / "io.json").open("x", encoding="ascii") as f:
             json.dump(dict(geometry=layout, samples=samples, shutdown=shutdown), f, indent=2)
-    require(shutdown["orderly"] and shutdown["exit_code"] == 0, "unclean QEMU exit")
+    if cut:
+        require(shutdown.get("power_cut") and shutdown["exit_code"] not in (0, None)
+                and not shutdown["orderly"] and not shutdown["quit_acknowledged"], "cut failed")
+    else:
+        require(shutdown["orderly"] and shutdown["exit_code"] == 0, "unclean QEMU exit")
     require(digest(master) == usb_pin and digest(overlay) == overlay_pin, "USB or its overlay changed")
     require(digest(work / "serial.log") == proof["serial_sha256"], "late serial activity")
     compact_captures(work)
     result = dict(build=build, attempt=attempt, usb_sha256=usb_pin, before=disk_pin,
                   after=detached_digest(), step=step, exercise=proof, io_samples=samples,
                   shutdown=shutdown, geometry=layout, **bench.identity(LAB))
+    if LAB == bench.RC22:
+        result.update(prefix=prefix, cut=cut, pending_write=pending_write)
+        if recover_from:
+            result["single_recovery"] = True
     require(result["before"] != result["after"] and geometry() == layout,
             "guest writes not persisted or unexpected VHDX geometry")
     with (work / "result.json").open("x", encoding="ascii") as f:
@@ -361,10 +407,21 @@ def main():
     cli.add_argument("--disk-sha256", required=True)
     cli.add_argument("--step", choices=STEPS, required=True)
     cli.add_argument("--attempt", type=int, default=1)
+    cli.add_argument("--rc22-lab", action="store_true")
+    cli.add_argument("--prefix", type=int, default=4)
+    cli.add_argument("--interrupt-after", type=int, default=0)
+    cli.add_argument("--pending-write", action="store_true",
+                     help="interrupt a service after sync and before verification")
+    cli.add_argument("--recover-from", action="append", metavar="TRIAL:NAME:COUNT[AU]",
+                     help="verify the complete fault22 history before a single-service recovery")
     cfg = cli.parse_args()
+    require(not (cfg.rc21_lab and cfg.rc22_lab), "conflicting labs")
+    if cfg.rc22_lab:
+        select_rc22()
     if cfg.rc21_lab:
         select_rc21()
-    run(cfg.build, cfg.sha256.lower(), cfg.disk_sha256.lower(), cfg.step, cfg.attempt)
+    run(cfg.build, cfg.sha256.lower(), cfg.disk_sha256.lower(), cfg.step, cfg.attempt,
+        prefix=cfg.prefix, cut=cfg.interrupt_after, pending_write=cfg.pending_write, recover_from=cfg.recover_from)
 
 
 if __name__ == "__main__":

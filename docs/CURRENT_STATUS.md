@@ -1,14 +1,22 @@
 # Stato di KernAid
 
-**30 dicembre 2026 · Rescue RC21 O4 e Windows P97 · x64 · collaudo privato**
+**31 dicembre 2026 · Rescue RC22 R1 e Windows P97 · x64 · collaudo privato**
 
-Il [verbale RC21](RESCUE_AI_RC21.md) indica le impronte delle due immagini, il perimetro del collaudo, i risultati e i limiti. L’app Windows è alla versione `0.3.0.97`. Le firme e le marche temporali BISP&D S.R.L. riguardano gli eseguibili Windows.
+Il [verbale RC22](RESCUE_AI_RC22.md) indica le impronte delle due immagini, il perimetro del collaudo, i risultati e i limiti. L’app Windows è alla versione `0.3.0.97`. Le firme e le marche temporali BISP&D S.R.L. riguardano gli eseguibili Windows.
+
+## RC22 R1 e P97
+
+Sulla copia Windows 11 di laboratorio, la chat Linux e GemRouter hanno preparato piani di riparazione per stampa, ricerca, Ethernet e proxy WinHTTP. Cinque arresti improvvisi di QEMU hanno verificato il recupero fra interventi, durante il rollback e dopo la scrittura di un servizio prima della verifica. Tre rollback completi hanno restituito i byte iniziali di SYSTEM, SOFTWARE e dei rispettivi log. Il primo ha recuperato un lavoro della RC21. Consulta la [procedura dopo un’interruzione](../tools/rescue-core/INIZIA-QUI-RC22.html#interruzione).
+
+Dopo l’ultima riparazione e due avvii di Windows, il banco ha convalidato la stampa PDF, la ricerca di un documento nell’indice, Ethernet e WinHTTP. Dopo il riavvio richiesto dalla manutenzione in sospeso, Windows Update ha trovato cinque aggiornamenti in 7,385 secondi senza avvisi. Il banco ha verificato la disconnessione.
+
+La nuova prova copre l’interruzione a scrittura completata per Spooler e Windows Search. Per la rete è stata verificata l’interruzione dopo la rilettura di Ethernet. Restano aperti i guasti nel mezzo della scrittura dei settori di rete, le prove di alimentazione e periferiche su hardware fisico e la qualificazione per la distribuzione.
 
 ## RC21 O4 e P97
 
 Su Windows 11 Enterprise Evaluation build 26300, la RC20 ha fermato la diagnosi per un falso positivo nel log del registro SOFTWARE prima di qualunque scrittura. La RC21 ha riparato in un piano Spooler, Windows Search, scheda Ethernet e WinHTTP dalla chat Linux con GemRouter. Un ripristino inverso a rete assente ha restituito entrambi i registri e i log originali. Dopo la seconda riparazione sono riusciti due avvii, la stampa su PDF e la ricerca di un documento nell’indice. La ricerca online di Windows Update ha restituito cinque aggiornamenti in 8,186 secondi, senza avvisi. Il primo ciclo di verifica era rimasto incompleto per operazioni pendenti, risolte dopo il riavvio.
 
-Le prove si riferiscono alla [procedura di banco](../tools/windows-lab/rc21-checks/README.md), con radio virtuali e consulto reale. Rimangono da provare Wi-Fi su schede fisiche, driver OEM, GPU, stampa su carta e recupero dopo interruzione. L’immagine privata contiene il profilo di test e va custodita in laboratorio.
+Le prove si riferiscono alla [procedura di banco](../tools/windows-lab/rc21-checks/README.md), con radio virtuali e consulto reale. Alla RC21 restavano da provare Wi-Fi su schede fisiche, driver OEM, GPU, stampa su carta e recupero dopo interruzione. L’immagine privata contiene il profilo di test e va custodita in laboratorio.
 
 ## RC20 O3 e P97
 

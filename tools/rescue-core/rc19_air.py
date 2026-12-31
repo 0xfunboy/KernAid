@@ -118,10 +118,11 @@ class Station:
 def station(master, usb_pin, work, args, *, sae=False, lab=LAB):
     """Append direct-boot arguments for exactly one private lab trial."""
     tmp = lab / "tmp"
-    if lab in (bench.RC20, bench.RC21):
+    if lab in (bench.RC20, bench.RC21, bench.RC22):
         expected = bench.check_build(lab, master.parent.name, usb_pin)
-        require(work.parent == lab / "Prove" and master.parent.parent == lab
-                and re.fullmatch(r"O[1-9][0-9]?", master.parent.name)
+        media_lab = bench.RC21 if lab == bench.RC22 and master.parent.name == "O4" else lab
+        require(work.parent == lab / "Prove" and master.parent.parent == media_lab
+                and re.fullmatch(r"[OR][1-9][0-9]?", master.parent.name)
                 and master.name == expected, "wrong batch radio media")
     else:
         require(lab == LAB and work.parent in (LAB / "Prove", LAB / "Trials")

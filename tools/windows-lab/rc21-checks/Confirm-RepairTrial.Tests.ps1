@@ -35,9 +35,14 @@ foreach($link in $false,$true){
         }
     }
 }
-function Get-Acl($LiteralPath){[pscustomobject]@{AreAccessRulesProtected=$true}}
+$expectedRoot='D:\ailab\KernAid-RC21-Lab\Prove'
+function Get-Acl($LiteralPath){
+    if($LiteralPath -ine $expectedRoot){throw 'Wrong lab'}
+    [pscustomobject]@{AreAccessRulesProtected=$true}
+}
 function Get-Item($LiteralPath){[pscustomobject]@{Length=1024;LinkType=$null;FullName=$LiteralPath}}
 function Get-Content($LiteralPath,[switch]$Raw){
+    if([IO.Path]::GetDirectoryName($LiteralPath) -ine $expectedRoot){throw 'Crossed lab'}
     $name=[IO.Path]::GetFileName($LiteralPath)
     if($cases.ContainsKey($name)){return $cases[$name]}
     if(!$Raw -or !$rows.ContainsKey($name)){throw 'Invalid receipt path'}
@@ -47,6 +52,10 @@ $valid=& $validator -RunId $run
 if(!$valid.FoundIndexedDocument -or $valid.PdfPages -ne 1 -or $valid.RepairBinding -cnotmatch '^[A-F0-9]{64}$'){
     throw 'Valid case rejected'
 }
+$expectedRoot='D:\ailab\KernAid-RC22-Lab\Prove'
+$power=& $validator -RunId $run -RC22Lab
+if(!$power.FoundIndexedDocument -or $power.GuestBackupsVerified -ne 2){throw 'RC22 trial rejected'}
+$expectedRoot='D:\ailab\KernAid-RC21-Lab\Prove'
 $base=ConvertTo-Json -InputObject $rows -Depth 9
 $tests=@(
     {$rows['VerifyRepairA.json'].Services[0].State='Stopped'},

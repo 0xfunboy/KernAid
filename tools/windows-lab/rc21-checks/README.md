@@ -52,6 +52,12 @@ PDF. Usare un nuovo RunId e `-Pass AfterRestart` sul controller e sul
 validatore della riparazione. Una nuova esecuzione non vale come autorizzazione
 a ripetere ulteriormente il test online.
 
+## Copia di interruzione RC22
+
+Il banco RC22 usa una copia separata della stessa installazione. Il file di lavoro è `D:\ailab\KernAid-RC22-Lab\Work.vhdx`. Durante gli interventi di Rescue il disco resta scollegato da Hyper-V. La raccolta usa `rc22_readback.py` a ogni spegnimento e `rc22_evidence.py` per confrontare interruzioni, ricevute, contatori, cronologia e backup. Prima del nuovo avvio confrontare il digest dell’intero VHDX scollegato con `--final-sha256` e conservare l’output verificato in `Prove\series.json`. Calcolare la sua impronta prima dell’avvio.
+
+Sul guest avviato senza rete controllare le dieci osservazioni della copia con `Confirm-RepairTrial.ps1 -RC22Lab`. La finestra online, quando autorizzata, richiede `Invoke-UpdateWindow.ps1 -RC22EvidenceSHA256` con l’impronta precedente, la stessa sessione e il lock esclusivo. Questa opzione seleziona solo il disco e le ricevute RC22, inclusa la prova di una riparazione conclusa dopo i recuperi. Senza l’opzione resta attivo il banco RC21. Resta necessario controllare la disconnessione anche in caso di errore.
+
 ## Sequenza del controller
 
 1. Rispettare la [procedura del banco](../../../.agents/skills/kernaid-hyperv/SKILL.md).
