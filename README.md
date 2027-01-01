@@ -25,6 +25,16 @@ Entra nella chat con **F3** e scrivi «Ripara la stampa, la ricerca di Windows, 
 
 Per intervenire separatamente usa **1** per la stampa, **2** per la ricerca e **3** per Ethernet e WinHTTP. La prova Ethernet riguarda la scheda virtuale Hyper-V. La verifica su disco va completata provando le funzioni in Windows.
 
+### Secondo parere nella build di sviluppo RC23 R7
+
+Questa funzione riguarda la prova privata successiva alla RC23 R2. Nel consulto collettivo l’anteprima elenca solo gli stati Windows rilevati. Se il modello segnala una possibile scelta intenzionale, usa **C** per chiarire quali impostazioni servono. Seleziona con i numeri solo i fatti verificati sul PC. Per esempio, un proxy locale può essere necessario al filtro aziendale. Se hai dubbi, **L** riporta all’elenco senza modifiche.
+
+Se hai una diagnosi precedente di Windows sullo stesso PC puoi aggiungere due riscontri facoltativi. Seleziona **5** solo se hai verificato il passaggio della stessa scheda da abilitata a disabilitata con codice 22. Seleziona **6** solo se la connessione WinHTTP era diretta e hai verificato che il nuovo proxy locale non aveva un servizio in ascolto. Rescue non può verificare da Linux se un servizio Windows era in ascolto prima dello spegnimento.
+
+Premi **Invio** per controllare la nuova anteprima. Mostra separatamente i riscontri del controllo offline e le tue conferme. È possibile chiedere un solo secondo parere. Se appare **Verifica il piano**, **P** rilegge il volume e confronta i passaggi con la proposta originale.
+
+Se il secondo parere segnala ancora dubbi, l’automazione si ferma. Con tutte le misure richieste disponibili, **M** permette di esaminare il piano in modalità assistita. La rilettura avviene senza modifiche. Annulla con **Esc** se non puoi spiegare i dubbi o verificare le condizioni sul PC. Il tecnico che conferma il piano con **S** si assume la decisione. Il rapporto indica la revisione manuale. Un parere non valido, un disco diverso o un piano cambiato interrompono questo percorso.
+
 ## Se si interrompe una riparazione
 
 Prima che parta Windows, torna in Rescue dalla chiavetta privata. Con **F3** ripeti la richiesta completa, scegli lo stesso volume e premi **U** nell’elenco. Puoi farlo anche senza rete. Se leggi **Ripristino parziale**, controlla i nomi e i backup. **S** annulla in ordine inverso soltanto i passaggi elencati. Il ripristino riporta anche i guasti iniziali.

@@ -120,7 +120,7 @@ impl Proposal {
             .join(" | ")
     }
 
-    pub(crate) fn current(
+    pub(crate) fn bound_to(
         &self,
         disks: &Arc<Vec<Device>>,
         index: usize,
@@ -131,7 +131,28 @@ impl Proposal {
             && self.index == index
             && self.plan.mask == mask
             && self.plan.undo == undo
-            && self.created.elapsed().as_secs() < 180
+    }
+
+    pub(crate) fn current(
+        &self,
+        disks: &Arc<Vec<Device>>,
+        index: usize,
+        mask: u8,
+        undo: bool,
+    ) -> bool {
+        self.bound_to(disks, index, mask, undo) && self.created.elapsed().as_secs() < 180
+    }
+
+    /// A remote consultation can outlive the proposal. Re-read the volume and
+    /// compare the complete projection, never refresh the age of an old plan.
+    pub(crate) fn revalidate(self, tx: Progress) -> Result<Self> {
+        require(!self.plan.undo, STALE)?;
+        let next = prepare(self.disks, self.index, self.plan.mask, false, tx)?;
+        require(
+            next.stable == self.stable && next.plan.token == self.plan.token,
+            STALE,
+        )?;
+        Ok(next)
     }
 
     pub(crate) fn execute(self, tx: Progress) -> Outcome {

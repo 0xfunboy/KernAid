@@ -106,6 +106,7 @@ impl Snapshot {
 /// Frozen contents of one send. Any navigation away discards approval.
 struct Question {
     summary: String,
+    confirmed_context: Option<assistant::BatchContext>,
     available: Vec<usize>,
     prior: String,
     symptom: String,
@@ -128,7 +129,11 @@ enum Update {
     Offline(desk::Task, crate::offline::Report),
     Check(usize, &'static str, &'static str),
     Changed,
-    Answer(assistant::Advice, Option<&'static str>),
+    Answer(
+        assistant::Advice,
+        Option<&'static str>,
+        Option<assistant::BatchReview>,
+    ),
 }
 
 struct Work {
@@ -413,6 +418,10 @@ impl App {
             self.warn(error);
             return;
         }
+        self.preview_question(None);
+    }
+
+    fn preview_question(&mut self, confirmed_context: Option<assistant::BatchContext>) {
         let m = &self.machine;
         let system = format!(
             "CPU {}, RAM {}, boot {}, Secure Boot {}\n",
@@ -444,9 +453,14 @@ impl App {
             if let Some(followup) = self.followup.as_mut() {
                 followup.invalidate();
             }
+            if confirmed_context.is_some() {
+                self.warn("Dati a rischio. Ripeti il controllo prima di proseguire.");
+                return;
+            }
         }
         self.question = Some(Question {
             summary,
+            confirmed_context,
             available,
             prior: self.prior.clone(),
             symptom: self.draft.trim().to_owned(),
@@ -464,7 +478,7 @@ impl App {
             self.start(
                 "Controlli locali in sola lettura…",
                 Duration::from_secs(10),
-                move || Update::Answer(q.local(), None),
+                move || Update::Answer(q.local(), None, None),
             );
         }
     }
@@ -489,15 +503,16 @@ impl App {
                         return Update::Changed;
                     }
                 }
-                match assistant::ask(
+                match assistant::ask_review_with_context(
                     &q.summary,
                     &q.prior,
                     &q.symptom,
                     &q.available,
                     key.as_deref(),
+                    q.confirmed_context,
                 ) {
-                    Ok((reply, error)) => Update::Answer(reply, error),
-                    Err(error) => Update::Answer(q.local(), Some(error)),
+                    Ok((reply, error, review)) => Update::Answer(reply, error, review),
+                    Err(error) => Update::Answer(q.local(), Some(error), None),
                 }
             },
         );
@@ -596,7 +611,9 @@ impl App {
                     mark(&format!("KERNAID_CORE_CHECK fs={} state={code}", sel.fs));
                 }
             }
-            Ok(Update::Answer(reply, error)) => {
+            Ok(Update::Answer(reply, error, review)) => {
+                #[cfg(not(feature = "rescue-windows-offline-lab"))]
+                let _ = review;
                 let remote = reply.remote;
                 self.reply = Some(reply);
                 self.open(Page::Reply);
@@ -604,10 +621,17 @@ impl App {
                     self.warn(error);
                     mark("KERNAID_AI_UNAVAILABLE");
                 } else if remote {
-                    self.prior = std::mem::take(&mut self.draft);
+                    if review.is_some() {
+                        // The Windows consultation sends only closed component facts.
+                        // A draft excluded from it must not enter later chat history.
+                        self.prior.clear();
+                        self.draft.clear();
+                    } else {
+                        self.prior = std::mem::take(&mut self.draft);
+                    }
                     mark("KERNAID_AI_ANSWER_OK");
                     #[cfg(feature = "rescue-windows-offline-lab")]
-                    if self.discussing() {
+                    if self.accept_review(review) {
                         mark("KERNAID_OFFLINE_CHAT_PLAN action=batch-plan");
                     }
                 } else {
@@ -791,6 +815,13 @@ impl App {
         let typing = matches!(self.page, Assistant | Credential);
         #[cfg(feature = "rescue-windows-offline-lab")]
         {
+            if self.page == Reply
+                && self.context_selection().is_some()
+                && self.focus.is_none()
+                && matches!(event, Event::Enter)
+            {
+                return Some(Batch(full::Command::PreviewContext));
+            }
             if let Event::Key(c) = event {
                 if let Some(action) = self.batch_key(c) {
                     return Some(action);
@@ -1155,6 +1186,7 @@ mod tests {
         let mut a = App::new();
         a.question = Some(Question {
             summary: "CPU".into(),
+            confirmed_context: None,
             prior: String::new(),
             symptom: "avvio".into(),
             available: vec![],

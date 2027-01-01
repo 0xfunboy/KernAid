@@ -5,7 +5,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory,Position=0)][guid]$CaseId,
-    [Parameter(Position=1)][ValidateSet('Initial','AfterRestart')][string]$Pass='Initial'
+    [Parameter(Position=1)][ValidateSet('Initial','AfterRestart')][string]$Pass='Initial',
+    [Parameter(Position=2)][ValidateSet('RC10','RC21','RC24')][string]$Installation='RC10'
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -13,6 +14,16 @@ $ProgressPreference='SilentlyContinue'
 $WarningPreference='SilentlyContinue'
 $vmId='5ec11988-c299-459c-a80c-d6a5723bfdc2'
 $firmwareId='06946421-77db-4b33-9942-639e7ffd9aeb'
+function Get-TrialInterface([string]$Revision) {
+    # -FilePath sends a standalone script. Never derive the expected interface from guest input.
+    switch -CaseSensitive ($Revision) {
+        'RC10' {return '{7B2EF9EA-1B4A-4D9F-9F34-1B25C8AF579B}'}
+        'RC21' {return '{7534D869-4F2A-4495-BEC2-A4BBFF5481E8}'}
+        'RC24' {return '{E7E2DDCE-6724-40EC-893A-56744F752332}'}
+        default {throw 'UnknownInstallation'}
+    }
+}
+$interfaceId=Get-TrialInterface $Installation
 $names=@('Spooler','WSearch')
 $caseKey=$CaseId.ToString('N')
 $homeDir='C:\Users\AiAgent'
@@ -46,11 +57,16 @@ function Write-Exact([string]$Path,[byte[]]$Bytes) {
     Assert-PlainPath $Path $false
     Assert-Trial ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ceq (Get-TrialHash $Bytes)) 'WriteReadback'
 }
+function Assert-IsolatedAdapter([object[]]$Adapters) {
+    Assert-Trial ($Adapters.Count -eq 1 -and $Adapters[0].NetworkInterfaceType -eq 'Ethernet' -and
+        [string]$Adapters[0].OperationalStatus -in 'Down','LowerLayerDown') 'NetworkNotIsolated'
+    Assert-Trial ([guid]$Adapters[0].Id -eq [guid]$interfaceId -and
+        $Adapters[0].GetPhysicalAddress().ToString() -ceq '00155DB27703') 'WrongTrialAdapter'
+}
 function Assert-Isolated {
     $adapters=@([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
         Where-Object {$_.NetworkInterfaceType -ne [Net.NetworkInformation.NetworkInterfaceType]::Loopback})
-    Assert-Trial ($adapters.Count -eq 1 -and $adapters[0].NetworkInterfaceType -eq 'Ethernet' -and
-        [string]$adapters[0].OperationalStatus -in 'Down','LowerLayerDown') 'NetworkNotIsolated'
+    Assert-IsolatedAdapter $adapters
     $job=[Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Virtual Machine\External','KernAid.Lab.v1.Job',$null)
     Assert-Trial ($null -eq $job) 'OtherLabJob'
 }
@@ -317,7 +333,8 @@ namespace KernAid.RC10 {
     public sealed class PrintPageV1 {
         const string Printer="Microsoft Print to PDF";
         volatile bool timeout,ok;
-        private PrintPageV1() {}
+        readonly Guid expectedInterface;
+        private PrintPageV1(Guid expected) {expectedInterface=expected;}
         static string Bars(Guid id) {
             int value=Convert.ToInt32(id.ToString("N").Substring(0,4),16);
             return "1010"+Convert.ToString(value,2).PadLeft(16,'0')+"0101";
@@ -344,9 +361,11 @@ namespace KernAid.RC10 {
                 return false;
             }
         }
-        static bool Offline() {
+        bool Offline() {
             var n=NetworkInterface.GetAllNetworkInterfaces().Where(x=>x.NetworkInterfaceType!=NetworkInterfaceType.Loopback).ToArray();
             return n.Length==1 && n[0].NetworkInterfaceType==NetworkInterfaceType.Ethernet &&
+                expectedInterface!=Guid.Empty && new Guid(n[0].Id)==expectedInterface &&
+                n[0].GetPhysicalAddress().ToString()=="00155DB27703" &&
                 (n[0].OperationalStatus==OperationalStatus.Down || n[0].OperationalStatus==OperationalStatus.LowerLayerDown);
         }
         void Send(Guid id,Guid nonce,bool afterRestart) {
@@ -386,8 +405,8 @@ namespace KernAid.RC10 {
                 ok=pages==1;
             }
         }
-        public static string PrintOnce(Guid id,Guid nonce,bool afterRestart) {
-            var p=new PrintPageV1();
+        public static string PrintOnce(Guid id,Guid nonce,bool afterRestart,Guid expected) {
+            var p=new PrintPageV1(expected);
             var job=new Thread(new ThreadStart(delegate {
                 try {p.Send(id,nonce,afterRestart);}catch(Exception){p.ok=false;}
             }));
@@ -525,7 +544,7 @@ function Invoke-PrintTrial {
         Assert-Queue $true
         Assert-Isolated
         $reply.Stage='PrintDocument'
-        $status=[KernAid.RC10.PrintPageV1]::PrintOnce($CaseId,$nonce,($Pass -eq 'AfterRestart'))
+        $status=[KernAid.RC10.PrintPageV1]::PrintOnce($CaseId,$nonce,($Pass -eq 'AfterRestart'),[guid]$interfaceId)
         Assert-Trial ($status -ceq 'Sent') $status
         $reply.Checks.PrintSubmitted=$true
         $wait=[Diagnostics.Stopwatch]::StartNew()

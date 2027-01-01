@@ -344,7 +344,11 @@ class SectorProofs(unittest.TestCase):
                     files = fixture(plan, before, after)
                 proof = files["result.json"]
                 proof.update(before=before, after=after, attempt=i)
-                trial = f"{proof['build']}-{proof['step']}-{i}"
+                if ev.RC24:
+                    proof.update(build="R2", usb_sha256="f" * 64, attempt=(1 if i < 3 else 2))
+                    if i == 3:
+                        proof["exercise"]["radio"]["security"] = "WPA3-SAE"
+                trial = f"{proof['build']}-{proof['step']}-{proof['attempt']}"
                 self.work[trial] = files
                 passes.append(f"{trial}:{name}:{state.label}")
             chain.update((state.label + "\0").encode())
@@ -362,11 +366,46 @@ class SectorProofs(unittest.TestCase):
                               pending_resolved=prior.pending if state.pending != prior.pending else None))
             summary = dict(steps=steps, chain_sha256=chain.hexdigest(), pending=state.pending,
                            checked_deltas=deltas, windows_function_tested=False, interruption_proven=False,
-                           complete_rollbacks=int(steps[-1]["restored"]), verified_rollback=steps[-1]["restored"])
+                           complete_rollbacks=sum(s["restored"] for s in steps), verified_rollback=steps[-1]["restored"])
             self.private[name + ".json"] = json.dumps(summary).encode()
             prior = state
         patch.object(ev.rb, "verify", lambda items: summary).start()
         return passes
+
+    def test_rc24_complete_series_and_negative_receipts(self):
+        domain, receipts = ev.DOMAIN, ev.rb.DOMAIN
+        ev.select_rc24()
+        self.assertNotEqual(ev.DOMAIN, domain)
+        self.assertNotEqual(ev.rb.DOMAIN, receipts)
+        self.assertEqual(ev.ROOT, ev.common.bench.RC24 / "Prove")
+        labels = self.chain([State(4), State(0), State(4)])
+        summary = ev.verify("obs0", labels, "d" * 64)
+        self.assertEqual(summary["schema"], "KernAid.RC24.repair.v1")
+        self.assertEqual(summary["bench"], "KernAid-RC24-Lab")
+        self.assertEqual(summary["initial_sha256"], "a" * 64)
+        self.assertEqual(summary["final_sha256"], "d" * 64)
+        self.assertEqual(ev.qualify_repair(summary, "f" * 64),
+                         dict(usb_sha256="f" * 64, boots=3, gemrouter_runs=2, power_cuts=0, complete_rollbacks=1))
+        with self.assertRaises(ValueError):
+            ev.qualify_repair(summary, "e" * 64)
+        with self.assertRaises(ValueError):
+            ev.verify("obs0", labels, "c" * 64)
+        first = self.work["R2-apply-1"]["result.json"]
+        last = self.work["R2-apply-2"]["result.json"]
+        for row, changes in ((first, dict(bench="KernAid-RC23-Lab")), (first, dict(cut=1)),
+                             (last, dict(before="b" * 64)), (last, dict(usb_sha256="e" * 64)),
+                             (last["exercise"], dict(local_approvals=2)), (last["exercise"], dict(gemrouter=False)),
+                             (last["exercise"]["radio"], dict(security="WPA2-PSK"))):
+            with self.subTest(changes=changes), patch.dict(row, changes), self.assertRaises(ValueError):
+                ev.verify("obs0", labels, "d" * 64)
+
+    def test_rc24_partial_checks_do_not_qualify(self):
+        ev.select_rc24()
+        for states in ([State(4)], [State(4), State(0)]):
+            labels = self.chain(states)
+            summary = ev.verify("obs0", labels)
+            with self.assertRaisesRegex(ValueError, "incomplete repair series"):
+                ev.qualify_repair(summary, "f" * 64)
 
     def test_partial_apply_recovery_and_prefix_rollback(self):
         for count, sectors in ((3, 1), (3, 2), (3, 3), (2, 1)):

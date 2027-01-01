@@ -19,7 +19,7 @@ use std::path::Path;
 #[cfg(any(test, feature = "rescue-windows-offline-lab"))]
 #[path = "hosts_batch.rs"]
 mod composite;
-#[cfg(any(test, feature = "rescue-windows-offline-lab"))]
+#[cfg(feature = "rescue-windows-offline-lab")]
 pub(super) use composite::{BatchPlan, batch, check_step, step_token};
 
 const DIR: &str = "KernAid-WU-v1";

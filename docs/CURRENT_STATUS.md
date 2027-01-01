@@ -1,8 +1,10 @@
 # Stato di KernAid
 
-**31 dicembre 2026 · Rescue RC23 R2 e Windows P97 · x64 · collaudo privato**
+**2 gennaio 2027 · Rescue RC23 R2 e Windows P97 · x64 · collaudo privato**
 
 Il [verbale RC23](RESCUE_AI_RC23.md) indica le impronte delle due immagini, il perimetro del collaudo, i risultati e i limiti. L’app Windows è alla versione `0.3.0.97`. Le firme e le marche temporali BISP&D S.R.L. riguardano gli eseguibili Windows.
+
+Il [verbale del nuovo banco](RESCUE_AI_RC23_REVIEW.md) distingue la ripetizione della RC23 R2 dalla build interna **RC23 R7**. La R7 conserva il client P97 e cambia il consulto per i guasti multipli su Windows offline. L’immagine privata di sviluppo è in `D:\ailab\TestData\KernAid\Banco\Trials\Review\R7`. Il nome del file è lo stesso della R2, quindi controllare il percorso e l’impronta. Le immagini pubblicate nella cartella `Chiavetta` sono rimaste invariate.
 
 ## RC23 R2 e P97
 
@@ -14,7 +16,13 @@ Il collaudo resta limitato a settori logici completati in QEMU e Wi-Fi virtuale.
 
 Windows 11 ha raggiunto la schermata di blocco in QEMU UEFI. Il fotogramma verificato è quello a 200 secondi. Il disco riparato era in sola lettura e le scritture di avvio sono rimaste in un disco differenziale separato. L’impronta del disco originale è rimasta invariata. Nessuna rete e nessun input inviato al guest durante questa prova.
 
-Durante la serie sono scomparsi dal banco il disco collegato a Hyper-V e il profilo PowerShell Direct di RC21. Il numero dei checkpoint è passato da nove a quattro. La serie è proseguita in QEMU sulla copia RC23 verificata. L’avvio non dimostra l’effettiva stampa di un documento, l’indicizzazione di un file, la connettività della scheda Hyper-V o la ricerca online di aggiornamenti. Per ripetere queste prove servono il banco Windows con il suo profilo originale oppure una nuova installazione separata e qualificata.
+La serie di interruzioni su RC23 è proseguita in QEMU dopo la perdita dell’installazione RC21. Le prove funzionali successive riguardano una nuova installazione di Windows 11 Enterprise Evaluation x64. La sigla RC24 identifica il banco e il profilo di accesso, non una nuova chiavetta pubblicata.
+
+Su questa installazione abbiamo disabilitato la coda di stampa, Windows Search e la scheda Ethernet e configurato un proxy WinHTTP locale irraggiungibile. La stessa immagine privata R2 ha riparato i quattro guasti dalla chat Linux con una conferma locale, ripristinato i byte iniziali con un rollback completo e ripetuto le quattro riparazioni. Le due consultazioni GemRouter hanno usato rispettivamente WPA2 e WPA3 virtuali. Durante le scritture il collegamento era disattivato. La serie funzionale non include tagli di alimentazione.
+
+Su due avvii di Windows la coda ha stampato una pagina PDF con grafica verificata, l’indice ha restituito il documento di prova, la scheda ha restituito codice 0 anziché 22 e WinHTTP è passato da proxy locale a connessione diretta. Il controllo ha verificato entrambi i backup del guest. La prima ricerca online ha trovato cinque aggiornamenti, ma la prova è stata scartata per operazioni pendenti. Dopo il riavvio Windows Update ha restituito cinque aggiornamenti in 10,129 secondi con zero avvisi. La rete è rimasta collegata per 14,294 secondi ed è stata scollegata e ricontrollata. Il test richiede solo una ricerca software. Non misura la stampa su carta né l’installazione degli aggiornamenti.
+
+La R7 ha riparato gli stessi quattro guasti su una copia separata. Dopo due pareri GemRouter con esito `recheck`, il banco ha simulato la revisione del tecnico sulla base delle sei ricevute di Windows. Le verifiche su due avvii hanno confermato due PDF diversi, il documento indicizzato, il ritorno della rete e i due backup. Dopo un primo arresto della prova per manutenzione pendente, Windows Update ha trovato cinque aggiornamenti in 48,606 secondi. Il [verbale R7](RESCUE_AI_RC23_REVIEW.md) riporta i limiti del percorso assistito.
 
 ### Dove trovare la chiavetta e il client
 
@@ -34,9 +42,10 @@ Conserva i file di lavoro in `D:\ailab\TestData\KernAid`. Le uscite temporanee v
 - `Linux` contiene pacchetti, Python, Cargo e musl. Per riprodurre esattamente i binari R2 usa `--remap-path-prefix=D:\ailab\TestData\KernAid\Linux\cargo=D:\ailab\KernAid-USB-RC6-P91\cargo` nelle opzioni di Rust per il target musl. La parte destra identifica solo le stringhe dei sorgenti incorporate nel binario. Non occorre ricreare quella cartella.
 - Con `tools/rescue-core/rc23.py` indica in `--assets-from-rc23` l’immagine verificata della stessa edizione e una destinazione nuova. Le due ricostruzioni coincidono con le impronte del verbale. La verifica finale usa `rc23_media.py --final D:\ailab\KernAid\Chiavetta` con le due impronte indipendenti.
 - `Windows` conserva i componenti firmati, le definizioni, i sorgenti di distribuzione e lo ZIP pubblico. `tools/windows-lab/rc12-integrity/Build-P97.ps1 -Mode Check` verifica il launcher pubblico, lo ZIP e i 54 componenti del pacchetto antivirus, ricompila la coppia Windows e rimuove la propria compilazione temporanea riuscita. La procedura di firma storica è separata.
-- `Laboratorio\Work.vhdx` è il solo disco di lavoro Windows conservato. Resta scollegato. Per l’avvio QEMU usa una copia differenziale dopo avere verificato la serie in `Observed` e `Prove`. Il nome storico del banco nelle ricevute è immutabile.
+- `Laboratorio\Work.vhdx` è il disco storico del collaudo delle interruzioni RC23. Resta scollegato. Per l’avvio QEMU usa una copia differenziale dopo avere verificato la serie in `Observed` e `Prove`. Il nome storico del banco nelle ricevute è immutabile.
+- `Banco` contiene il disco Hyper-V della nuova installazione, il profilo protetto di PowerShell Direct, una copia pulita in sola lettura e le prove successive. Per accedere senza usare il desktop dell’operatore esegui `& .\tools\windows-lab\rc10-setup\Test-RC24Access.ps1`. Usa `-Start` solo per avviare la VM spenta. Segui il [protocollo del banco](../tools/windows-lab/rc21-checks/README.md) per le verifiche di stampa, ricerca e rete.
 - `WinPE` conserva i supporti WinPE e WinRE per Windows 10. `Scripts` e `Reports` sono riservati ai controlli del banco. `D:\ailab\TestData\KernAid-0.2.0` mantiene le dipendenze vincolate ai percorsi di QEMU, firma, ISO Linux e supporti di Hyper-V.
-- `D:\ailab\VMs\KernAid-LAB` contiene la configurazione Hyper-V e la nuova sede `Checkpoints`. La VM è spenta, senza dischi collegati né checkpoint. I vecchi riferimenti a snapshot nei controller storici non identificano un banco pronto. Prima di un avvio Hyper-V occorre verificare nuovamente installazione, accesso e identità del banco. L’ISO di Windows 11 rimane nella cartella condivisa `D:\ailab\ISO`.
+- `D:\ailab\VMs\KernAid-LAB` contiene la configurazione Hyper-V e la sede `Checkpoints`. La configurazione di riposo prevede un solo disco `Banco\Work.vhdx`, DVD vuoti e una scheda di rete scollegata. I riferimenti a snapshot precedenti non valgono per la nuova installazione. L’ISO di Windows 11 rimane nella cartella condivisa `D:\ailab\ISO`.
 
 ## RC22 R1 e P97
 

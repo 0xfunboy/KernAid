@@ -42,7 +42,8 @@ class BenchSelection(unittest.TestCase):
                     continue
                 media.main()
                 self.assertEqual(check.call_count, 2)
-                self.assertEqual(check.call_args_list[0].args, (bench.RC23_PRIVATE, "a" * 64, True, root / "Prove"))
+                self.assertEqual(check.call_args_list[0].args,
+                                 (bench.RC23_PRIVATE, "a" * 64, True, root / "Documentazione/Prove"))
                 self.assertEqual(check.call_args_list[1].args, (root / "Senza-chiave" / media.KEYLESS, "b" * 64, False))
 
     @unittest.skipUnless(os.name == "nt", "detached Windows readers")
@@ -73,6 +74,49 @@ class BenchSelection(unittest.TestCase):
         for other in (bench.RC20, bench.RC21):
             with self.assertRaises(ValueError):
                 bench.check_identity(lab, bench.identity(other))
+
+    def test_rc24_separate_installation_requires_published_rc23_r2(self):
+        lab = bench.RC24
+        self.assertEqual(lab, Path("D:/ailab/TestData/KernAid/Banco"))
+        row = dict(bench="KernAid-RC24-Lab", build="R2", usb_sha256=bench.RC23_BUILDS["R2"])
+        bench.check_receipt(lab, "R2", row)
+        self.assertEqual(bench.check_build(lab, "R2", row["usb_sha256"]), bench.RC23_PRIVATE.name)
+        for build, pin in (("R1", bench.RC23_BUILDS["R1"]), ("R2", bench.RC23_BUILDS["R1"]),
+                           ("R2", "0" * 64), ("O4", bench.O4_SHA256)):
+            with self.subTest(build=build), self.assertRaises(ValueError):
+                bench.check_build(lab, build, pin)
+        for other in (bench.RC23, bench.RC22, bench.RC21, lab / "other"):
+            with self.assertRaises(ValueError):
+                bench.check_receipt(other, "R2", row)
+        with self.assertRaises(ValueError):
+            bench.check_receipt(lab, "R2", dict(row, **bench.identity(bench.RC23)))
+
+    @unittest.skipUnless(os.name == "nt", "detached Windows readers")
+    def test_rc24_is_explicit_and_never_uses_sector_cuts(self):
+        import rc20_trial as trial
+        argv = ["rc20_trial.py", "--rc24-lab", "--build", "R2", "--sha256", bench.RC23_BUILDS["R2"],
+                "--disk-sha256", "a" * 64, "--step", "apply"]
+        with patch.object(trial, "LAB", trial.LAB), patch.object(trial, "DISK", trial.DISK), \
+                patch.object(trial.storage, "LAB", trial.storage.LAB), patch.object(sys, "argv", argv), \
+                patch.object(trial, "check_regular") as regular, patch.object(trial.subprocess, "run") as query:
+            with patch.object(trial, "run") as exercise:
+                trial.main()
+                exercise.assert_called_once()
+                with patch.object(sys, "argv", argv + ["--rc23-lab"]), self.assertRaises(ValueError):
+                    trial.main()
+            self.assertEqual(trial.LAB, bench.RC24)
+            self.assertEqual(trial.storage.LAB, bench.RC24)
+            self.assertEqual(trial.DISK, bench.RC24 / "Work.vhdx")
+            for args in (dict(cut=1), dict(cut_sector=1), dict(prefix=3), dict(recover_from=["R2-apply-1"]),
+                         dict(pending_write=True)):
+                with self.subTest(args=args), self.assertRaises(ValueError):
+                    trial.run("R2", bench.RC23_BUILDS["R2"], "a" * 64, "undo", 1, **args)
+            regular.assert_not_called()
+            query.return_value.returncode = 0
+            query.return_value.stdout = b"33554432,512"
+            trial.geometry()
+            regular.assert_called_once_with(trial.DISK)
+            self.assertIn(r"$path='D:\ailab\TestData\KernAid\Banco\Work.vhdx'", query.call_args.args[0][-1])
 
     @unittest.skipUnless(os.name == "nt", "detached Windows readers")
     def test_controller_rejects_pending_cut_without_a_recovery_driver(self):

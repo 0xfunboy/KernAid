@@ -95,4 +95,4 @@ python -B tools/rescue-core/rc22_evidence.py --rc23-lab --initial fault23 `
 
 La prova copre l’interruzione **tra scritture** che la VM aveva confermato. Rimangono da provare un settore scritto solo in parte dal dispositivo, la perdita di una cache fisica, le interruzioni durante la creazione del backup e un guasto reale di alimentazione. Un contenuto estraneo o un backup incompleto richiedono un’ispezione. La sequenza storica dei settori è ricostruita dal banco con osservazioni successive. Il registro locale conserva la fase del lavoro.
 
-Non c’è ancora una qualifica per l’uso sui dischi dei clienti. Restano aperte le prove fisiche su USB, SSD, Wi-Fi, GPU e driver OEM, la distribuzione senza credenziali di test e il collaudo funzionale Windows di questa build.
+Non c’è ancora una qualifica per l’uso sui dischi dei clienti. Restano aperte le prove fisiche su USB, SSD, Wi-Fi, GPU e driver OEM e la distribuzione senza credenziali di test. Il [collaudo funzionale successivo](RESCUE_AI_RC23_REVIEW.md) ha usato una nuova installazione Windows. I risultati restano separati dalla serie di interruzioni descritta qui.

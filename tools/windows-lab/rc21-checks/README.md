@@ -8,6 +8,43 @@ misurare il funzionamento su un avvio indipendente, senza richiedere quel caso
 o una seconda connessione a Microsoft Learn. La cronologia della riparazione
 va verificata separatamente sul disco esatto.
 
+## Banco RC24
+
+Il banco per la nuova installazione è `D:\ailab\TestData\KernAid\Banco`.
+Il profilo PowerShell Direct di questa installazione resta in
+`Setup\AiAgent.dpapi.xml`. Conservare anche `Trials\Pristine.vhdx` e
+`Prove\Pristine.sha256`. Con il disco di lavoro collegato, il controllo
+`Get-BenchInventory.ps1 -RC24Lab` verifica il percorso di `Work.vhdx`,
+il suo identificativo e i dischi registrati. La verifica online richiede
+un disco autonomo sul controller SCSI 0, posizione 0, e 4 o 8 GiB all’avvio.
+
+1. In `Prove` conservare i due GUID distinti in `case.txt` e `link.txt`.
+   Per il primo avvio servono le ricevute JSON di `PreflightB`, `InjectB`,
+   `VerifyFaultB`, `PreflightLinkA`, `InjectLinkA` e `VerifyFaultLinkA`.
+2. Con il disco scollegato da Hyper-V, conservare le osservazioni dei tre
+   passaggi di Rescue RC23 R2. La prima applicazione usa GemRouter con
+   WPA2, il ripristino avviene offline e la seconda applicazione usa
+   GemRouter con WPA3. Per questa serie le interruzioni di corrente sono zero.
+   Prima di ricollegare il disco, calcolarne l’impronta e verificare la
+   catena con `rc22_evidence.py --rc24-lab --initial fault24 --pass R2-apply-1:fixed24:4 --pass R2-undo-1:restored24:0 --pass R2-apply-2:final24:4 --final-sha256 <sha-disco> --qualify-media <sha-usb>`.
+   Solo dopo esito positivo, salvare il JSON UTF-8 senza BOM in
+   `Prove\series.json`. Conservare l’impronta del file e quella misurata
+   sul disco scollegato. Dopo l’avvio il contenuto del VHDX cambia.
+3. Riavviare Windows offline e aggiungere le ricevute `VerifyRepairA`,
+   `VerifyRepairLinkA`, `PrintTrialA` e `FunctionalA`. Lanciare
+   `Confirm-RepairTrial.ps1 -RC24Lab -RunId $runId` per controllare i due
+   backup, la configurazione dei servizi, la stampa PDF, l’indicizzazione,
+   la scheda Ethernet e il proxy. Per il secondo avvio applicare la
+   procedura delle ricevute B descritta sotto.
+4. Nella sessione PowerShell Direct già autenticata e sotto il lock esclusivo,
+   usare `Invoke-UpdateWindow.ps1 -Guest $guest -HostLock $lock -RunId $runId -RC24EvidenceSHA256 $shaSerie -RC24DiskSHA256 $shaDisco`.
+   Il controller verifica la serie e le ricevute Windows prima di collegare la
+   rete, controlla il distacco anche in caso di errore e registra il risultato
+   con entrambe le impronte. Rilegge la VM dal suo ID a ogni controllo della
+   scheda e passa `RC24` come quarto argomento a `VerifyUpdate.ps1` nelle tre
+   fasi. Il terzo argomento è vuoto nella prima fase. Non combinare i
+   parametri RC24 con RC22 o RC23.
+
 ## Banco RC21
 
 RC21 identifica una nuova installazione scartabile del banco. L'immagine
@@ -66,7 +103,8 @@ Sul guest avviato senza rete controllare le dieci osservazioni della copia con `
    Usare la sessione PowerShell Direct già autenticata del guest. La prova
    richiede Windows 11 Enterprise Evaluation x64 del banco, nome KERNAID-RC10,
    account AiAgent e scheda sintetica originale. L'identificativo Windows
-   dell'interfaccia viene letto a ogni avvio.
+   dell'interfaccia viene riletto a ogni verifica e confrontato con quello
+   della specifica installazione. RC22 e RC23 usano il profilo RC21.
 2. Eseguire il controllo iniziale. Il controller deve interrompersi se manca
    una risposta univoca valida. Confrontare anche il Build con il caso atteso.
 
@@ -130,6 +168,19 @@ laboratorio restano nell'area protetta del banco.
 
 `VerifyUpdate.Tests.ps1` controlla su dati sintetici la sequenza, i limiti
 di rete, gli esiti e le ricevute. Non esegue WUA né accede alla VM.
+
+## Consulto Windows dopo il rollback della R2
+
+Queste prove sono separate dalla serie R2. La copia in `Banco\Trials\Review\Work.vhdx` parte dal disco restituito dal rollback, prima della seconda applicazione della R2. La copia ha lo stesso identificativo della sorgente. A VM spenta collegare un solo disco per volta, controllando sia il percorso sia l’impronta. Non avviare un guest sui dischi originali delle prove di interruzione.
+
+Il controllo `rc23_review_trial.py --review-lab` usa le immagini private di sviluppo. Le ricevute restano in `Review\Prove` e la rilettura indipendente degli hive in `Review\Observed`. Le modalità `--r4`, `--r5`, `--r6` e `--r7` selezionano R4b, R5, R6 e R7. Il collaudo di R7 richiede i verbali precedenti di sola diagnosi e una copia identica al disco iniziale. Prima di ogni conferma sulle misure ottenute in Windows il banco ricontrolla le due ricevute originali, l’identità della scheda e i risultati delle API.
+
+Su R7 un secondo riesame valido ferma l’automazione. Il banco simula il tecnico con **M** soltanto quando conosce il guasto introdotto e può verificare le sei ricevute delle due famiglie di guasti. Ricontrolla le prove anche prima della conferma locale **S**. La ricevuta conserva il parere `recheck` e distingue questo percorso con `manual_review=true`. Un parere non valido, un’incoerenza nelle prove o una difformità sul disco bloccano il collaudo.
+
+1. Verificare il risultato con `--r7 --readback after --disk-sha256` e l’impronta della copia scollegata. Conservare l’impronta di `after-r7.json` separatamente.
+2. Solo se `Confirm-RC24Review.ps1` ha convalidato l’intera riparazione e il VHDX corrisponde ancora all’impronta, passare al controllo funzionale in Hyper-V. `Confirm-RepairTrial.ps1 -RC24Review` usa le ricevute iniziali comuni e le sole prove Windows della copia.
+3. La finestra di ricerca richiede `Invoke-UpdateWindow.ps1 -RC24ReviewSHA256` con l’impronta del verbale e `-RC24DiskSHA256` con quella del disco prima dell’avvio. Mantenere il blocco esclusivo e usare la sessione PowerShell Direct del banco. Non riutilizzare i risultati Windows della R2.
+4. A prova terminata scollegare la rete, arrestare Windows normalmente e ripristinare il solo disco di lavoro del banco. Verificare nuovamente la configurazione con `Test-RC24Access.ps1`.
 
 ## Recupero multisettore RC23
 

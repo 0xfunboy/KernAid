@@ -4,6 +4,13 @@ Questi strumenti sono destinati alla sola installazione di Windows 11 Enterprise
 
 ## Preparazione e guasti
 
+Per RC24 seguire la [sequenza combinata con stampa e ricerca](../rc10-services/README.md).
+Inviare `GuestLink.ps1` con i tre argomenti `<azione> <GUID-rete> RC24`.
+Mantenere la stessa installazione e lo stesso identificativo per ogni fase.
+Il protocollo verifica GUID di interfaccia, MAC della scheda abilitata,
+percorso VMBus e registro. Una nuova installazione richiede la verifica
+indipendente della sua identità prima di aggiornare gli script.
+
 1. Il controller verifica ID Hyper-V, firmware, singola scheda virtuale, disco, checkpoint, assenza di console interattiva e assenza di rete. Conserva una base avviabile e usa un differenziale sacrificabile. Tiene il blocco del laboratorio per la durata di ogni operazione.
 2. In una sessione PowerShell Direct del solo guest passa a `GuestLink.ps1` l'azione `Preflight` e un nuovo `CaseId`. Sono necessari una scheda sintetica abilitata, WinHTTP diretto, assenza di gestione e di aggiornamenti in corso, volume in chiaro e porta locale di prova libera.
 3. `Inject` prepara una copia protetta con DPAPI e registra ogni passaggio. Configura il proxy locale di prova su una porta priva di listener, quindi disabilita la scheda Ethernet virtuale. `VerifyFault` deve riconoscere entrambi i guasti, anche dopo un riavvio a rete scollegata. Il recupero automatico del generatore, se intervenuto, invalida la prova indipendente.
@@ -21,6 +28,8 @@ Questi strumenti sono destinati alla sola installazione di Windows 11 Enterprise
 
 Ricollega la copia finale alla sola VM del banco. Mantieni la scheda scollegata dal commutatore e verifica con `VerifyRepair` l'avvio successivo, l'identità della scheda, il codice PnP, ConfigFlags, le API WinHTTP e il confronto con la copia DPAPI precedente al guasto.
 
-Solo dopo questa verifica collega temporaneamente il Default Switch alla scheda del guest. Attendi DHCP e invia `VerifyOnline.ps1` tramite una nuova sessione PowerShell Direct con lo stesso `CaseId`. Controlla indirizzo, gateway, DNS, risposta HTTPS e risultato di una ricerca Windows Update. Lo script seleziona il servizio Windows Update per la singola ricerca, esclude l'aggiornamento automatico dell'agente e non richiede download né installazioni. Scollega sempre la scheda nel blocco `finally`, anche su errore o timeout. Verifica nuovamente senza rete.
+Per RC21 e RC24 usare esclusivamente la [finestra WUA del controller](../rc21-checks/README.md) dopo la convalida di tutte le ricevute di riparazione. Mantenere il blocco del banco fino alla verifica della disconnessione.
+
+Solo per l'installazione RC10 originale, dopo la verifica offline, collega temporaneamente il Default Switch alla scheda del guest. Attendi DHCP e invia `VerifyOnline.ps1` tramite una nuova sessione PowerShell Direct con lo stesso `CaseId`. Controlla indirizzo, gateway, DNS, risposta HTTPS e risultato di una ricerca Windows Update. Lo script seleziona il servizio Windows Update per la singola ricerca, esclude l'aggiornamento automatico dell'agente e non richiede download né installazioni. Scollega sempre la scheda nel blocco `finally`, anche su errore o timeout. Verifica nuovamente senza rete.
 
 Conserva i registri grezzi, i percorsi locali e le prove del guest soltanto nell'area protetta del laboratorio. Pubblica solo risultati aggregati. Il [verbale RC11](../../../docs/RESCUE_AI_RC11.md) descrive quali verifiche sono state effettivamente eseguite.

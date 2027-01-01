@@ -1,12 +1,13 @@
 #requires -Version 5.1
-# PowerShell Direct in the pinned, disposable RC10 installation only.
+# PowerShell Direct in a pinned installation of the disposable lab.
 # The host must verify its offline VM, dedicated disk and fresh checkpoint before Inject.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory,Position=0)]
     [ValidateSet('Preflight','Inject','VerifyFault','VerifyRepair','Functional','Restore')]
     [string]$Action,
-    [Parameter(Mandatory,Position=1)][guid]$CaseId
+    [Parameter(Mandatory,Position=1)][guid]$CaseId,
+    [Parameter(Position=2)][ValidateSet('RC10','RC21','RC24')][string]$Installation='RC10'
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -14,6 +15,16 @@ $ProgressPreference='SilentlyContinue'
 $WarningPreference='SilentlyContinue'
 $vmId='5ec11988-c299-459c-a80c-d6a5723bfdc2'
 $firmwareId='06946421-77db-4b33-9942-639e7ffd9aeb'
+function Get-TrialInterface([string]$Revision) {
+    # -FilePath sends a standalone script. Never derive the expected interface from guest input.
+    switch -CaseSensitive ($Revision) {
+        'RC10' {return '{7B2EF9EA-1B4A-4D9F-9F34-1B25C8AF579B}'}
+        'RC21' {return '{7534D869-4F2A-4495-BEC2-A4BBFF5481E8}'}
+        'RC24' {return '{E7E2DDCE-6724-40EC-893A-56744F752332}'}
+        default {throw 'UnknownInstallation'}
+    }
+}
+$interfaceId=Get-TrialInterface $Installation
 $names=@('Spooler','WSearch')
 $caseKey=$CaseId.ToString('N')
 $homeDir='C:\Users\AiAgent'
@@ -50,11 +61,16 @@ function Write-Exact([string]$Path,[byte[]]$Bytes) {
     Assert-PlainPath $Path $false
     Assert-Trial ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ceq (Get-TrialHash $Bytes)) 'WriteReadback'
 }
+function Assert-IsolatedAdapter([object[]]$Adapters) {
+    Assert-Trial ($Adapters.Count -eq 1 -and $Adapters[0].NetworkInterfaceType -eq 'Ethernet' -and
+        [string]$Adapters[0].OperationalStatus -in 'Down','LowerLayerDown') 'NetworkNotIsolated'
+    Assert-Trial ([guid]$Adapters[0].Id -eq [guid]$interfaceId -and
+        $Adapters[0].GetPhysicalAddress().ToString() -ceq '00155DB27703') 'WrongTrialAdapter'
+}
 function Assert-Isolated {
     $adapters=@([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
         Where-Object {$_.NetworkInterfaceType -ne [Net.NetworkInformation.NetworkInterfaceType]::Loopback})
-    Assert-Trial ($adapters.Count -eq 1 -and $adapters[0].NetworkInterfaceType -eq 'Ethernet' -and
-        [string]$adapters[0].OperationalStatus -in 'Down','LowerLayerDown') 'NetworkNotIsolated'
+    Assert-IsolatedAdapter $adapters
     $job=[Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Virtual Machine\External','KernAid.Lab.v1.Job',$null)
     Assert-Trial ($null -eq $job) 'OtherLabJob'
 }

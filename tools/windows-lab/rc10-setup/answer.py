@@ -78,6 +78,8 @@ def assemble(encoded):
 
 
 def media_target(args):
+    if args == ["--rc24"]:
+        return LAB / "TestData/KernAid/Banco/Setup/KernAid-RC24-Setup.iso", "KERNAID_RC24"
     require(args in ([], ["--rc21"]))
     revision = "RC21" if args else "RC10"
     root = LAB / f"KernAid-{revision}-Lab" / "Setup"

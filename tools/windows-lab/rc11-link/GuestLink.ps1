@@ -1,5 +1,5 @@
 #requires -Version 5.1
-# PowerShell Direct in one of two pinned installations of the disposable lab.
+# PowerShell Direct in a pinned installation of the disposable lab.
 # The host must verify its offline VM, dedicated disk and fresh checkpoint before Inject.
 [CmdletBinding()]
 param(
@@ -7,7 +7,7 @@ param(
     [ValidateSet('Preflight','Inject','VerifyFault','VerifyRepair')]
     [string]$Action,
     [Parameter(Mandatory,Position=1)][guid]$CaseId,
-    [Parameter(Position=2)][ValidateSet('RC10','RC21')][string]$Installation='RC10'
+    [Parameter(Position=2)][ValidateSet('RC10','RC21','RC24')][string]$Installation='RC10'
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -20,13 +20,16 @@ $caseKey=$CaseId.ToString('N')
 $homeDir='C:\Users\AiAgent'
 $store="C:\ProgramData\KernAid-RC11-Link-$caseKey"
 $deviceId='VMBUS\{f8615163-df3e-46c5-913f-f2d2f965ed0e}\{d833715c-6eff-4edd-9414-7890c63cb915}'
-# New Windows installation, same Hyper-V VM, VMBus device and MAC.
-# Never select another interface based on what a failing guest reports.
-$interfaceId=if($Installation -eq 'RC21'){
-    '{7534D869-4F2A-4495-BEC2-A4BBFF5481E8}'
-}else{
-    '{7B2EF9EA-1B4A-4D9F-9F34-1B25C8AF579B}'
+function Get-TrialInterface([string]$Revision) {
+    # -FilePath sends a standalone script. Never derive the expected interface from guest input.
+    switch -CaseSensitive ($Revision) {
+        'RC10' {return '{7B2EF9EA-1B4A-4D9F-9F34-1B25C8AF579B}'}
+        'RC21' {return '{7534D869-4F2A-4495-BEC2-A4BBFF5481E8}'}
+        'RC24' {return '{E7E2DDCE-6724-40EC-893A-56744F752332}'}
+        default {throw 'UnknownInstallation'}
+    }
 }
+$interfaceId=Get-TrialInterface $Installation
 $netClass='{4D36E972-E325-11CE-BFC1-08002BE10318}'
 $nicKey="SYSTEM\CurrentControlSet\Enum\$deviceId"
 $proxyKey='SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Connections'
@@ -294,6 +297,17 @@ function Get-Device {
         $devices[0].ConfigManagerErrorCode -in 0,22) 'UnexpectedAdapter'
     return $devices[0]
 }
+function Assert-TrialInterfaces([object[]]$Interfaces,[int]$Code) {
+    # A disabled adapter can disappear from the .NET view. Its PnP and
+    # registry identities must already have been verified by Get-Ethernet.
+    Assert-Trial ($Code -in 0,22 -and (($Code -eq 22 -and $Interfaces.Count -eq 0) -or
+        ($Interfaces.Count -eq 1 -and [guid]$Interfaces[0].Id -eq [guid]$interfaceId -and
+        $Interfaces[0].NetworkInterfaceType -eq 'Ethernet' -and
+        [string]$Interfaces[0].OperationalStatus -in 'Down','LowerLayerDown'))) 'InterfaceDrift'
+    if($Code -eq 0){
+        Assert-Trial ($Interfaces[0].GetPhysicalAddress().ToString() -ceq '00155DB27703') 'MacChanged'
+    }
+}
 function Get-Ethernet {
     $device=Get-Device
     $code=[int]$device.ConfigManagerErrorCode
@@ -319,13 +333,7 @@ function Get-Ethernet {
     Assert-Trial ($problem -eq $code) 'InconsistentProblem'
     $interfaces=@([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
         Where-Object {$_.NetworkInterfaceType -ne [Net.NetworkInformation.NetworkInterfaceType]::Loopback})
-    Assert-Trial (($code -eq 22 -and $interfaces.Count -eq 0) -or
-        ($interfaces.Count -eq 1 -and [guid]$interfaces[0].Id -eq [guid]$interfaceId -and
-        $interfaces[0].NetworkInterfaceType -eq 'Ethernet' -and
-        [string]$interfaces[0].OperationalStatus -in 'Down','LowerLayerDown')) 'InterfaceDrift'
-    if($code -eq 0){
-        Assert-Trial ($interfaces[0].GetPhysicalAddress().ToString() -ceq '00155DB27703') 'MacChanged'
-    }
+    Assert-TrialInterfaces $interfaces $code
     Assert-Trial ([KernAid.RC11.Observer]::Generation($nicKey) -eq $generation) 'AdapterChanged'
     $reply.Network=[pscustomobject][ordered]@{
         PnpCode=$code; NativeProblem=$problem; ConfigFlags=[int]$cfg; IdentitySHA256=$profile
@@ -600,18 +608,21 @@ function Invoke-Fault($Before) {
         throw
     }
 }
+function Read-LinkWitness {
+    $reply.Stage='ReadWitness'
+    $path="$store\fault.bin"
+    Assert-PlainPath $path $false
+    Assert-Trial ((Get-Item -LiteralPath $path).Length -lt 32768) 'WitnessSize'
+    $bytes=[Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($path),$CaseId.ToByteArray(),'CurrentUser')
+    return ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($bytes))
+}
 function Invoke-Observation {
     $record=Read-Backup
     foreach($phase in 'pending','proxy-pending','proxy-verified','disable-pending','disabled','injected'){
         Assert-Trial (Test-Phase $phase) 'IncompleteTrial'
     }
     Assert-Trial (!(Test-Phase 'restoring') -and !(Test-Phase 'restored')) 'NoIndependentTrial'
-    $reply.Stage='ReadWitness'
-    $path="$store\fault.bin"
-    Assert-PlainPath $path $false
-    Assert-Trial ((Get-Item -LiteralPath $path).Length -lt 32768) 'WitnessSize'
-    $bytes=[Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($path),$CaseId.ToByteArray(),'CurrentUser')
-    $witness=ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($bytes))
+    $witness=Read-LinkWitness
     Assert-Trial ($witness.Backup -ceq $reply.BackupSHA256 -and $witness.CaseId -ceq $caseKey) 'OtherWitness'
     Assert-Faulted $witness.Link $record.Link
     $current=Get-LinkState

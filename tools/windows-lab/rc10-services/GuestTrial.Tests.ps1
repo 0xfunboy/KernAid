@@ -15,7 +15,7 @@ foreach($name in $functions){
 }
 function Assert-Test([bool]$Value,[string]$Label){if(!$Value){throw "Failed: $Label"}}
 function New-TestState {
-    $script:mock=@{Pair=@();Journal=@{};Events=@();Sample=$false;Saved=$null;Fail='';Jobs=$false;BadIndex=$false}
+    $script:mock=@{Pair=@();Journal=@{};Events=@();Sample=$false;Saved=$null;Fail='';Jobs=$false;BadIndex=$false;DuringSearch=''}
     $script:reply=[ordered]@{Stage='';Reason='';Checks=[ordered]@{};Services=@();Restored=$false;BootUtc='before'}
     foreach($index in 0,1){
         $mock.Pair+=[pscustomobject]@{
@@ -37,6 +37,10 @@ function Assert-Queue([bool]$Running){
 function Test-IndexedSample {
     Assert-Trial (!$mock.BadIndex) 'WrongIndexedSample'
     $reply.Checks.QueryExecuted=$true
+    switch($mock.DuringSearch){
+        'restart' {$mock.Pair[1].ProcessId++}
+        'queue' {$mock.Jobs=$true}
+    }
     return $mock.Sample
 }
 function New-Backup($Before){
@@ -127,6 +131,12 @@ Assert-Rejected {Invoke-Observation} 'real row must match'
 $mock.BadIndex=$false
 Invoke-Observation
 Assert-Test ($reply.Checks.QueueApi -and $reply.Checks.QueryExecuted -and $reply.Checks.IndexMatch) 'functional probes'
+$mock.DuringSearch='restart'
+Assert-Rejected {Invoke-Observation} 'process restarted after initial check'
+Assert-Test ($reply.Reason -ceq 'ProcessRestarted') 'fresh process evidence'
+$mock.DuringSearch='queue'
+Assert-Rejected {Invoke-Observation} 'jobs appeared during search'
+Assert-Test ($reply.Reason -ceq 'JobsPresent') 'fresh queue evidence'
 'RC10 guest controller in-memory tests passed.'
 New-TestState
 $mock.Saved=New-Backup @(Get-Pair)
@@ -141,3 +151,40 @@ Assert-Test (!(Test-Phase 'preserve-delay')) 'no delay write on drift'
 $mock.Pair[1].ConfigSHA256='D'*64
 Preserve-TrialDelay @(Get-Pair) $mock.Saved.Services
 Assert-Test ($mock.Pair[1].DelayedAutoStart -eq 1) 'delay restored'
+
+# Execute only the parameter block and the two pure adapter guards of
+# each standalone script. An omitted or mixed installation cannot select RC24.
+$currentPin='{E7E2DDCE-6724-40EC-893A-56744F752332}'
+foreach($role in 'GuestTrial','PrintTrial'){
+    $tree=[Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\$role.ps1",[ref]$null,[ref]$errors)
+    if($errors.Count){throw "$role does not parse"}
+    foreach($name in 'Get-TrialInterface','Assert-IsolatedAdapter'){
+        $found=@($tree.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true))
+        if($found.Count -ne 1){throw "Missing $name in $role"}
+        . ([scriptblock]::Create($found[0].Extent.Text))
+    }
+    $bind=[scriptblock]::Create($tree.ParamBlock.Extent.Text + [Environment]::NewLine + 'Get-TrialInterface $Installation')
+    $id=[guid]::NewGuid()
+    $argsForRole=if($role -ceq 'PrintTrial'){@($id,'Initial')}else{@('Preflight',$id)}
+    $interfaceId=& $bind @argsForRole 'RC24'
+    Assert-Test ($interfaceId -ceq $currentPin) "$role pin"
+    Assert-Rejected {& $bind @argsForRole 'RC25'} "$role unknown installation"
+    $nic=[pscustomobject]@{Id=$interfaceId;NetworkInterfaceType='Ethernet';OperationalStatus='Down';Mac='00155DB27703'}
+    Add-Member -InputObject $nic -MemberType ScriptMethod -Name GetPhysicalAddress -Value {return $this.Mac}
+    Assert-IsolatedAdapter @($nic)
+    $nic.OperationalStatus='LowerLayerDown'
+    Assert-IsolatedAdapter @($nic)
+    $nic.OperationalStatus='Up'
+    Assert-Rejected {Assert-IsolatedAdapter @($nic)} "$role connected"
+    $nic.OperationalStatus='Down'
+    Assert-Rejected {Assert-IsolatedAdapter @()} "$role no adapter"
+    Assert-Rejected {Assert-IsolatedAdapter @($nic,$nic)} "$role two adapters"
+    foreach($other in @((& $bind @argsForRole),(& $bind @argsForRole 'RC21'))){
+        $nic.Id=$other
+        Assert-Rejected {Assert-IsolatedAdapter @($nic)} "$role other installation"
+    }
+    $nic.Id=$interfaceId
+    $nic.Mac='00155DB27704'
+    Assert-Rejected {Assert-IsolatedAdapter @($nic)} "$role other MAC"
+}
+'PASS RC24 service and print installation binding, isolation and adapter drift.'

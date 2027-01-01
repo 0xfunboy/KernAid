@@ -18,6 +18,8 @@ pub(super) struct Session {
     pending: bool,
     waiting: bool,
     failed: bool,
+    #[cfg(feature = "rescue-windows-offline-lab")]
+    pub(super) technical_review: bool,
 }
 
 struct Change {
@@ -28,6 +30,12 @@ struct Change {
 }
 
 impl Session {
+    #[cfg(feature = "rescue-windows-offline-lab")]
+    pub(super) fn batch_interrupted(&mut self) {
+        self.failed = true;
+        self.incomplete = true;
+    }
+
     pub(super) fn select(&mut self, index: usize) {
         if self.index != Some(index) {
             *self = Self {
@@ -167,6 +175,10 @@ impl Session {
 
     pub(super) fn rows(&self) -> Vec<(bool, String)> {
         let mut rows = vec![(true, "Interventi sul volume selezionato".into())];
+        #[cfg(feature = "rescue-windows-offline-lab")]
+        if self.technical_review {
+            rows.push((false, "Il tecnico ha esaminato manualmente il piano dopo un secondo parere incerto di GemRouter.".into()));
+        }
         if self.changes.is_empty() {
             rows.push((
                 false,

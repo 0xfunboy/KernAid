@@ -14,12 +14,29 @@ installation below has its own profile. Leave credentials and security policy al
 Do not install remote access, configure automatic sign-in, attach host
 shares or operate the host desktop.
 
-## Current layout after RC23
+## Current Windows 11 evaluation installation
 
-The registered guest is offline and has no attached disks or checkpoints.
+The RC24 bench is a separate installation for testing RC23 and later builds.
+The registered guest uses the working VHDX under
+`D:\ailab\TestData\KernAid\Banco`. Its clean recovery copy lives in
+`Trials\Pristine.vhdx` and must remain read-only and detached. Keep the
+protected setup profile with this installation only. Do not copy it to
+other guests or include it in reports, artifacts or version control.
+
+Run `& .\tools\windows-lab\rc10-setup\Test-RC24Access.ps1` from the
+repository root to inspect the bench without changing state. When the
+verified guest is off and the next step requires Windows, pass `-Start`
+once. Require a live authenticated PowerShell Direct response before
+testing. If Windows is still starting, repeat only the read-only probe.
+Do not open VMConnect, send keys at sign-in, or use the historical KVP
+controller for this installation. Use the same exclusive host lock for
+guest trials. Reacquire Hyper-V objects by ID after configuration changes.
+Keep the NIC disconnected except during the bounded diagnostic window
+in the [functional protocol](../../../tools/windows-lab/rc21-checks/README.md).
+Shut down cleanly before detaching a disk for a Linux trial.
+
 The older procedures below describe historical installations. They cannot
-be run against the retained QEMU disk or a missing Hyper-V installation.
-Requalify the guest before invoking any startup or trial controller.
+be run against the retained QEMU disk or the new Windows installation.
 The registered checkpoint directory is now
 `D:\ailab\VMs\KernAid-LAB\Checkpoints`. Keep the detached disk and its
 receipts together under `D:\ailab\TestData\KernAid\Laboratorio`.

@@ -7,7 +7,8 @@
 param(
     [Parameter(Mandatory,Position=0)][ValidateSet('Offline','Online','VerifyOffline')][string]$Action,
     [Parameter(Mandatory,Position=1)][guid]$RunId,
-    [Parameter(Position=2)][string]$ExpectedBinding
+    [Parameter(Position=2)][string]$ExpectedBinding,
+    [Parameter(Position=3)][ValidateSet('RC21','RC24')][string]$Installation='RC21'
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -40,6 +41,15 @@ function Get-TrialHash([byte[]]$Bytes) {
     $sha=[Security.Cryptography.SHA256]::Create()
     try {return [BitConverter]::ToString($sha.ComputeHash($Bytes)).Replace('-','')}
     finally {$sha.Dispose()}
+}
+function Get-TrialInterface([string]$Revision) {
+    # RC22 and RC23 used copies of RC21. The new Windows installation has
+    # the same synthetic hardware but a different, independently observed ID.
+    switch -CaseSensitive ($Revision) {
+        'RC21' {return [guid]'7534D869-4F2A-4495-BEC2-A4BBFF5481E8'}
+        'RC24' {return [guid]'E7E2DDCE-6724-40EC-893A-56744F752332'}
+        default {throw 'UnknownInstallation'}
+    }
 }
 function Test-PrivateIPv4([Net.IPAddress]$Address) {
     if($Address.AddressFamily -ne 'InterNetwork'){return $false}
@@ -485,6 +495,7 @@ function Test-State([bool]$Online) {
     Assert-CleanState
     Assert-Unmanaged
     $id=Get-AdapterIdentity
+    Assert-Trial ($id -eq (Get-TrialInterface $Installation)) 'UnexpectedInterfaceId'
     $profile=Get-ProxyFingerprint
     Assert-Network $id $Online
     $reply.Stage='Binding'

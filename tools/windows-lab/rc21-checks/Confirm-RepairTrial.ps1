@@ -5,17 +5,47 @@
 param([Parameter(Mandatory)][guid]$RunId,
       [ValidateSet('Initial','AfterRestart')][string]$Pass='Initial',
       [switch]$RC22Lab,
-      [switch]$RC23Lab)
+      [switch]$RC23Lab,
+      [switch]$RC24Lab,
+      [switch]$RC24Review)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
-if($RC22Lab -and $RC23Lab){throw 'Ambiguous lab selection'}
-$root=if($RC23Lab){'D:\ailab\TestData\KernAid\Laboratorio\Prove'}elseif($RC22Lab){'D:\ailab\KernAid-RC22-Lab\Prove'}else{'D:\ailab\KernAid-RC21-Lab\Prove'}
+if(@($RC22Lab,$RC23Lab,$RC24Lab,$RC24Review | Where-Object IsPresent).Count -gt 1){throw 'Ambiguous lab selection'}
+$root=if($RC24Lab -or $RC24Review){'D:\ailab\TestData\KernAid\Banco\Prove'}
+      elseif($RC23Lab){'D:\ailab\TestData\KernAid\Laboratorio\Prove'}
+      elseif($RC22Lab){'D:\ailab\KernAid-RC22-Lab\Prove'}
+      else{'D:\ailab\KernAid-RC21-Lab\Prove'}
 if(!(Get-Acl -LiteralPath $root).AreAccessRulesProtected -or (Get-Item -LiteralPath $root).LinkType){
     throw 'Missing private receipts'
 }
+$resultRoot=$root
+if($RC24Review){
+    # Bind the original measurements to the same two immutable inputs as
+    # rc23_review_run.verify_link_receipts, never a later network sample.
+    $linkPins=@{
+        PreflightLinkA='89fee2bd5927497fc14399b9faac0191c51e2f08d633fdbe61f6d4eafebfa71e'
+        VerifyFaultLinkA='a4c673cc7296177fda0b0fd6d9730a5d791fe751272921666a947d8597b02d10'
+    }
+    # The review disk starts from the same verified fault. Only its Windows
+    # observations after Rescue belong to the separate review directory.
+    $trials='D:\ailab\TestData\KernAid\Banco\Trials'
+    $resultRoot="$trials\Review\Prove"
+    foreach($path in $trials,"$trials\Review",$resultRoot){
+        $folder=Get-Item -LiteralPath $path
+        if(!$folder.PSIsContainer -or $folder.LinkType -or $folder.Attributes -band [IO.FileAttributes]::ReparsePoint){
+            throw 'Unexpected review directory'
+        }
+    }
+    if(!(Get-Acl -LiteralPath $resultRoot).AreAccessRulesProtected){throw 'Missing private review receipts'}
+}
 function Read-Receipt([string]$Name,[string]$Action,[guid]$Case) {
-    $file=Get-Item -LiteralPath "$root\$Name.json"
+    $directory=if($Action -in 'VerifyRepair','PrintTrial','Functional'){$resultRoot}else{$root}
+    $file=Get-Item -LiteralPath "$directory\$Name.json"
     if($file.Length -gt 65536 -or $file.LinkType){throw 'Unexpected file'}
+    if($RC24Review -and $linkPins.ContainsKey($Name) -and
+       (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ine $linkPins[$Name]){
+        throw 'Changed network measurement'
+    }
     $r=Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json -DateKind String -NoEnumerate
     $schema=if($Case -eq $servicesId){'KernAid.RC10.Services.v1'}else{'KernAid.RC11.Link.v1'}
     if($r -isnot [pscustomobject] -or $r.Ok -isnot [bool] -or !$r.Ok -or $r.Reason -cne '' -or
@@ -34,8 +64,13 @@ function Assert-Seal($Family) {
         if($receipt.BackupSHA256 -cne $digest){throw 'Different backup'}
     }
 }
-$servicesId=[guid](Get-Content -LiteralPath "$root\case.txt")
-$linkId=[guid](Get-Content -LiteralPath "$root\link.txt")
+function Read-Case([string]$Name) {
+    $item=Get-Item -LiteralPath "$root\$Name.txt"
+    if($item.LinkType -or $item.Length -gt 256){throw 'Unexpected case file'}
+    [guid](Get-Content -LiteralPath $item.FullName -Raw)
+}
+$servicesId=Read-Case case
+$linkId=Read-Case link
 $suffix=if($Pass -eq 'Initial'){'A'}else{'B'}
 if($servicesId -eq $linkId -or [guid]::Empty -in $servicesId,$linkId,$RunId){throw 'Invalid cases'}
 $services=@(
@@ -70,6 +105,7 @@ foreach($index in 0,1){
     $fault=$services[2].Services[$index]
     $fixed=$services[3].Services[$index]
     if($original.Name -cne @('Spooler','WSearch')[$index] -or
+       $original.ConfigSHA256 -cnotmatch '^[A-F0-9]{64}$' -or $original.BinarySHA256 -cnotmatch '^[A-F0-9]{64}$' -or
        $original.Start -ne 2 -or $original.State -cne 'Running' -or
        $fault.Name -cne $original.Name -or $fault.Start -ne 4 -or $fault.State -cne 'Stopped' -or
        $fixed.Name -cne $original.Name -or $fixed.Start -ne 2 -or $fixed.State -cne 'Running' -or
@@ -92,7 +128,29 @@ if($print.PdfVerified -isnot [bool] -or !$print.PdfVerified -or $print.PhysicalP
     $find.IndexMatch -isnot [bool] -or !$find.IndexMatch -or $find.QueueApi -isnot [bool] -or
     !$find.QueueApi -or $find.PrintJobs -ne 0){throw 'Unproven functional result'}
 $nic=$network[3].Network
-if(!$network[3].Checks.NewBoot -or $network[2].Network.PnpCode -ne 22 -or
+if($RC24Review){
+    # The two original observations must support both network facts used
+    # during review. A loopback proxy alone does not establish a dead end.
+    foreach($i in 0,2){
+        $observation=$network[$i]
+        if($observation.Checks.ListenerAbsent -isnot [bool] -or !$observation.Checks.ListenerAbsent -or
+           $observation.Checks.Unmanaged -isnot [bool] -or !$observation.Checks.Unmanaged){
+            throw 'Unverified loopback listener state'
+        }
+        $problem=if($i -eq 0){0L}else{22L}
+        $flags=if($i -eq 0){0L}else{1L}
+        $mode=if($i -eq 0){1L}else{3L}
+        if(![object]::Equals($observation.Network.NativeProblem,$problem) -or
+           ![object]::Equals($observation.Network.PnpCode,$problem) -or
+           ![object]::Equals($observation.WinHTTP.NativeMode,$mode) -or
+           ![object]::Equals($observation.Network.ConfigFlags,$flags)){
+            throw 'Unverified adapter transition'
+        }
+    }
+}
+if($network[3].Checks.NewBoot -isnot [bool] -or !$network[3].Checks.NewBoot -or
+    $network[0].Network.PnpCode -ne 0 -or $network[0].Network.ConfigFlags -ne 0 -or
+    $network[0].WinHTTP.Mode -cne 'DIRECT' -or $network[2].Network.PnpCode -ne 22 -or
     $network[2].Network.ConfigFlags -ne 1 -or $network[2].WinHTTP.Mode -cne 'LOOPBACK' -or
     $nic.PnpCode -ne 0 -or $nic.NativeProblem -ne 0 -or $nic.ConfigFlags -ne 0 -or
     $network[3].WinHTTP.Mode -cne 'DIRECT' -or $nic.IdentitySHA256 -cnotmatch '^[A-F0-9]{64}$' -or

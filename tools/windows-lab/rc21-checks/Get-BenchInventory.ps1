@@ -2,10 +2,11 @@
 # Read-only. Never use existence of another disk or an empty directory as
 # evidence that a registered chain is healthy. This is not a deletion tool.
 [CmdletBinding()]
-param()
+param([switch]$RC24Lab)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
-$root='D:\ailab\KernAid-RC21-Lab'
+$root=if($RC24Lab){'D:\ailab\TestData\KernAid\Banco'}else{'D:\ailab\KernAid-RC21-Lab'}
+$label=if($RC24Lab){'RC24'}else{'RC21'}
 $vm=Get-VM -Id '5ec11988-c299-459c-a80c-d6a5723bfdc2'
 if($vm.Name -cne 'KernAid-LAB' -or $vm.Generation -ne 2 -or
    $vm.Path -ine 'D:\ailab\VMs\KernAid-LAB\Config\KernAid-LAB'){
@@ -46,6 +47,14 @@ function Read-Chain([string]$Source,[string]$Start) {
 }
 $active=@(Get-VMHardDiskDrive -VM $vm)
 if($active.Count -ne 1){throw 'Unexpected live storage'}
+if($RC24Lab){
+    $work="$root\Work.vhdx"
+    if($active[0].Path -ine $work -or !(Test-LocalPath $work)){throw 'Missing RC24 work disk'}
+    $disk=Get-VHD -Path $work -ErrorAction Stop
+    if($disk.DiskIdentifier -ne 'D1B34B60-3C63-4B1B-A2E0-55DBFEE0FB76' -or $disk.ParentPath){
+        throw 'Unexpected RC24 disk identity'
+    }
+}
 $rows=@(
     Read-Chain 'Active' $active[0].Path
     foreach($snapshot in Get-VMSnapshot -VM $vm){
@@ -56,7 +65,7 @@ $rows=@(
     foreach($name in 'Setup\AiAgent.dpapi.xml','Trials\Pristine.vhdx','Prove\Pristine.sha256','Work.vhdx'){
         $path=Join-Path $root $name
         $status=if((Test-LocalPath $path) -and (Test-Path -LiteralPath $path -PathType Leaf)){'Retain'}else{'Missing'}
-        [pscustomobject]@{Source='RC21'; Path=$path; Status=$status}
+        [pscustomobject]@{Source=$label; Path=$path; Status=$status}
     }
 )
 $rows

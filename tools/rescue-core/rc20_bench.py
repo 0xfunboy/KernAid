@@ -1,16 +1,17 @@
-"""Fixed identities of Windows installations and power-cut copies testing RC20 through RC23.
+"""Fixed identities of Windows installations and power-cut copies testing RC20 through RC24.
 
 The second bench can compare RC20 O3 and RC21 O4. No directory, device
 name or effective USB pin comes from guest evidence.
 """
 from pathlib import Path
 import re
-from rescue_paths import RC23_LAB, RC23_RELEASE
+from rescue_paths import RC23_LAB, RC23_RELEASE, RC24_LAB
 
 RC20 = Path("D:/ailab/KernAid-RC20-Lab")
 RC21 = Path("D:/ailab/KernAid-RC21-Lab")
 RC22 = Path("D:/ailab/KernAid-RC22-Lab")
 RC23 = RC23_LAB
+RC24 = RC24_LAB
 RC23_IMAGE = "KernAid-USB-PRIVATE-RC23-P97-x64.img"
 RC23_PRIVATE = RC23_RELEASE / "Laboratorio-PRIVATO" / RC23_IMAGE
 RC23_BUILDS = {
@@ -32,6 +33,10 @@ def add_option(cli):
 
 def check_build(lab, build, pin):
     """Return the sole eligible basename before accessing any files."""
+    if lab == RC24:
+        if build != "R2":
+            raise ValueError("the fresh bench only accepts published RC23 R2 media")
+        return check_build(RC23, build, pin)
     if lab == RC23:
         if (build in RC23_BUILDS and pin == RC23_BUILDS[build]
                 and re.fullmatch("[0-9a-f]{64}", pin)
@@ -68,6 +73,8 @@ def identity(lab):
     if lab == RC23:
         # A receipt is bound to the installation, never a renamed folder.
         return {"bench": "KernAid-RC23-Lab"}
+    if lab == RC24:
+        return {"bench": "KernAid-RC24-Lab"}
     if lab in (RC21, RC22):
         return {"bench": lab.name}
     raise ValueError("unknown Windows installation")

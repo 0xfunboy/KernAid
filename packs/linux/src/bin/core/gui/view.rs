@@ -1033,7 +1033,121 @@ fn compose(c: &mut Canvas, app: &mut App, r: Rect) {
     }
 }
 
+#[cfg(feature = "rescue-windows-offline-lab")]
+fn clarify(c: &mut Canvas, app: &mut App, r: Rect, mask: u8, bits: u8) {
+    use super::full::Command::*;
+    let Rect(x, y, w, h) = r;
+    panel(c, r);
+    c.text(x + 22, y + 21, 18, true, INK, "Quali impostazioni servono?");
+    let Some(rows) = assistant::batch_context(mask) else {
+        return;
+    };
+    let mut lines = Vec::new();
+    let mut facts = rows
+        .into_iter()
+        .map(|(bit, fact)| {
+            (
+                bit,
+                bit.trailing_zeros() + 1,
+                bits & bit != 0,
+                fact.to_owned(),
+            )
+        })
+        .collect::<Vec<_>>();
+    for (bit, label) in [(4, 5), (8, 6)] {
+        if mask & bit != 0
+            && let Some(measured) = assistant::previous_observation(bit)
+        {
+            facts.push((
+                bit,
+                label,
+                app.network_observations() & bit != 0,
+                format!("Facoltativo · {measured}"),
+            ));
+        }
+    }
+    for (bit, label, selected, fact) in facts {
+        for (i, line) in c.wrap(&fact, 15, w - 122).into_iter().enumerate() {
+            lines.push((bit, label, selected, i, line));
+        }
+        lines.push((bit, label, selected, usize::MAX, String::new()));
+    }
+    let visible = ((h - 158) / 22).max(1) as usize;
+    app.limit = lines.len().saturating_sub(visible);
+    app.offset = app.offset.min(app.limit);
+    if app.limit > 0 {
+        arrows(c, app, x + w - 22, y + 14, visible as i32);
+    }
+    c.rect(Rect(x + 22, y + 57, w - 44, 1), 0, EDGE);
+    for (n, (bit, label, selected, i, line)) in
+        lines.iter().skip(app.offset).take(visible).enumerate()
+    {
+        let top = y + 74 + n as i32 * 22;
+        if *i == usize::MAX {
+            continue;
+        }
+        if *i == 0 {
+            button(
+                c,
+                app,
+                Rect(x + 20, top - 5, 60, 30),
+                Action::Batch(if *label > 4 {
+                    ToggleEvidence(*bit)
+                } else {
+                    ToggleContext(*bit)
+                }),
+                &format!("{label}  {}", if *selected { "Sì" } else { "–" }),
+                *selected,
+            );
+        }
+        c.text(
+            x + 91,
+            top,
+            15,
+            false,
+            if *selected { TEAL } else { INK },
+            line,
+        );
+    }
+    let top = y + h - 62;
+    c.rect(Rect(x + 22, top - 17, w - 44, 1), 0, EDGE);
+    button(
+        c,
+        app,
+        Rect(x + 22, top, 130, 40),
+        Action::Batch(Back),
+        "Elenco   L",
+        false,
+    );
+    if bits == mask && app.offset == app.limit {
+        button(
+            c,
+            app,
+            Rect(x + w - 216, top, 194, 40),
+            Action::Batch(PreviewContext),
+            "Anteprima   Invio",
+            true,
+        );
+    } else {
+        let status = if bits == mask {
+            "Scorri fino alla fine.".into()
+        } else {
+            format!(
+                "Conferma solo i fatti certi   ·   {} di {}",
+                bits.count_ones(),
+                mask.count_ones()
+            )
+        };
+        let line = c.fit(&status, 13, true, w - 192);
+        c.text(x + 166, top + 13, 13, true, MUTED, &line);
+    }
+}
+
 fn document(c: &mut Canvas, app: &mut App, r: Rect) {
+    #[cfg(feature = "rescue-windows-offline-lab")]
+    if let Some((mask, bits)) = app.context_selection() {
+        return clarify(c, app, r, mask, bits);
+    }
     let Rect(x, y, w, h) = r;
     panel(c, r);
     let review = app.page == Page::Review;
@@ -1046,19 +1160,30 @@ fn document(c: &mut Canvas, app: &mut App, r: Rect) {
     };
     c.text(x + 22, y + 22, 19, true, INK, title);
     let text = if let Some(q) = app.question.as_ref().filter(|_| review) {
-        let mut s = format!(
-            "gemr.airewardrop.xyz  ·  {}\n{}\n\n{}",
-            assistant::model().unwrap_or_default(),
-            super::super::tools::DISCLOSURE,
-            q.summary
-        );
-        if !q.prior.is_empty() {
-            s.push_str(&format!("\nDomanda precedente\n{}\n", q.prior));
+        let preview = match q.confirmed_context {
+            Some(mask) => assistant::batch_preview_with_context(&q.summary, Some(mask)),
+            None => assistant::batch_preview(&q.summary),
+        };
+        if let Some(disclosure) = preview {
+            format!(
+                "gemr.airewardrop.xyz  ·  {}\n\n{disclosure}",
+                assistant::model().unwrap_or_default()
+            )
+        } else {
+            let mut s = format!(
+                "gemr.airewardrop.xyz  ·  {}\n{}\n\n{}",
+                assistant::model().unwrap_or_default(),
+                super::super::tools::DISCLOSURE,
+                q.summary
+            );
+            if !q.prior.is_empty() {
+                s.push_str(&format!("\nDomanda precedente\n{}\n", q.prior));
+            }
+            if !q.symptom.is_empty() {
+                s.push_str(&format!("\nDomanda\n{}", q.symptom));
+            }
+            s
         }
-        if !q.symptom.is_empty() {
-            s.push_str(&format!("\nDomanda\n{}", q.symptom));
-        }
-        s
     } else if let Some(a) = &app.reply {
         a.body.clone()
     } else {
@@ -1160,8 +1285,19 @@ fn document(c: &mut Canvas, app: &mut App, r: Rect) {
     } else {
         #[cfg(feature = "rescue-windows-offline-lab")]
         if app.discussing() {
+            let ready = app.ready_for_recheck();
+            let clarify = app.can_clarify();
+            let manual = app.technical_review_available();
             let label = c.fit(
-                "Il parere AI non modifica il piano locale.",
+                if ready {
+                    "Prima della conferma ricontrollo il disco."
+                } else if clarify {
+                    "Servono informazioni dal tecnico."
+                } else if manual {
+                    "Automazione sospesa. Verifica i dubbi."
+                } else {
+                    "Riesame richiesto. Nessuna modifica."
+                },
                 13,
                 true,
                 w - 272,
@@ -1171,8 +1307,24 @@ fn document(c: &mut Canvas, app: &mut App, r: Rect) {
                 c,
                 app,
                 Rect(x + w - 224, top, 202, 40),
-                Action::Batch(super::full::Command::Review),
-                "Piano Full Auto   P",
+                Action::Batch(if ready {
+                    super::full::Command::Review
+                } else if clarify {
+                    super::full::Command::Clarify
+                } else if manual {
+                    super::full::Command::TechnicalReview
+                } else {
+                    super::full::Command::Back
+                }),
+                if ready {
+                    "Verifica il piano   P"
+                } else if clarify {
+                    "Chiarisci   C"
+                } else if manual {
+                    "Esame manuale   M"
+                } else {
+                    "Torna all’elenco   L"
+                },
                 true,
             );
             return;
@@ -1400,8 +1552,24 @@ pub(super) fn draw(c: &mut Canvas, app: &mut App) {
                     "Tastiera italiana    ·    Invio   Anteprima    ·    Esc   Panoramica"
                 }
                 #[cfg(feature = "rescue-windows-offline-lab")]
+                Page::Reply if app.context_selection().is_some() => {
+                    "Numeri per selezionare   ·   Invio per l’anteprima   ·   Nessuna modifica al disco."
+                }
+                #[cfg(feature = "rescue-windows-offline-lab")]
+                Page::Reply if app.can_clarify() => {
+                    "C   Aggiungi i fatti verificati   ·   L   Torna all’elenco"
+                }
+                #[cfg(feature = "rescue-windows-offline-lab")]
+                Page::Reply if app.ready_for_recheck() => {
+                    "P   Ricontrolla il piano   ·   L   Torna all’elenco   ·   Per scrivere serve la conferma locale."
+                }
+                #[cfg(feature = "rescue-windows-offline-lab")]
+                Page::Reply if app.technical_review_available() => {
+                    "M   Esamina il piano in modalità assistita   ·   L   Torna all’elenco senza modifiche"
+                }
+                #[cfg(feature = "rescue-windows-offline-lab")]
                 Page::Reply if app.discussing() => {
-                    "P   Esamina il piano locale   ·   La conferma è separata dall’invio all’AI."
+                    "L   Torna all’elenco   ·   Riesamina i singoli componenti prima di proseguire."
                 }
                 Page::Reply if app.followup.is_some() => {
                     "W   Torna al volume   ·   Il piano locale richiede una conferma separata."

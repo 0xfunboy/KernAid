@@ -1,10 +1,40 @@
 # RC10 · Prova di stampa e ricerca su Windows 11
 
-Questa prova riguarda esclusivamente la nuova installazione scartabile
+Questa prova riguarda esclusivamente le installazioni scartabili
 `KERNAID-RC10` di KernAid-LAB. Il protocollo precedente di IndiceLab rimane
 separato. Non collegare la scheda di rete e non usare desktop, appunti o
 cartelle condivise. Il file va inviato con PowerShell Direct dal controller
 del laboratorio. Le credenziali rimangono nella sessione già autenticata.
+
+## Prova combinata sul banco RC24
+
+Il controller verifica la VM e il disco `D:\ailab\TestData\KernAid\Banco\Work.vhdx`
+prima della sessione con il profilo dedicato `Setup\AiAgent.dpapi.xml`.
+Il nome Windows resta `KERNAID-RC10`. Passare `RC24` come terzo argomento
+di **tutti e tre** gli script del guest. La selezione predefinita resta
+`RC10`. Per l'installazione RC21 passare esplicitamente `RC21` anche alla
+prova di stampa. Il controllo della scheda blocca le installazioni incrociate.
+
+Usare due GUID distinte. La prima lega i servizi alla pagina PDF e al
+documento indicizzato, la seconda lega Ethernet e WinHTTP al proprio backup.
+Conservare le due GUID in `Prove\case.txt` e `Prove\link.txt` rispettivamente.
+Usare una terza GUID per la convalida da parte del controller.
+
+| Fase offline | Chiamate PowerShell Direct in ordine |
+| --- | --- |
+| Prima del checkpoint | `GuestTrial.ps1 Preflight <servizi> RC24`, `GuestLink.ps1 Preflight <rete> RC24` |
+| Dopo la verifica del checkpoint | `GuestTrial.ps1 Inject <servizi> RC24`, `GuestTrial.ps1 VerifyFault <servizi> RC24` |
+| Nello stesso avvio | `GuestLink.ps1 Inject <rete> RC24`, `GuestLink.ps1 VerifyFault <rete> RC24` |
+| Nuovo avvio dopo la riparazione della copia e la verifica offline | `GuestLink.ps1 VerifyRepair <rete> RC24`, `GuestTrial.ps1 VerifyRepair <servizi> RC24` |
+| Stesso avvio delle due verifiche | `PrintTrial.ps1 <servizi> Initial RC24`, `GuestTrial.ps1 Functional <servizi> RC24` |
+
+Verificare ciascuna ricevuta prima di procedere. Quando la scheda è
+disabilitata il protocollo dei servizi si ferma. Tenere la scheda scollegata
+dal commutatore anche dopo il recupero. Per un'altra verifica dopo il
+riavvio, ripetere le ultime due righe usando `AfterRestart` al posto di
+`Initial`. La nuova stampa richiede l'impronta della pagina precedente.
+Per la correlazione delle ricevute e la ricerca WUA seguire il
+[protocollo del controller](../rc21-checks/README.md).
 
 ## Controlli del controller
 

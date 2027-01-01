@@ -1,9 +1,10 @@
-"""Verify interrupted offline Windows repairs on the detached RC22/RC23 Work.vhdx.
+"""Verify offline Windows repairs on the detached RC22/RC23/RC24 Work.vhdx.
 
 python -B rc22_readback.py --test fault22 --expect fault22:0
 python -B rc22_readback.py --test cut3a --expect fault22:0 cut3a:2A
 python -B rc22_readback.py --test undo3a --expect fault22:0 cut3a:2A undo3a:0
 python -B rc22_readback.py --rc23-lab --test cut23 --expect fault23:0 cut23:3A1
+python -B rc22_readback.py --rc24-lab --test fixed24 --expect fault24:0 fixed24:4
 
 The number counts verified repairs in order (Spooler, WSearch, Ethernet,
 WinHTTP). A or U means the *next* repair is pending application or undo.
@@ -46,8 +47,18 @@ def select_rc23():
     DOMAIN = b"KernAid.RC23.interruption-receipts.v1\0"
 
 
+def select_rc24():
+    """Fresh Windows installation. Never reuse the older retained objects."""
+    global LAB, DOMAIN
+    LAB = evidence.LAB = cap.LAB = reader.LAB = io.LAB = check.LAB = evidence.bench.RC24
+    evidence.PROOFS = LAB / "Prove"
+    reader.BLOBS = "rc24-objects"
+    DOMAIN = b"KernAid.RC24.batch-receipts.v1\0"
+
+
 def rc23():
-    return LAB == getattr(evidence.bench, "RC23", None)
+    """Sector-aware RC23 media is also used on the fresh bench."""
+    return LAB in (getattr(evidence.bench, "RC23", None), getattr(evidence.bench, "RC24", None))
 
 
 class State(NamedTuple):
@@ -86,6 +97,9 @@ def parse(labels, test=None):
         item.validate()
         pairs.append((name, item))
     require(pairs[0][1] == State(0), "need initial fault without journals")
+    if LAB == getattr(evidence.bench, "RC24", None):
+        require([state for _, state in pairs] == [State(0), State(4), State(0), State(4)][:len(pairs)],
+                "expected full repair, rollback and reapplication on the fresh bench")
     require(test is None or test == pairs[-1][0], "--test must identify the last observation")
     return pairs
 
@@ -390,13 +404,17 @@ def verify(pairs):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     cli.add_argument("--test", help="capture this new observation from detached Work.vhdx")
-    cli.add_argument("--rc23-lab", action="store_true", help="use only the RC23 sector-interruption lab")
+    labs = cli.add_mutually_exclusive_group()
+    labs.add_argument("--rc23-lab", action="store_true", help="use only the RC23 sector-interruption lab")
+    labs.add_argument("--rc24-lab", action="store_true", help="use only the fresh RC24 batch lab")
     cli.add_argument("--expect", nargs="+", required=True, metavar="NAME:COUNT[AU[SECTORS]]")
     cli.add_argument("--chain-sha256", help="recheck against an independently recorded digest")
     args = cli.parse_args()
     try:
         if args.rc23_lab:
             select_rc23()
+        if args.rc24_lab:
+            select_rc24()
         pairs = parse(args.expect, args.test)
         if args.test:
             capture(args.test)
@@ -405,5 +423,5 @@ if __name__ == "__main__":
             require(args.chain_sha256 == summary["chain_sha256"], "unexpected chain digest")
         print(json.dumps(summary, indent=2, sort_keys=True))
     except (OSError, ValueError, KeyError, TypeError, IndexError, struct.error) as error:
-        raise SystemExit(("RC23" if args.rc23_lab else "RC22") + " readback failed: " +
+        raise SystemExit(("RC24" if args.rc24_lab else "RC23" if args.rc23_lab else "RC22") + " readback failed: " +
                          (str(error) if type(error) is ValueError else type(error).__name__))

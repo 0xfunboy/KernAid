@@ -148,14 +148,14 @@ class Receipts(unittest.TestCase):
         patch.object(rc.reader.link, "projection", self.derive).start()
         self.add("fault", "0", 0, [])
 
-    def enable_rc23(self):
+    def enable_rc23(self, fresh=False):
         for module in (rc, rc.cap, rc.io, rc.reader, rc.evidence, rc.check):
             patch.object(module, "LAB", module.LAB).start()
         for module, name in ((rc, "DOMAIN"), (rc.reader, "BLOBS"), (rc.evidence, "PROOFS")):
             patch.object(module, name, getattr(module, name)).start()
-        rc.select_rc23()
+        rc.select_rc24() if fresh else rc.select_rc23()
         self.blobs, self.entries, self.labels = {}, {}, []
-        self.add("fault23", "0", 0, [])
+        self.add("fault24" if fresh else "fault23", "0", 0, [])
 
     @staticmethod
     def prefix(indices):
@@ -246,6 +246,28 @@ class Receipts(unittest.TestCase):
 
     def verify(self):
         return rc.verify(rc.parse(self.labels))
+
+    def test_rc24_independent_observations_full_restore_and_reapply(self):
+        self.enable_rc23(fresh=True)
+        self.assertEqual(rc.LAB, rc.evidence.bench.RC24)
+        self.assertEqual(rc.reader.BLOBS, "rc24-objects")
+        for item in ("cut:3A1", "partial:2", "unchanged:0"):
+            with self.assertRaises(ValueError):
+                rc.parse([*self.labels, item])
+        first = self.add("fixed24", "4", 4, ["AV"] * 4)
+        self.add("restored24", "0", 0, ["AVUR"] * 4)
+        self.assertTrue(self.verify()["verified_rollback"])
+        self.add("final24", "4", 4, ["AVURAV"] * 4)
+        result = self.verify()
+        self.assertEqual(result["complete_rollbacks"], 1)
+        self.assertEqual(set(result["checked_deltas"]), set(rc.ORDER))
+        fault, fixed, restored, final = result["steps"]
+        self.assertEqual(fault["registry"], restored["registry"])
+        self.assertEqual(fixed["registry"], final["registry"])
+        self.assertNotEqual(fault["registry"], final["registry"])
+        first["bench"] = "KernAid-RC23-Lab"
+        with self.assertRaisesRegex(ValueError, "different Windows installation"):
+            self.verify()
 
     def test_repeated_repairs_partial_and_full_restore(self):
         self.add("cut1", "1", 1, ["AV"])

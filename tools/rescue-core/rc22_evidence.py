@@ -1,7 +1,8 @@
-"""Verify QEMU interruption, recovery and independent disk evidence for RC22 or RC23.
+"""Verify QEMU repairs, recovery and independent disk evidence for RC22 through RC24.
 
 python -B rc22_evidence.py --initial fault22 --pass O4-apply-1:cut2:2 --pass R1-undo-1:undo2:0
 python -B rc22_evidence.py --rc23-lab --initial fault23 --pass R1-apply-1:proxycut:3A1
+python -B rc22_evidence.py --rc24-lab --initial fault24 --pass R2-apply-1:fixed24:4
 
 The last digit in 3A1 or 3U2 counts the changed sectors still present on
 disk. In an undo this is the total minus the durable writes before the cut.
@@ -30,18 +31,32 @@ DURABLE = b"KERNAID_REGISTRY_WRITE_DURABLE"
 EVENT = re.compile(rb"KERNAID_BATCH_([A-Z_]+)\b([^\r\n]*)")
 SIGNALS = (b"KERNAID_BATCH_", b"KERNAID_NTFS_MOUNT", b"KERNAID_NTFS_PROBE",
            b"KA_RC6_WRITER", DURABLE, common.DIRECT)
-RC23 = False
+RC23 = False  # sector-aware media, including published R2 on the RC24 bench
+RC24 = False
+RC24_SCHEMA = "KernAid.RC24.repair.v1"
 
 
 def select_rc23():
     """CLI startup only. Use separate roots, readback policy and evidence domain."""
-    global RC23, ROOT, DOMAIN, TRIAL
+    global RC23, RC24, ROOT, DOMAIN, TRIAL
     rb.select_rc23()
     require(rb.LAB == common.LAB == check.LAB == common.bench.RC23, "inconsistent RC23 lab")
     ROOT = common.PROOFS = rb.LAB / "Prove"
     DOMAIN = b"KernAid.RC23.power-evidence.v1\0"
     TRIAL = re.compile(r"(R[12])-(apply|undo)-([1-9][0-9]?)")
     RC23 = True
+    RC24 = False
+
+
+def select_rc24():
+    """Keep the Windows reinstall separate from the RC23 interruption matrix."""
+    global RC23, RC24, ROOT, DOMAIN, TRIAL
+    rb.select_rc24()
+    require(rb.LAB == common.LAB == check.LAB == common.bench.RC24, "inconsistent RC24 lab")
+    ROOT = common.PROOFS = rb.LAB / "Prove"
+    DOMAIN = b"KernAid.RC24.repair-evidence.v1\0"
+    TRIAL = re.compile(r"(R2)-(apply|undo)-([1-9][0-9]?)")
+    RC23 = RC24 = True
 
 
 class Plan(NamedTuple):
@@ -330,6 +345,10 @@ def run_pass(name, previous, before, state, chain, *, proxy_sectors=None):
     require(proof["step"] == step and same(proof["attempt"], int(attempt)), "wrong trial step or attempt")
     require(check.pin(previous) and proof["before"] == previous and check.pin(proof["after"])
             and proof["after"] != previous, "broken disk pin chain")
+    if RC24:
+        require(same(proof["prefix"], 4) and same(proof["cut"], 0) and same(proof["cut_sector"], 0)
+                and proof["pending_write"] is False and "single_recovery" not in proof,
+                "expected an orderly full batch on the fresh bench")
     job = proof["exercise"]
     counters = check.read_json(folder / "io.json", chain)
     raw = common.read_private(folder / "serial.log", 2 << 20, chain)
@@ -421,7 +440,7 @@ def sector_evidence(state, reading, deltas, previous):
 
 
 def verify(initial, passes, final_sha256=None):
-    lab = common.bench.RC23 if RC23 else common.bench.RC22
+    lab = common.bench.RC24 if RC24 else common.bench.RC23 if RC23 else common.bench.RC22
     require(rb.LAB == common.LAB == check.LAB == lab and ROOT == common.PROOFS == lab / "Prove",
             "inconsistent evidence profile")
     trials, pairs = parse(initial, passes)
@@ -455,7 +474,42 @@ def verify(initial, passes, final_sha256=None):
         last = executions[-1]
         summary.update(pending_side=last["pending_side"], pending_sectors=last["pending_sectors"],
                        total_sectors=last["total_sectors"])
+    if RC24:
+        summary.update(schema=RC24_SCHEMA, initial_sha256=executions[0]["before"], **common.bench.identity(lab))
     return summary
+
+
+def qualify_repair(summary, pin):
+    """Require one complete repair, exact restoration, then an independent second repair.
+
+    Called after verify() replays every transcript and checks retained backups,
+    sector counts, detached disk observations and disk pins in chronological order.
+    No interruption or post-boot functional coverage is inferred from this series.
+    """
+    require(RC24 and summary.get("schema") == RC24_SCHEMA, "not a fresh Windows series")
+    common.bench.check_identity(common.bench.RC24, summary)
+    common.bench.check_build(common.bench.RC24, "R2", pin)
+    steps = summary["passes"]
+    require(len(steps) == 3 and same(summary["complete_rollbacks"], 1) and same(summary["power_cuts"], 0)
+            and summary["pending"] is None and summary["verified_rollback"] is False
+            and summary["windows_function_tested"] is False, "incomplete repair series")
+    previous = summary["initial_sha256"]
+    for step, security in zip(steps, ("WPA2-PSK", None, "WPA3-SAE")):
+        undo = security is None
+        order = common.ACTIONS[::-1] if undo else common.ACTIONS
+        expected = [a + ("-undo" if undo else "-apply") for a in order]
+        require(step["usb_sha256"] == pin and step["before"] == previous
+                and step["full_auto"] is True and step["offline_execution"] is True
+                and same(step["local_approvals"], 1) and same(step["rechecked"], expected)
+                and step["power_cut"] is step["single_recovery"] is False
+                and step["pending"] is step["pending_action"] is None and step["restored"] is undo
+                and step["gemrouter"] is (not undo)
+                and (step["radio"] is None if undo else step["radio"]["security"] == security),
+                "expected two complete wireless chat repairs around one offline rollback")
+        previous = step["after"]
+    require(previous == summary["final_sha256"], "wrong final evidence pin")
+    return dict(usb_sha256=pin, boots=len(steps), power_cuts=summary["power_cuts"],
+                gemrouter_runs=sum(s["gemrouter"] for s in steps), complete_rollbacks=summary["complete_rollbacks"])
 
 
 def qualify_media(summary, pin):
@@ -519,23 +573,29 @@ def qualify_media(summary, pin):
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    cli.add_argument("--rc23-lab", action="store_true", help="use the RC23 sector-aware readback and media")
+    labs = cli.add_mutually_exclusive_group()
+    labs.add_argument("--rc23-lab", action="store_true", help="use the RC23 sector-aware readback and media")
+    labs.add_argument("--rc24-lab", action="store_true", help="use the fresh Windows batch bench only")
     cli.add_argument("--initial", required=True, help="first detached fault observation")
     cli.add_argument("--pass", action="append", required=True, dest="trials", metavar="TRIAL:NAME:COUNT[AU][SECTORS]")
     cli.add_argument("--final-sha256", help="independently recorded final VHDX digest")
     cli.add_argument("--chain-sha256", help="independently recorded receipt chain digest")
-    cli.add_argument("--qualify-media", help="require the RC23 sector matrix on this final USB SHA-256")
+    cli.add_argument("--qualify-media", help="require the selected bench's entire series on this USB SHA-256")
     args = cli.parse_args()
     try:
         if args.rc23_lab:
             select_rc23()
+        if args.rc24_lab:
+            select_rc24()
         summary = verify(args.initial, args.trials, args.final_sha256)
         require(args.chain_sha256 is None or args.chain_sha256 == summary["chain_sha256"],
                 "unexpected chain digest")
         if args.qualify_media is not None:
-            require(args.rc23_lab and args.final_sha256 is not None, "qualification requires RC23 and final VHDX pin")
-            summary["media_trial"] = qualify_media(summary, args.qualify_media)
+            require((args.rc23_lab or args.rc24_lab) and args.final_sha256 is not None,
+                    "qualification requires RC23 or RC24 and final VHDX pin")
+            qualify = qualify_repair if args.rc24_lab else qualify_media
+            summary["media_trial"] = qualify(summary, args.qualify_media)
         print(json.dumps(summary, indent=2, sort_keys=True))
     except (OSError, ValueError, KeyError, TypeError, IndexError, struct.error) as error:
-        raise SystemExit(("RC23" if args.rc23_lab else "RC22") + " evidence failed: " +
+        raise SystemExit(("RC24" if args.rc24_lab else "RC23" if args.rc23_lab else "RC22") + " evidence failed: " +
                          (str(error) if type(error) is ValueError else type(error).__name__))

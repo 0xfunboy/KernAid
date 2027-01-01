@@ -11,6 +11,9 @@ For the RC23 copy use --rc23-lab. To interrupt WinHTTP after the second
 sector use --step apply --interrupt-after 4 --pending-write --cut-sector 2.
 The pending transaction requires explicit readback before --recover-from.
 
+For the fresh Windows installation use --rc24-lab --build R2. Only full
+apply, undo and reapply are eligible, using the published RC23 USB.
+
 Use undo, then apply --attempt 2 with independently checked full disk pins and
 a readback between passes. One local choice starts all four operations.
 Wi-Fi is for consultation only. Restoration uses UEFI with no virtual NIC.
@@ -67,9 +70,17 @@ def select_rc23():
     DISK = LAB / "Work.vhdx"
 
 
+def select_rc24():
+    """Fresh, independent installation for the complete batch sequence."""
+    global LAB, DISK
+    LAB = storage.LAB = bench.RC24
+    DISK = LAB / "Work.vhdx"
+
+
 def geometry():
     """Cross-check the pinned copy with the native VHDX reader. No attachment."""
-    require(LAB in (bench.RC20, bench.RC21, bench.RC22, bench.RC23) and DISK == LAB / "Work.vhdx", "wrong lab disk")
+    require(LAB in (bench.RC20, bench.RC21, bench.RC22, bench.RC23, bench.RC24)
+            and DISK == LAB / "Work.vhdx", "wrong lab disk")
     check_regular(DISK)
     script = r"""
 $ErrorActionPreference='Stop'
@@ -307,6 +318,9 @@ def run(build, usb_pin, disk_pin, step, attempt, *, prefix=4, cut=0, pending_wri
         index = prefix - cut if step == "undo" else cut - 1
         require(index in (0, 1), "no qualified pending recovery for network steps")
     pattern = r"[OR][1-9][0-9]?" if power_lab else r"O[1-9][0-9]?"
+    if LAB == bench.RC24:
+        pattern = "R2"
+        require(not recover_from, "no single-step recovery on the fresh bench")
     require(re.fullmatch(pattern, build) and 1 <= attempt <= 99 and step in STEPS,
             "invalid trial pass")
     require(all(re.fullmatch("[a-f0-9]{64}", s) for s in (usb_pin, disk_pin)), "bad pins")
@@ -343,7 +357,7 @@ def run(build, usb_pin, disk_pin, step, attempt, *, prefix=4, cut=0, pending_wri
     check_regular(temporary, folder=True)
     os.environ["TEMP"] = os.environ["TMP"] = str(temporary)
     master = (bench.RC21 if LAB == bench.RC22 and build == "O4" else LAB) / build / image_name
-    if LAB == bench.RC23 and build == "R2" and not os.path.lexists(master):
+    if LAB == bench.RC24 or (LAB == bench.RC23 and build == "R2" and not os.path.lexists(master)):
         master = bench.RC23_PRIVATE
     check_regular(master)
     require(all(digest(x) == PINS[x] for x in (QEMU, IMG, CODE, VARS)), "bad lab tools")
@@ -419,9 +433,9 @@ def run(build, usb_pin, disk_pin, step, attempt, *, prefix=4, cut=0, pending_wri
     result = dict(build=build, attempt=attempt, usb_sha256=usb_pin, before=disk_pin,
                   after=detached_digest(), step=step, exercise=proof, io_samples=samples,
                   shutdown=shutdown, geometry=layout, **bench.identity(LAB))
-    if LAB == bench.RC23:
+    if LAB in (bench.RC23, bench.RC24):
         result["cut_sector"] = cut_sector
-    if power_lab:
+    if power_lab or LAB == bench.RC24:
         result.update(prefix=prefix, cut=cut, pending_write=pending_write)
         if recover_from:
             result["single_recovery"] = True
@@ -442,6 +456,7 @@ def main():
     cli.add_argument("--attempt", type=int, default=1)
     cli.add_argument("--rc22-lab", action="store_true")
     cli.add_argument("--rc23-lab", action="store_true")
+    cli.add_argument("--rc24-lab", action="store_true")
     cli.add_argument("--cut-sector", type=int, default=0,
                      help="RC23 only, number of durable writes in the interrupted step")
     cli.add_argument("--prefix", type=int, default=4)
@@ -451,7 +466,9 @@ def main():
     cli.add_argument("--recover-from", action="append", metavar="TRIAL:NAME:COUNT[AU]",
                      help="verify the complete history before recovering one pending transaction")
     cfg = cli.parse_args()
-    require(sum((cfg.rc21_lab, cfg.rc22_lab, cfg.rc23_lab)) <= 1, "conflicting labs")
+    require(sum((cfg.rc21_lab, cfg.rc22_lab, cfg.rc23_lab, cfg.rc24_lab)) <= 1, "conflicting labs")
+    if cfg.rc24_lab:
+        select_rc24()
     if cfg.rc23_lab:
         select_rc23()
     if cfg.rc22_lab:

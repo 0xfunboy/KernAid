@@ -6,7 +6,7 @@ $ErrorActionPreference='Stop'
 $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\VerifyUpdate.ps1",[ref]$null,[ref]$errors)
 if($errors.Count){throw 'Payload parse error'}
-foreach($name in 'Assert-Trial','Get-TrialHash','Test-PrivateIPv4','Test-DirectBlob','Assert-Network',
+foreach($name in 'Assert-Trial','Get-TrialHash','Get-TrialInterface','Test-PrivateIPv4','Test-DirectBlob','Assert-Network',
     'Get-Binding','Test-State','Test-UpdateResult','Invoke-Observation'){
     $nodes=@($ast.EndBlock.Statements|Where-Object {
         $_ -is [Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -ceq $name
@@ -75,9 +75,23 @@ function Get-TestReceipt {
 }
 $passed=0
 $deviceId='fixture-vmbus'
-$adapter=[guid]::NewGuid()
+$adapter=[guid]'E7E2DDCE-6724-40EC-893A-56744F752332'
+$Installation='RC24'
 $run=[guid]::NewGuid()
 $binding=''
+Reset-Trial Offline
+$trial.Id=[guid]'7534D869-4F2A-4495-BEC2-A4BBFF5481E8'
+$trial.Adapters[0].Id=$trial.Id
+Confirm-Refusal {Invoke-Observation} 'UnexpectedInterfaceId' 0
+$Installation='RC21'
+Reset-Trial Offline
+$trial.Id=[guid]'7534D869-4F2A-4495-BEC2-A4BBFF5481E8'
+$trial.Adapters[0].Id=$trial.Id
+Invoke-Observation
+Confirm-Check $reply.Ok 'RC21 interface'
+Reset-Trial Offline
+Confirm-Refusal {Invoke-Observation} 'UnexpectedInterfaceId' 0
+$Installation='RC24'
 Reset-Trial Offline
 Invoke-Observation
 Confirm-Check ($reply.Ok -and $reply.BindingSHA256 -cmatch '^[0-9A-F]{64}$' -and !$trial.Queries) 'offline'
@@ -134,8 +148,12 @@ foreach($field in $bad.Keys){
 Reset-Trial Online
 $trial.ChangeProxy=$true
 Confirm-Refusal {Invoke-Observation} 'StateDrift' 1
+Reset-Trial Online
+$trial.Id=[guid]::NewGuid()
+$trial.Adapters[0].Id=$trial.Id
+Confirm-Refusal {Invoke-Observation} 'UnexpectedInterfaceId' 0
 foreach($alter in @({$RunId=[guid]::NewGuid()},{ $reply.BootUtc='another' },{$reply.Volume.IdHash='different'},
-    {$trial.Id=[guid]::NewGuid();$trial.Adapters[0].Id=$trial.Id},{$trial.Proxy='different'})){
+    {$trial.Proxy='different'})){
     Reset-Trial Online
     . $alter
     Confirm-Refusal {Invoke-Observation} 'StateDrift' 0
@@ -182,4 +200,4 @@ foreach($i in 0,4,8,12,31){
     $blob[$i]+=2
     Confirm-Check (!(Test-DirectBlob $blob)) 'unexpected WinHTTP'
 }
-"PASS $passed RC21 synthetic checks. No machine or live search."
+"PASS $passed RC21/RC24 synthetic checks. No machine or live search."

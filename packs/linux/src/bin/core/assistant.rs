@@ -70,6 +70,8 @@ mod harness;
 mod servicing;
 #[path = "startup.rs"]
 mod startup;
+#[path = "windows_review.rs"]
+mod windows_review;
 
 use crate::offline::Link;
 const DISABLED: &str = "Spooler di stampa · Avvio disabilitato.";
@@ -518,6 +520,9 @@ fn assemble(
 }
 
 pub(super) fn local(summary: &str, prior: &str, symptom: &str, available: &[usize]) -> Advice {
+    if let Some(guide) = windows_review::local(summary) {
+        return guide;
+    }
     let question = if symptom.is_empty() { prior } else { symptom };
     let measured = tools::Report::run(question, None).measured();
     assemble(summary, prior, symptom, available, &measured, None)
@@ -562,8 +567,47 @@ impl Turn {
     }
 }
 
-/// Submit exactly one approved job. The caller owns preview and consent.
-/// A missing typed key selects only the private image's file, never a TTY.
+/// A remote opinion is never an approval, plan, target or operation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum BatchReview {
+    Recheck { mask: u8 },
+    LocalChecks { mask: u8 },
+}
+#[derive(Clone, Copy)]
+pub(super) struct BatchContext {
+    pub mask: u8,
+    /// Optional, individually attested measurements from the affected PC.
+    pub observed: u8,
+}
+
+#[cfg(any(test, feature = "rescue-windows-offline-lab"))]
+pub(super) fn previous_observation(bit: u8) -> Option<&'static str> {
+    windows_review::previous_observation(bit)
+}
+
+pub(super) fn batch_preview(summary: &str) -> Option<String> {
+    windows_review::preview(summary, None)
+}
+
+/// Statements for the local technician. These are never inferred from the
+/// text of a question, a previous answer or a registry value.
+#[cfg(any(test, feature = "rescue-windows-offline-lab"))]
+pub(super) fn batch_context(mask: u8) -> Option<Vec<(u8, &'static str)>> {
+    windows_review::context(mask)
+}
+
+pub(super) fn batch_preview_with_context(
+    summary: &str,
+    confirmed_context_mask: Option<BatchContext>,
+) -> Option<String> {
+    if confirmed_context_mask.is_none() {
+        return batch_preview(summary);
+    }
+    windows_review::preview(summary, confirmed_context_mask)
+}
+
+type ReviewedAnswer = (Advice, Option<&'static str>, Option<BatchReview>);
+
 pub(super) fn ask(
     summary: &str,
     prior: &str,
@@ -571,8 +615,35 @@ pub(super) fn ask(
     available: &[usize],
     typed_key: Option<&str>,
 ) -> Result<(Advice, Option<&'static str>), &'static str> {
+    ask_review(summary, prior, symptom, available, typed_key)
+        .map(|(reply, error, _)| (reply, error))
+}
+
+/// Submit exactly one approved job. The caller owns preview and consent.
+/// A missing typed key selects only the private image's file, never a TTY.
+pub(super) fn ask_review(
+    summary: &str,
+    prior: &str,
+    symptom: &str,
+    available: &[usize],
+    typed_key: Option<&str>,
+) -> Result<ReviewedAnswer, &'static str> {
+    ask_review_with_context(summary, prior, symptom, available, typed_key, None)
+}
+
+/// The UI may supply the complete set of checked context statements only
+/// after a first review requested reassessment of the same frozen batch.
+pub(super) fn ask_review_with_context(
+    summary: &str,
+    prior: &str,
+    symptom: &str,
+    available: &[usize],
+    typed_key: Option<&str>,
+    confirmed_context_mask: Option<BatchContext>,
+) -> Result<ReviewedAnswer, &'static str> {
     validate_symptom(prior)?;
     validate_symptom(symptom)?;
+    let batch = windows_review::Batch::with_context(summary, confirmed_context_mask)?;
     let model = model()?;
     if !ready() {
         return Err("Collega Ethernet o usa il Wi-Fi da F4. Attendi il DHCP e riprova.");
@@ -588,7 +659,18 @@ pub(super) fn ask(
             validate_key(&local)?
         }
     };
+    if let Some(batch) = batch {
+        let (reply, review) = batch.assess(&model, |body, seconds| {
+            let result = request(body, key, seconds)?;
+            if result.contains(key) {
+                return Err("Risposta non mostrabile.");
+            }
+            Ok(result)
+        })?;
+        return Ok((reply, None, Some(review)));
+    }
     harness::run(&model, key, summary, prior, symptom, available)
+        .map(|(reply, error)| (reply, error, None))
 }
 
 fn answer(body: &[u8]) -> Result<String, &'static str> {

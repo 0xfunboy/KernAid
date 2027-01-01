@@ -2,12 +2,13 @@
 # Single-use, private answer DVD. The reversible Windows answer format must
 # never be published. Keep this only for the fresh KernAid-LAB installation.
 [CmdletBinding()]
-param([switch]$RC21)
+param([switch]$RC21,[switch]$RC24)
 $ErrorActionPreference = 'Stop'
 # Only the host artifacts change. The guest identity remains pinned by
 # the service, network and Windows Update trials.
-$revision = if ($RC21) { 'RC21' } else { 'RC10' }
-$lab = "D:\ailab\KernAid-$revision-Lab"
+if ($RC21 -and $RC24) { throw 'Select exactly one installation.' }
+$revision = if ($RC24) { 'RC24' } elseif ($RC21) { 'RC21' } else { 'RC10' }
+$lab = if ($RC24) { 'D:\ailab\TestData\KernAid\Banco' } else { "D:\ailab\KernAid-$revision-Lab" }
 $root = Join-Path $lab 'Setup'
 $credFile = Join-Path $root 'AiAgent.dpapi.xml'
 $disc = Join-Path $root "KernAid-$revision-Setup.iso"
@@ -68,6 +69,7 @@ try {
     $start.Environment['PYTHONPATH'] = 'D:\ailab\TestData\KernAid\Linux\python'
     foreach ($arg in @('-B','-S',$builder)) { $start.ArgumentList.Add($arg) }
     if ($RC21) { $start.ArgumentList.Add('--rc21') }
+    if ($RC24) { $start.ArgumentList.Add('--rc24') }
     $process = [Diagnostics.Process]::Start($start)
     try {
         $process.StandardInput.Write($token)
